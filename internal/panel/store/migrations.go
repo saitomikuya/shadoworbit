@@ -312,6 +312,24 @@ ALTER TABLE lb_groups ADD COLUMN dns_rule_group_id INTEGER REFERENCES dns_rule_g
 ALTER TABLE lb_groups ADD COLUMN dns_extra_rules TEXT NOT NULL DEFAULT '[]';
 `,
 	},
+	{
+		version: 7,
+		name:    "007_node_ddns",
+		ddl: `
+ALTER TABLE nodes ADD COLUMN ddns_enabled INTEGER NOT NULL DEFAULT 0 CHECK (ddns_enabled IN (0, 1));
+ALTER TABLE nodes ADD COLUMN ddns_zone_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN ddns_zone_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN ddns_domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN ddns_record_type TEXT NOT NULL DEFAULT 'a' CHECK (ddns_record_type IN ('a', 'aaaa', 'dual'));
+ALTER TABLE nodes ADD COLUMN ddns_ttl INTEGER NOT NULL DEFAULT 60 CHECK (ddns_ttl BETWEEN 1 AND 86400);
+ALTER TABLE nodes ADD COLUMN ddns_last_synced_ipv4 TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN ddns_last_synced_ipv6 TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN ddns_last_sync_at TEXT;
+ALTER TABLE nodes ADD COLUMN ddns_last_sync_error TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_ddns_domain_unique
+    ON nodes(ddns_domain) WHERE ddns_domain != '';
+`,
+	},
 }
 
 // Migrate applies all pending schema migrations idempotently.

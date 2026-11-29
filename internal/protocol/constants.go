@@ -106,6 +106,13 @@ const (
 	LBStrategyWeightedMulti    = "weighted_multi"
 )
 
+// Node DDNS record types.
+const (
+	DDNSRecordTypeA    = "a"
+	DDNSRecordTypeAAAA = "aaaa"
+	DDNSRecordTypeDual = "dual"
+)
+
 // IsValidNodeStatus reports whether s is a valid node status.
 func IsValidNodeStatus(s string) bool {
 	return s == NodeStatusOnline || s == NodeStatusOffline || s == NodeStatusTrafficPaused
@@ -169,4 +176,9 @@ func IsValidWebhookProvider(p string) bool {
 // IsValidLBStrategy reports whether s is a supported load-balancing group strategy.
 func IsValidLBStrategy(s string) bool {
 	return s == LBStrategyRemainingBalance || s == LBStrategyFailover || s == LBStrategyWeightedMulti
+}
+
+// IsValidDDNSRecordType reports whether t is a supported node DDNS record type.
+func IsValidDDNSRecordType(t string) bool {
+	return t == DDNSRecordTypeA || t == DDNSRecordTypeAAAA || t == DDNSRecordTypeDual
 }

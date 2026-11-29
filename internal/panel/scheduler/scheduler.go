@@ -51,6 +51,9 @@ type Scheduler struct {
 	groupLocksMu sync.Mutex
 	groupLocks   map[int64]*sync.Mutex
 
+	ddnsLocksMu sync.Mutex
+	ddnsLocks   map[int64]*sync.Mutex
+
 	kernelsMu sync.Mutex
 
 	mu         sync.Mutex
@@ -74,6 +77,7 @@ func NewScheduler(st *store.Store, h *hub.Hub, notifier AlertNotifier, opts ...O
 		nodeLocks:          make(map[int64]*sync.Mutex),
 		userLocks:          make(map[int64]*sync.Mutex),
 		groupLocks:         make(map[int64]*sync.Mutex),
+		ddnsLocks:          make(map[int64]*sync.Mutex),
 		nodeWarned:         make(map[int64]bool),
 		userStates:         make(map[int64]userLifecycleState),
 	}
@@ -167,6 +171,9 @@ func (s *Scheduler) WireHub() {
 
 		if err := s.EvaluateLBGroupForNode(detachedCtx, nodeID); err != nil {
 			s.logger.Warn("scheduler: evaluate lb group on node state change failed", "node_id", nodeID, "err", err)
+		}
+		if _, err := s.EvaluateNodeDDNS(detachedCtx, nodeID, DDNSEvalOptions{Trigger: "node_state"}); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.logger.Warn("scheduler: evaluate node ddns on node state change failed", "node_id", nodeID, "err", err)
 		}
 	})
 }
@@ -315,6 +322,12 @@ func (s *Scheduler) runSweep(ctx context.Context) {
 	if err := s.SweepLBGroups(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Warn("scheduler: sweep lb groups failed", "err", err)
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := s.SweepNodeDDNS(ctx); err != nil && ctx.Err() == nil {
+		s.logger.Warn("scheduler: sweep node ddns failed", "err", err)
+	}
 }
 
 func (s *Scheduler) nodeLock(nodeID int64) *sync.Mutex {
@@ -347,6 +360,17 @@ func (s *Scheduler) groupLock(groupID int64) *sync.Mutex {
 		s.groupLocks[groupID] = mu
 	}
 	s.groupLocksMu.Unlock()
+	return mu
+}
+
+func (s *Scheduler) ddnsLock(nodeID int64) *sync.Mutex {
+	s.ddnsLocksMu.Lock()
+	mu, ok := s.ddnsLocks[nodeID]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.ddnsLocks[nodeID] = mu
+	}
+	s.ddnsLocksMu.Unlock()
 	return mu
 }
 

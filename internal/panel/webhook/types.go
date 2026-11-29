@@ -22,6 +22,8 @@ const (
 	EventDNSLBSwitched      = "dns_lb_switched"
 	EventDNSLBFailover      = "dns_lb_failover"
 	EventDNSLBExhausted     = "dns_lb_exhausted"
+	EventNodeDDNSUpdated    = "node_ddns_updated"
+	EventNodeDDNSFailed     = "node_ddns_failed"
 	EventTest               = "test" // synthetic event used by SendTest
 )
 
@@ -63,7 +65,7 @@ type AlertEvent struct {
 	Timestamp  time.Time `json:"timestamp"`
 }
 
-// AllEventTypes returns the 14 canonical subscribable alert event types.
+// AllEventTypes returns the 16 canonical subscribable alert event types.
 func AllEventTypes() []string {
 	return []string{
 		EventNodeOffline,
@@ -80,10 +82,12 @@ func AllEventTypes() []string {
 		EventDNSLBSwitched,
 		EventDNSLBFailover,
 		EventDNSLBExhausted,
+		EventNodeDDNSUpdated,
+		EventNodeDDNSFailed,
 	}
 }
 
-// IsValidEventType reports whether t is one of the 14 canonical alert event types.
+// IsValidEventType reports whether t is one of the 16 canonical alert event types.
 func IsValidEventType(t string) bool {
 	switch t {
 	case EventNodeOffline,
@@ -99,7 +103,9 @@ func IsValidEventType(t string) bool {
 		EventHighResourceUsage,
 		EventDNSLBSwitched,
 		EventDNSLBFailover,
-		EventDNSLBExhausted:
+		EventDNSLBExhausted,
+		EventNodeDDNSUpdated,
+		EventNodeDDNSFailed:
 		return true
 	default:
 		return false
@@ -127,7 +133,7 @@ func normalizeEvent(evt AlertEvent, now func() time.Time) AlertEvent {
 	evt.Severity = strings.ToLower(strings.TrimSpace(evt.Severity))
 	if !IsValidSeverity(evt.Severity) {
 		switch {
-		case evt.Resolved:
+		case evt.Resolved || evt.Type == EventNodeDDNSUpdated:
 			evt.Severity = SeverityInfo
 		case evt.Type == EventNodeOffline || evt.Type == EventProcessCrashed || evt.Type == EventTrafficPaused || evt.Type == EventDNSLBExhausted:
 			evt.Severity = SeverityCritical

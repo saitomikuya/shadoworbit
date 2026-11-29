@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"snell-panel/internal/protocol"
@@ -14,7 +15,10 @@ import (
 
 const nodeColumns = `
 id, name, region_tag, token_hash, public_ip, public_ipv6,
-custom_entry_host, custom_entry_port, sort_order, enabled, status, paused_reason,
+custom_entry_host, custom_entry_port,
+ddns_enabled, ddns_zone_id, ddns_zone_name, ddns_domain, ddns_record_type, ddns_ttl,
+ddns_last_synced_ipv4, ddns_last_synced_ipv6, ddns_last_sync_at, ddns_last_sync_error,
+sort_order, enabled, status, paused_reason,
 snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
 traffic_limit_bytes, traffic_threshold_bytes, traffic_count_mode, threshold_action, billing_reset_day,
 cycle_rx_bytes, cycle_tx_bytes, total_rx_bytes, total_tx_bytes, last_reset_at, is_traffic_paused,
@@ -22,32 +26,88 @@ config_revision, reported_config_revision, reported_versions, agent_os, agent_ar
 last_seen_at, cpu_percent, mem_used_bytes, mem_total_bytes, disk_used_percent, uptime_seconds,
 rx_bps, tx_bps, core_a_healthy, core_b_healthy, created_at, updated_at`
 
+func normalizeDDNSDomain(raw string) string {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	return strings.TrimSuffix(s, ".")
+}
+
+func normalizeNodeDDNSFields(node *Node) error {
+	node.DDNSZoneID = strings.TrimSpace(node.DDNSZoneID)
+	node.DDNSZoneName = normalizeDDNSDomain(node.DDNSZoneName)
+	node.DDNSDomain = normalizeDDNSDomain(node.DDNSDomain)
+	node.DDNSRecordType = strings.ToLower(strings.TrimSpace(node.DDNSRecordType))
+	if node.DDNSRecordType == "" {
+		node.DDNSRecordType = protocol.DDNSRecordTypeA
+	}
+	if !protocol.IsValidDDNSRecordType(node.DDNSRecordType) {
+		return fmt.Errorf("%w: invalid ddns_record_type %q", ErrInvalidArgument, node.DDNSRecordType)
+	}
+	if node.DDNSTTL == 0 {
+		node.DDNSTTL = 60
+	}
+	if node.DDNSTTL < 1 || node.DDNSTTL > 86400 {
+		return fmt.Errorf("%w: ddns_ttl must be between 1 and 86400", ErrInvalidArgument)
+	}
+	return nil
+}
+
+func checkDDNSDomainConflictTx(ctx context.Context, q queryRower, domain string, excludeNodeID int64) error {
+	if domain == "" {
+		return nil
+	}
+	var existingID int64
+	var existingName string
+	err := q.QueryRowContext(ctx, `SELECT id, name FROM nodes WHERE ddns_domain = ? AND id != ?`, domain, excludeNodeID).
+		Scan(&existingID, &existingName)
+	if err == nil {
+		return fmt.Errorf("%w: 域名 %s 已被节点 %q 绑定", ErrConflict, domain, existingName)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return mapSQLiteErr(err)
+	}
+
+	err = q.QueryRowContext(ctx, `SELECT id, name FROM lb_groups WHERE dns_domain = ?`, domain).
+		Scan(&existingID, &existingName)
+	if err == nil {
+		return fmt.Errorf("%w: 域名 %s 已被负载均衡分组 %q 占用", ErrConflict, domain, existingName)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return mapSQLiteErr(err)
+	}
+	return nil
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
 func scanNode(row rowScanner) (*Node, error) {
 	var (
-		n              Node
-		enabledInt     int
-		dnsUnlockInt   int
-		isPausedInt    int
-		coreAInt       int
-		coreBInt       int
-		dnsGroupID     sql.NullInt64
-		snellJSON      string
-		ssJSON         string
-		extraRulesJSON string
-		versionsJSON   string
-		lastResetStr   sql.NullString
-		lastSeenStr    sql.NullString
-		createdAtStr   string
-		updatedAtStr   string
+		n               Node
+		ddnsEnabledInt  int
+		ddnsLastSyncStr sql.NullString
+		enabledInt      int
+		dnsUnlockInt    int
+		isPausedInt     int
+		coreAInt        int
+		coreBInt        int
+		dnsGroupID      sql.NullInt64
+		snellJSON       string
+		ssJSON          string
+		extraRulesJSON  string
+		versionsJSON    string
+		lastResetStr    sql.NullString
+		lastSeenStr     sql.NullString
+		createdAtStr    string
+		updatedAtStr    string
 	)
 
 	err := row.Scan(
 		&n.ID, &n.Name, &n.RegionTag, &n.TokenHash, &n.PublicIP, &n.PublicIPv6,
-		&n.CustomEntryHost, &n.CustomEntryPort, &n.SortOrder, &enabledInt, &n.Status, &n.PausedReason,
+		&n.CustomEntryHost, &n.CustomEntryPort,
+		&ddnsEnabledInt, &n.DDNSZoneID, &n.DDNSZoneName, &n.DDNSDomain, &n.DDNSRecordType, &n.DDNSTTL,
+		&n.DDNSLastSyncedIPv4, &n.DDNSLastSyncedIPv6, &ddnsLastSyncStr, &n.DDNSLastSyncError,
+		&n.SortOrder, &enabledInt, &n.Status, &n.PausedReason,
 		&snellJSON, &ssJSON, &dnsUnlockInt, &n.DNSUnlockServer, &dnsGroupID, &extraRulesJSON,
 		&n.TrafficLimitBytes, &n.TrafficThresholdBytes, &n.TrafficCountMode, &n.ThresholdAction, &n.BillingResetDay,
 		&n.CycleRxBytes, &n.CycleTxBytes, &n.TotalRxBytes, &n.TotalTxBytes, &lastResetStr, &isPausedInt,
@@ -59,6 +119,7 @@ func scanNode(row rowScanner) (*Node, error) {
 		return nil, mapSQLiteErr(err)
 	}
 
+	n.DDNSEnabled = ddnsEnabledInt == 1
 	n.Enabled = enabledInt == 1
 	n.DNSUnlockEnabled = dnsUnlockInt == 1
 	n.IsTrafficPaused = isPausedInt == 1
@@ -95,6 +156,9 @@ func scanNode(row rowScanner) (*Node, error) {
 	}
 
 	var errTime error
+	if n.DDNSLastSyncAt, errTime = parseNullableTime(ddnsLastSyncStr); errTime != nil {
+		return nil, errTime
+	}
 	if n.LastResetAt, errTime = parseNullableTime(lastResetStr); errTime != nil {
 		return nil, errTime
 	}
@@ -139,6 +203,9 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 	if node.DNSExtraRules == nil {
 		node.DNSExtraRules = []string{}
 	}
+	if err := normalizeNodeDDNSFields(node); err != nil {
+		return err
+	}
 
 	now := time.Now().UTC()
 	if node.LastResetAt == nil {
@@ -173,10 +240,17 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 		dnsGroupArg = sql.NullInt64{Int64: *node.DNSRuleGroupID, Valid: true}
 	}
 
-	res, err := s.db.ExecContext(ctx, `
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := checkDDNSDomainConflictTx(ctx, tx, node.DDNSDomain, 0); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `
 INSERT INTO nodes (
     name, region_tag, token_hash, public_ip, public_ipv6,
-    custom_entry_host, custom_entry_port, sort_order, enabled, status, paused_reason,
+    custom_entry_host, custom_entry_port,
+    ddns_enabled, ddns_zone_id, ddns_zone_name, ddns_domain, ddns_record_type, ddns_ttl,
+    ddns_last_synced_ipv4, ddns_last_synced_ipv6, ddns_last_sync_at, ddns_last_sync_error,
+    sort_order, enabled, status, paused_reason,
     snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
     traffic_limit_bytes, traffic_threshold_bytes, traffic_count_mode, threshold_action, billing_reset_day,
     cycle_rx_bytes, cycle_tx_bytes, total_rx_bytes, total_tx_bytes, last_reset_at, is_traffic_paused,
@@ -185,7 +259,10 @@ INSERT INTO nodes (
     rx_bps, tx_bps, core_a_healthy, core_b_healthy, created_at, updated_at
 ) VALUES (
     ?, ?, ?, ?, ?,
+    ?, ?,
     ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?,
+    ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?,
@@ -193,24 +270,28 @@ INSERT INTO nodes (
     ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?
 )`,
-		node.Name, node.RegionTag, node.TokenHash, node.PublicIP, node.PublicIPv6,
-		node.CustomEntryHost, node.CustomEntryPort, node.SortOrder, boolToInt(node.Enabled), node.Status, node.PausedReason,
-		string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
-		node.TrafficLimitBytes, node.TrafficThresholdBytes, node.TrafficCountMode, node.ThresholdAction, node.BillingResetDay,
-		node.CycleRxBytes, node.CycleTxBytes, node.TotalRxBytes, node.TotalTxBytes, formatNullableTime(node.LastResetAt), boolToInt(node.IsTrafficPaused),
-		node.ConfigRevision, node.ReportedConfigRevision, string(versionsBytes), node.AgentOS, node.AgentArch, node.CPUCores,
-		formatNullableTime(node.LastSeenAt), node.CPUPercent, node.MemUsedBytes, node.MemTotalBytes, node.DiskUsedPercent, node.UptimeSeconds,
-		node.RxBPS, node.TxBPS, boolToInt(node.CoreAHealthy), boolToInt(node.CoreBHealthy), FormatSQLiteTime(node.CreatedAt), FormatSQLiteTime(node.UpdatedAt),
-	)
-	if err != nil {
-		return mapSQLiteErr(err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("store: node LastInsertId: %w", err)
-	}
-	node.ID = id
-	return nil
+			node.Name, node.RegionTag, node.TokenHash, node.PublicIP, node.PublicIPv6,
+			node.CustomEntryHost, node.CustomEntryPort,
+			boolToInt(node.DDNSEnabled), node.DDNSZoneID, node.DDNSZoneName, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
+			node.DDNSLastSyncedIPv4, node.DDNSLastSyncedIPv6, formatNullableTime(node.DDNSLastSyncAt), node.DDNSLastSyncError,
+			node.SortOrder, boolToInt(node.Enabled), node.Status, node.PausedReason,
+			string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
+			node.TrafficLimitBytes, node.TrafficThresholdBytes, node.TrafficCountMode, node.ThresholdAction, node.BillingResetDay,
+			node.CycleRxBytes, node.CycleTxBytes, node.TotalRxBytes, node.TotalTxBytes, formatNullableTime(node.LastResetAt), boolToInt(node.IsTrafficPaused),
+			node.ConfigRevision, node.ReportedConfigRevision, string(versionsBytes), node.AgentOS, node.AgentArch, node.CPUCores,
+			formatNullableTime(node.LastSeenAt), node.CPUPercent, node.MemUsedBytes, node.MemTotalBytes, node.DiskUsedPercent, node.UptimeSeconds,
+			node.RxBPS, node.TxBPS, boolToInt(node.CoreAHealthy), boolToInt(node.CoreBHealthy), FormatSQLiteTime(node.CreatedAt), FormatSQLiteTime(node.UpdatedAt),
+		)
+		if err != nil {
+			return mapSQLiteErr(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("store: node LastInsertId: %w", err)
+		}
+		node.ID = id
+		return nil
+	})
 }
 
 // GetNodeByID fetches a node by primary key.
@@ -312,6 +393,12 @@ func updateNodeWithQuerier(ctx context.Context, q queryRower, node *Node) error 
 	if node.DNSExtraRules == nil {
 		node.DNSExtraRules = []string{}
 	}
+	if err := normalizeNodeDDNSFields(node); err != nil {
+		return err
+	}
+	if err := checkDDNSDomainConflictTx(ctx, q, node.DDNSDomain, node.ID); err != nil {
+		return err
+	}
 
 	snellBytes, err := json.Marshal(node.SnellConfig)
 	if err != nil {
@@ -335,8 +422,14 @@ func updateNodeWithQuerier(ctx context.Context, q queryRower, node *Node) error 
 
 	now := time.Now().UTC()
 	node.UpdatedAt = now
+	ddnsEnabledInt := boolToInt(node.DDNSEnabled)
 
-	var keptIPv4, keptIPv6 string
+	var (
+		keptIPv4, keptIPv6           string
+		keptDDNSIPv4, keptDDNSIPv6   string
+		keptDDNSSyncAt               sql.NullString
+		keptDDNSSyncErr              string
+	)
 	err = q.QueryRowContext(ctx, `
 UPDATE nodes SET
     name = ?,
@@ -346,6 +439,28 @@ UPDATE nodes SET
     public_ipv6 = COALESCE(NULLIF(?, ''), public_ipv6),
     custom_entry_host = ?,
     custom_entry_port = ?,
+    ddns_enabled = ?,
+    ddns_zone_id = ?,
+    ddns_zone_name = ?,
+    ddns_domain = ?,
+    ddns_record_type = ?,
+    ddns_ttl = ?,
+    ddns_last_synced_ipv4 = CASE
+        WHEN ddns_zone_id != ? OR ddns_domain != ? OR ddns_record_type != ? OR ddns_ttl != ? THEN ''
+        ELSE ddns_last_synced_ipv4
+    END,
+    ddns_last_synced_ipv6 = CASE
+        WHEN ddns_zone_id != ? OR ddns_domain != ? OR ddns_record_type != ? OR ddns_ttl != ? THEN ''
+        ELSE ddns_last_synced_ipv6
+    END,
+    ddns_last_sync_at = CASE
+        WHEN ddns_zone_id != ? OR ddns_domain != ? OR ddns_record_type != ? OR ddns_ttl != ? THEN NULL
+        ELSE ddns_last_sync_at
+    END,
+    ddns_last_sync_error = CASE
+        WHEN ? = 0 OR ddns_zone_id != ? OR ddns_domain != ? OR ddns_record_type != ? OR ddns_ttl != ? THEN ''
+        ELSE ddns_last_sync_error
+    END,
     sort_order = ?,
     enabled = ?,
     snell_config = ?,
@@ -362,18 +477,66 @@ UPDATE nodes SET
     config_revision = ?,
     updated_at = ?
 WHERE id = ?
-RETURNING public_ip, public_ipv6`,
+RETURNING public_ip, public_ipv6, ddns_last_synced_ipv4, ddns_last_synced_ipv6, ddns_last_sync_at, ddns_last_sync_error`,
 		node.Name, node.RegionTag, node.TokenHash, node.PublicIP, node.PublicIPv6,
-		node.CustomEntryHost, node.CustomEntryPort, node.SortOrder, boolToInt(node.Enabled),
+		node.CustomEntryHost, node.CustomEntryPort,
+		ddnsEnabledInt, node.DDNSZoneID, node.DDNSZoneName, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
+		node.DDNSZoneID, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
+		node.DDNSZoneID, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
+		node.DDNSZoneID, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
+		ddnsEnabledInt, node.DDNSZoneID, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
+		node.SortOrder, boolToInt(node.Enabled),
 		string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
 		node.TrafficLimitBytes, node.TrafficThresholdBytes, node.TrafficCountMode, node.ThresholdAction, node.BillingResetDay,
 		node.ConfigRevision, FormatSQLiteTime(now), node.ID,
-	).Scan(&keptIPv4, &keptIPv6)
+	).Scan(&keptIPv4, &keptIPv6, &keptDDNSIPv4, &keptDDNSIPv6, &keptDDNSSyncAt, &keptDDNSSyncErr)
 	if err != nil {
 		return mapSQLiteErr(err)
 	}
 	node.PublicIP = keptIPv4
 	node.PublicIPv6 = keptIPv6
+	node.DDNSLastSyncedIPv4 = keptDDNSIPv4
+	node.DDNSLastSyncedIPv6 = keptDDNSIPv6
+	node.DDNSLastSyncError = keptDDNSSyncErr
+	parsedSyncAt, errTime := parseNullableTime(keptDDNSSyncAt)
+	if errTime != nil {
+		return errTime
+	}
+	node.DDNSLastSyncAt = parsedSyncAt
+	return nil
+}
+
+// UpdateNodeDDNSSyncState updates DDNS synchronization status fields for a node without bumping config_revision.
+func (s *Store) UpdateNodeDDNSSyncState(ctx context.Context, id int64, st NodeDDNSSyncState) error {
+	if id <= 0 {
+		return fmt.Errorf("%w: invalid node id", ErrInvalidArgument)
+	}
+	now := FormatSQLiteTime(time.Now().UTC())
+	res, err := s.db.ExecContext(ctx, `
+UPDATE nodes SET
+    ddns_last_synced_ipv4 = ?,
+    ddns_last_synced_ipv6 = ?,
+    ddns_last_sync_at = ?,
+    ddns_last_sync_error = ?,
+    updated_at = ?
+WHERE id = ?`,
+		st.LastSyncedIPv4,
+		st.LastSyncedIPv6,
+		formatNullableTime(st.LastSyncAt),
+		st.LastSyncError,
+		now,
+		id,
+	)
+	if err != nil {
+		return mapSQLiteErr(err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
 	return nil
 }
 

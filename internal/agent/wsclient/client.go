@@ -33,7 +33,7 @@ const (
 	defaultPingTimeout             = 10 * time.Second
 	defaultMetricsInterval         = 5 * time.Second
 	maxAllowedMetricsInterval      = 10 * time.Second
-	defaultPublicIPRefreshInterval = 15 * time.Minute
+	defaultPublicIPRefreshInterval = 3 * time.Minute
 	defaultBackoffBase          = 1 * time.Second
 	defaultBackoffMax           = 30 * time.Second
 	maxAllowedBackoff           = 30 * time.Second
@@ -57,7 +57,7 @@ type Options struct {
 	PingInterval         time.Duration // < 0 disables client-initiated Ping keepalive; 0 uses default (25s)
 	PingTimeout          time.Duration
 	MetricsInterval         time.Duration // 0 uses default (5s); must be <= 10s
-	PublicIPRefreshInterval time.Duration // < 0 disables periodic public IP refresh; 0 uses default (15m)
+	PublicIPRefreshInterval time.Duration // < 0 disables periodic public IP refresh; 0 uses default (3m)
 	BackoffBase             time.Duration // 0 uses default (1s)
 	BackoffMax              time.Duration // 0 uses default (30s); capped <= 30s
 	HealthyResetDuration    time.Duration

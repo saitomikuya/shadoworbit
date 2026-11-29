@@ -2476,7 +2476,7 @@ func TestAgentNewFlagsHealthCheckAndHostTFO(t *testing.T) {
 		}
 		if cfgDef.DNSCacheSize != dnsproxy.DefaultCacheMaxEntries ||
 			cfgDef.SingBoxLogLevel != "warn" ||
-			cfgDef.PublicIPRefreshInterval != 15*time.Minute ||
+			cfgDef.PublicIPRefreshInterval != 3*time.Minute ||
 			cfgDef.GitHubProxy != "" {
 			t.Fatalf("unexpected defaults: %+v", cfgDef)
 		}

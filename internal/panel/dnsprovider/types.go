@@ -43,11 +43,12 @@ type SyncedRecord struct {
 	RecordSetID string `json:"recordset_id,omitempty"`
 }
 
-// Provider abstracts DNS zone listing and A-record synchronization operations.
+// Provider abstracts DNS zone listing and A/AAAA record synchronization operations.
 type Provider interface {
 	ListPublicZones(ctx context.Context) ([]Zone, error)
 	ListRecordSets(ctx context.Context, zoneID, fqdn, recordType string) ([]RecordSet, error)
 	SyncARecords(ctx context.Context, zoneID, fqdn string, ttl int, weighted bool, desired []DesiredRecord) ([]SyncedRecord, error)
+	SyncRecords(ctx context.Context, zoneID, fqdn, recordType string, ttl int, weighted bool, desired []DesiredRecord) ([]SyncedRecord, error)
 }
 
 // EnsureTrailingDot normalizes a domain name to lowercase with a trailing dot.

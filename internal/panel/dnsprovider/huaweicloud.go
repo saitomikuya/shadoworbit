@@ -187,6 +187,19 @@ func (c *HuaweiCloudClient) SyncARecords(
 	weighted bool,
 	desired []DesiredRecord,
 ) ([]SyncedRecord, error) {
+	return c.SyncRecords(ctx, zoneID, fqdn, "A", ttl, weighted, desired)
+}
+
+// SyncRecords reconciles the zone's A or AAAA recordsets for fqdn against desired targets.
+// When weighted is false, a single non-weighted recordset is maintained.
+// When weighted is true, one weighted recordset per IP on default_view is maintained.
+func (c *HuaweiCloudClient) SyncRecords(
+	ctx context.Context,
+	zoneID, fqdn, recordType string,
+	ttl int,
+	weighted bool,
+	desired []DesiredRecord,
+) ([]SyncedRecord, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -198,6 +211,13 @@ func (c *HuaweiCloudClient) SyncARecords(
 	if targetFQDN == "" {
 		return nil, errors.New("dnsprovider: fqdn is required")
 	}
+	recordType = strings.ToUpper(strings.TrimSpace(recordType))
+	if recordType == "" {
+		recordType = "A"
+	}
+	if recordType != "A" && recordType != "AAAA" {
+		return nil, fmt.Errorf("dnsprovider: unsupported record type %q", recordType)
+	}
 	if ttl <= 0 {
 		ttl = 60
 	}
@@ -205,7 +225,7 @@ func (c *HuaweiCloudClient) SyncARecords(
 		return nil, errors.New("dnsprovider: desired records cannot be empty")
 	}
 
-	existing, err := c.ListRecordSets(ctx, zoneID, targetFQDN, "A")
+	existing, err := c.ListRecordSets(ctx, zoneID, targetFQDN, recordType)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +236,7 @@ func (c *HuaweiCloudClient) SyncARecords(
 			return nil, errors.New("dnsprovider: desired IP cannot be empty")
 		}
 
-		// Filter default_view or empty-line A recordsets.
+		// Filter default_view or empty-line recordsets.
 		var matching []RecordSet
 		for _, rs := range existing {
 			if rs.Line == "" || rs.Line == huaweiDefaultLine || rs.Line == "default" {
@@ -232,7 +252,7 @@ func (c *HuaweiCloudClient) SyncARecords(
 					RecordSetID: rs.ID,
 				}}, nil
 			}
-			updated, err := c.updateRecordSet(ctx, zoneID, rs.ID, targetFQDN, ttl, []string{targetIP}, nil)
+			updated, err := c.updateRecordSet(ctx, zoneID, rs.ID, targetFQDN, recordType, ttl, []string{targetIP}, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -247,7 +267,7 @@ func (c *HuaweiCloudClient) SyncARecords(
 				return nil, err
 			}
 		}
-		created, err := c.createRecordSet(ctx, zoneID, targetFQDN, ttl, []string{targetIP}, nil)
+		created, err := c.createRecordSet(ctx, zoneID, targetFQDN, recordType, ttl, []string{targetIP}, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -320,7 +340,7 @@ func (c *HuaweiCloudClient) SyncARecords(
 				})
 				continue
 			}
-			updated, err := c.updateRecordSet(ctx, zoneID, cur.ID, targetFQDN, ttl, []string{ip}, &w)
+			updated, err := c.updateRecordSet(ctx, zoneID, cur.ID, targetFQDN, recordType, ttl, []string{ip}, &w)
 			if err != nil {
 				return nil, err
 			}
@@ -331,7 +351,7 @@ func (c *HuaweiCloudClient) SyncARecords(
 			})
 			continue
 		}
-		created, err := c.createRecordSet(ctx, zoneID, targetFQDN, ttl, []string{ip}, &w)
+		created, err := c.createRecordSet(ctx, zoneID, targetFQDN, recordType, ttl, []string{ip}, &w)
 		if err != nil {
 			return nil, err
 		}
@@ -356,7 +376,7 @@ type recordSetMutateBody struct {
 
 func (c *HuaweiCloudClient) createRecordSet(
 	ctx context.Context,
-	zoneID, fqdn string,
+	zoneID, fqdn, recordType string,
 	ttl int,
 	records []string,
 	weight *int,
@@ -364,7 +384,7 @@ func (c *HuaweiCloudClient) createRecordSet(
 	body := recordSetMutateBody{
 		Name:        fqdn,
 		Description: huaweiRecordDesc,
-		Type:        "A",
+		Type:        recordType,
 		TTL:         ttl,
 		Records:     records,
 		Line:        huaweiDefaultLine,
@@ -379,7 +399,7 @@ func (c *HuaweiCloudClient) createRecordSet(
 
 func (c *HuaweiCloudClient) updateRecordSet(
 	ctx context.Context,
-	zoneID, recordSetID, fqdn string,
+	zoneID, recordSetID, fqdn, recordType string,
 	ttl int,
 	records []string,
 	weight *int,
@@ -387,7 +407,7 @@ func (c *HuaweiCloudClient) updateRecordSet(
 	body := recordSetMutateBody{
 		Name:        fqdn,
 		Description: huaweiRecordDesc,
-		Type:        "A",
+		Type:        recordType,
 		TTL:         ttl,
 		Records:     records,
 		Weight:      weight,

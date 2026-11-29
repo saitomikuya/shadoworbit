@@ -116,7 +116,7 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 		dnsCacheSize = n
 	}
 
-	publicIPRefreshRaw := envOrDefault("PUBLIC_IP_REFRESH_INTERVAL", "15m")
+	publicIPRefreshRaw := envOrDefault("PUBLIC_IP_REFRESH_INTERVAL", "3m")
 
 	cfg := Config{
 		PanelURL:         strings.TrimSpace(getenv("PANEL_URL")),
@@ -149,7 +149,7 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 	fs.IntVar(&cfg.LocalDNSPort, "local-dns-port", cfg.LocalDNSPort, "loopback DNS dispatcher port")
 	fs.IntVar(&cfg.StatsPort, "stats-port", cfg.StatsPort, "sing-box V2Ray Stats gRPC port")
 	fs.IntVar(&cfg.DNSCacheSize, "dns-cache-size", cfg.DNSCacheSize, "DNS proxy cache capacity (0 disables)")
-	fs.StringVar(&publicIPRefreshRaw, "public-ip-refresh-interval", publicIPRefreshRaw, "background public IP refresh interval (e.g. 15m, off)")
+	fs.StringVar(&publicIPRefreshRaw, "public-ip-refresh-interval", publicIPRefreshRaw, "background public IP refresh interval (e.g. 3m, off)")
 	fs.StringVar(&cfg.GitHubProxy, "github-proxy", cfg.GitHubProxy, "optional GitHub mirror prefix for kernel downloads")
 	fs.BoolVar(&cfg.TLSSkipVerify, "tls-skip-verify", cfg.TLSSkipVerify, "skip TLS certificate verification")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version information and exit")
@@ -228,7 +228,7 @@ func validateSingBoxLogLevel(raw string) error {
 func parsePublicIPRefreshInterval(raw string) (time.Duration, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return 15 * time.Minute, nil
+		return 3 * time.Minute, nil
 	}
 	switch strings.ToLower(trimmed) {
 	case "off", "false", "0", "disable", "disabled":

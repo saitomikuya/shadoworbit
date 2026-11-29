@@ -196,3 +196,121 @@ func TestHuaweiCloudSyncARecordsSingleAndWeighted(t *testing.T) {
 		t.Fatalf("expected 1 plain record, got res=%+v map=%+v", res, records)
 	}
 }
+
+func TestHuaweiCloudSyncRecordsAAAA(t *testing.T) {
+	var mu sync.Mutex
+	type rec struct {
+		ID      string   `json:"id"`
+		Name    string   `json:"name"`
+		Type    string   `json:"type"`
+		TTL     int      `json:"ttl"`
+		Records []string `json:"records"`
+		Line    string   `json:"line"`
+		Weight  *int     `json:"weight,omitempty"`
+	}
+	records := map[string]rec{}
+	seq := 0
+	var calls []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2.1/zones/z1/recordsets":
+			wantType := r.URL.Query().Get("type")
+			list := make([]rec, 0, len(records))
+			for _, item := range records {
+				if wantType == "" || item.Type == wantType {
+					list = append(list, item)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"recordsets": list})
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v2.1/zones/z1/recordsets":
+			body, _ := io.ReadAll(r.Body)
+			var req recordSetMutateBody
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Fatal(err)
+			}
+			seq++
+			id := "rs-" + string(rune('0'+seq))
+			item := rec{
+				ID:      id,
+				Name:    req.Name,
+				Type:    req.Type,
+				TTL:     req.TTL,
+				Records: req.Records,
+				Line:    req.Line,
+				Weight:  req.Weight,
+			}
+			records[id] = item
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(item)
+
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v2.1/zones/z1/recordsets/"):
+			id := strings.TrimPrefix(r.URL.Path, "/v2.1/zones/z1/recordsets/")
+			body, _ := io.ReadAll(r.Body)
+			var req recordSetMutateBody
+			if err := json.Unmarshal(body, &req); err != nil {
+				t.Fatal(err)
+			}
+			item := records[id]
+			item.Type = req.Type
+			item.TTL = req.TTL
+			item.Records = req.Records
+			item.Weight = req.Weight
+			records[id] = item
+			_ = json.NewEncoder(w).Encode(item)
+
+		default:
+			t.Fatalf("unexpected api call: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	cl, err := NewHuaweiCloudClient(srv.URL, "ak", "sk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Invalid record type should error immediately.
+	if _, err := cl.SyncRecords(ctx, "z1", "node1.example.com", "CNAME", 60, false, []DesiredRecord{{IP: "2001:db8::1"}}); err == nil {
+		t.Fatal("expected error for unsupported record type CNAME")
+	}
+
+	// 1. Create AAAA record.
+	res, err := cl.SyncRecords(ctx, "z1", "node1.example.com", "AAAA", 60, false, []DesiredRecord{{IP: "2001:db8::1"}})
+	if err != nil {
+		t.Fatalf("initial AAAA SyncRecords failed: %v", err)
+	}
+	if len(res) != 1 || res[0].IP != "2001:db8::1" {
+		t.Fatalf("unexpected AAAA result: %+v", res)
+	}
+	if records[res[0].RecordSetID].Type != "AAAA" {
+		t.Fatalf("expected stored record type AAAA, got %q", records[res[0].RecordSetID].Type)
+	}
+
+	// 2. Identical AAAA sync should be a no-op (only GET).
+	callsBefore := len(calls)
+	if _, err := cl.SyncRecords(ctx, "z1", "node1.example.com", "aaaa", 60, false, []DesiredRecord{{IP: "2001:db8::1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls)-callsBefore != 1 {
+		t.Fatalf("expected no-op single GET, got calls: %v", calls[callsBefore:])
+	}
+
+	// 3. IPv6 + TTL update -> PUT in place.
+	res, err = cl.SyncRecords(ctx, "z1", "node1.example.com", "AAAA", 120, false, []DesiredRecord{{IP: "2001:db8::2"}})
+	if err != nil {
+		t.Fatalf("AAAA update failed: %v", err)
+	}
+	if len(res) != 1 || res[0].IP != "2001:db8::2" {
+		t.Fatalf("expected 2001:db8::2 after update, got %+v", res)
+	}
+	if records[res[0].RecordSetID].TTL != 120 || records[res[0].RecordSetID].Type != "AAAA" {
+		t.Fatalf("expected TTL=120 and Type=AAAA, got %+v", records[res[0].RecordSetID])
+	}
+}

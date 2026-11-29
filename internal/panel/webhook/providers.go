@@ -193,6 +193,10 @@ func formatEventTypeLabel(eventType string) string {
 		return "DNS 故障转移"
 	case EventDNSLBExhausted:
 		return "负载均衡分组不可用"
+	case EventNodeDDNSUpdated:
+		return "节点 DDNS 解析更新"
+	case EventNodeDDNSFailed:
+		return "节点 DDNS 同步失败"
 	case EventTest:
 		return "告警通道测试"
 	default:

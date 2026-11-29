@@ -8,8 +8,10 @@ import {
   Cpu,
   Edit3,
   GitFork,
+  Globe,
   MoreHorizontal,
   Plus,
+  RefreshCw,
   RotateCcw,
   Scale,
   Search,
@@ -22,8 +24,10 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type {
+  DDNSRecordType,
   DNSIPPreference,
   DNSRuleGroup,
+  HuaweiCloudZone,
   InstallCmdResponse,
   LBGroupDTO,
   LBStrategy,
@@ -62,6 +66,12 @@ const STRATEGY_SHORT_LABELS: Record<LBStrategy, string> = {
   weighted_multi: '多 IP 权重',
 };
 
+const DDNS_RECORD_TYPE_LABELS: Record<DDNSRecordType, string> = {
+  a: 'A (IPv4)',
+  aaaa: 'AAAA (IPv6)',
+  dual: 'A + AAAA (双栈)',
+};
+
 function makeDefaultForm(sortOrder = 0): NodeUpsertRequest {
   return {
     name: '',
@@ -70,6 +80,12 @@ function makeDefaultForm(sortOrder = 0): NodeUpsertRequest {
     public_ipv6: '',
     custom_entry_host: '',
     custom_entry_port: 0,
+    ddns_enabled: false,
+    ddns_zone_id: '',
+    ddns_zone_name: '',
+    ddns_domain: '',
+    ddns_record_type: 'a',
+    ddns_ttl: 60,
     sort_order: sortOrder,
     enabled: true,
     snell_config: {
@@ -113,6 +129,12 @@ function nodeToForm(n: NodeDTO): NodeUpsertRequest {
     public_ipv6: n.public_ipv6,
     custom_entry_host: n.custom_entry_host,
     custom_entry_port: n.custom_entry_port,
+    ddns_enabled: Boolean(n.ddns_enabled),
+    ddns_zone_id: n.ddns_zone_id || '',
+    ddns_zone_name: n.ddns_zone_name || '',
+    ddns_domain: n.ddns_domain || '',
+    ddns_record_type: n.ddns_record_type || 'a',
+    ddns_ttl: n.ddns_ttl || 60,
     sort_order: n.sort_order,
     enabled: n.enabled,
     snell_config: {
@@ -156,6 +178,10 @@ export function NodesPage() {
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
   const [lbGroups, setLbGroups] = useState<LBGroupDTO[]>([]);
   const [dnsGroups, setDnsGroups] = useState<DNSRuleGroup[]>([]);
+  const [zones, setZones] = useState<HuaweiCloudZone[]>([]);
+  const [zonesLoading, setZonesLoading] = useState(false);
+  const [zonesError, setZonesError] = useState('');
+  const [ddnsSyncingId, setDdnsSyncingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [regionFilter, setRegionFilter] = useState<string>('__ALL__');
@@ -168,6 +194,7 @@ export function NodesPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<'basic' | 'snell' | 'ss' | 'dns' | 'traffic'>('basic');
   const [form, setForm] = useState<NodeUpsertRequest>(() => makeDefaultForm());
+  const [ddnsSubdomainPrefix, setDdnsSubdomainPrefix] = useState('');
   const [extraRulesText, setExtraRulesText] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -231,9 +258,24 @@ export function NodesPage() {
     [toast]
   );
 
+  const loadZones = useCallback(async () => {
+    setZonesLoading(true);
+    setZonesError('');
+    try {
+      const z = await api.listHuaweiCloudZones();
+      setZones(z);
+    } catch (err) {
+      setZones([]);
+      setZonesError(err instanceof ApiError ? err.message : '无法拉取华为云 Zone 列表');
+    } finally {
+      setZonesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadZones();
+  }, [load, loadZones]);
 
   useEffect(() => {
     if (openMenuId === null) return;
@@ -289,7 +331,7 @@ export function NodesPage() {
         return false;
       }
       if (q) {
-        const hay = `${n.name} ${n.region_tag} ${n.public_ip} ${n.public_ipv6} ${n.custom_entry_host} #${n.id}`.toLowerCase();
+        const hay = `${n.name} ${n.region_tag} ${n.public_ip} ${n.public_ipv6} ${n.custom_entry_host} ${n.ddns_domain} #${n.id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -374,8 +416,14 @@ export function NodesPage() {
 
   const openCreate = () => {
     const nextSort = nodes.length > 0 ? Math.max(...nodes.map((n) => n.sort_order)) + 1 : 0;
+    const def = makeDefaultForm(nextSort);
+    if (zones.length > 0) {
+      def.ddns_zone_id = zones[0].id;
+      def.ddns_zone_name = zones[0].name;
+    }
     setEditingId(null);
-    setForm(makeDefaultForm(nextSort));
+    setForm(def);
+    setDdnsSubdomainPrefix('');
     setExtraRulesText('');
     setActiveTab('basic');
     setEditOpen(true);
@@ -387,6 +435,10 @@ export function NodesPage() {
     cloned.name = `${n.name}-副本`;
     cloned.public_ip = '';
     cloned.public_ipv6 = '';
+    cloned.ddns_enabled = false;
+    cloned.ddns_zone_id = '';
+    cloned.ddns_zone_name = '';
+    cloned.ddns_domain = '';
     cloned.sort_order = nextSort;
     cloned.snell_config.psk = randomAlnum(24);
     cloned.snell_config.stls_password = randomAlnum(20);
@@ -395,6 +447,7 @@ export function NodesPage() {
     );
     setEditingId(null);
     setForm(cloned);
+    setDdnsSubdomainPrefix('');
     setExtraRulesText((n.dns_extra_rules || []).join('\n'));
     setActiveTab('basic');
     setEditOpen(true);
@@ -402,10 +455,61 @@ export function NodesPage() {
 
   const openEdit = (n: NodeDTO) => {
     setEditingId(n.id);
-    setForm(nodeToForm(n));
+    const f = nodeToForm(n);
+    setForm(f);
+    if (f.ddns_zone_name && f.ddns_domain.endsWith('.' + f.ddns_zone_name)) {
+      setDdnsSubdomainPrefix(f.ddns_domain.slice(0, f.ddns_domain.length - f.ddns_zone_name.length - 1));
+    } else if (f.ddns_zone_name && f.ddns_domain === f.ddns_zone_name) {
+      setDdnsSubdomainPrefix('@');
+    } else {
+      setDdnsSubdomainPrefix('');
+    }
     setExtraRulesText((n.dns_extra_rules || []).join('\n'));
     setActiveTab('basic');
     setEditOpen(true);
+  };
+
+  const handleDDNSZoneChange = (zoneId: string) => {
+    const z = zones.find((item) => item.id === zoneId);
+    const zoneName = z ? z.name : '';
+    let nextDomain = form.ddns_domain;
+    if (zoneName && ddnsSubdomainPrefix.trim()) {
+      const sub = ddnsSubdomainPrefix.trim().replace(/\.+$/, '').toLowerCase();
+      nextDomain = sub === '@' ? zoneName : `${sub}.${zoneName}`;
+    }
+    setForm({
+      ...form,
+      ddns_zone_id: zoneId,
+      ddns_zone_name: zoneName,
+      ddns_domain: nextDomain,
+    });
+  };
+
+  const handleDDNSSubdomainChange = (rawSub: string) => {
+    setDdnsSubdomainPrefix(rawSub);
+    const sub = rawSub.trim().replace(/\.+$/, '').toLowerCase();
+    if (form.ddns_zone_name) {
+      const nextDomain =
+        sub === '' || sub === '@' ? form.ddns_zone_name : `${sub}.${form.ddns_zone_name}`;
+      setForm({ ...form, ddns_domain: nextDomain });
+    }
+  };
+
+  const handleSyncDDNS = async (node: NodeDTO) => {
+    setDdnsSyncingId(node.id);
+    try {
+      const updated = await api.syncNodeDDNS(node.id);
+      setNodes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      const syncedParts = [updated.ddns_last_synced_ipv4, updated.ddns_last_synced_ipv6].filter(Boolean);
+      toast.success(
+        `DDNS 解析已同步：${updated.ddns_domain}${syncedParts.length > 0 ? ` → ${syncedParts.join(' / ')}` : ''}`
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'DDNS 同步失败');
+      void load(true);
+    } finally {
+      setDdnsSyncingId(null);
+    }
   };
 
   const fetchInstallCmd = async (nodeId: number, dir: string, initialOpen = false) => {
@@ -450,6 +554,24 @@ export function NodesPage() {
       toast.error('自定义入口端口必须为 0 到 65535 之间的整数');
       setActiveTab('basic');
       return;
+    }
+    const ddnsTTL = Number.isNaN(form.ddns_ttl) ? 60 : form.ddns_ttl;
+    if (!Number.isInteger(ddnsTTL) || ddnsTTL < 1 || ddnsTTL > 86400) {
+      toast.error('DDNS TTL 必须为 1 到 86400 之间的整数');
+      setActiveTab('basic');
+      return;
+    }
+    if (form.ddns_enabled) {
+      if (!form.ddns_zone_id.trim()) {
+        toast.error('启用 DDNS 时请选择华为云 DNS Zone');
+        setActiveTab('basic');
+        return;
+      }
+      if (!form.ddns_domain.trim()) {
+        toast.error('启用 DDNS 时请填写绑定域名');
+        setActiveTab('basic');
+        return;
+      }
     }
     const sortOrder = Number.isNaN(form.sort_order) ? 0 : form.sort_order;
     if (!Number.isInteger(sortOrder)) {
@@ -506,6 +628,12 @@ export function NodesPage() {
       public_ipv6: (form.public_ipv6 ?? '').trim(),
       custom_entry_host: form.custom_entry_host.trim(),
       custom_entry_port: customEntryPort,
+      ddns_enabled: Boolean(form.ddns_enabled),
+      ddns_zone_id: form.ddns_zone_id.trim(),
+      ddns_zone_name: form.ddns_zone_name.trim().toLowerCase().replace(/\.+$/, ''),
+      ddns_domain: form.ddns_domain.trim().toLowerCase().replace(/\.+$/, ''),
+      ddns_record_type: form.ddns_record_type || 'a',
+      ddns_ttl: ddnsTTL,
       sort_order: sortOrder,
       snell_config: {
         ...form.snell_config,
@@ -1344,7 +1472,7 @@ export function NodesPage() {
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono">
-                      入口：{node.custom_entry_host || node.public_ip || '等待节点上报'}
+                      入口：{node.custom_entry_host || (node.ddns_enabled && node.ddns_domain) || node.public_ip || node.public_ipv6 || '等待节点上报'}
                       {node.custom_entry_port > 0 ? `:${node.custom_entry_port}` : ''}
                     </span>
                     {node.public_ip && <span className="font-mono">IPv4：{node.public_ip}</span>}
@@ -1354,6 +1482,63 @@ export function NodesPage() {
                     </span>
                     <span>最后在线：{formatDateTime(node.last_seen_at)}</span>
                   </div>
+
+                  {node.ddns_enabled && node.ddns_domain && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
+                        <Globe className="h-3.5 w-3.5 text-indigo-500" />
+                        DDNS 出口：
+                      </span>
+                      <code className="rounded bg-white px-1.5 py-0.5 font-mono font-semibold text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-100 dark:ring-slate-700">
+                        {node.ddns_domain}
+                      </code>
+                      <CopyButton text={node.ddns_domain} label="复制" />
+                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                        {DDNS_RECORD_TYPE_LABELS[node.ddns_record_type] || node.ddns_record_type}
+                      </span>
+                      {node.ddns_last_synced_ipv4 || node.ddns_last_synced_ipv6 ? (
+                        <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                          已解析:{' '}
+                          {[node.ddns_last_synced_ipv4, node.ddns_last_synced_ipv6]
+                            .filter(Boolean)
+                            .join(' / ')}
+                          {node.ddns_last_sync_at ? ` (${formatDateTime(node.ddns_last_sync_at)})` : ''}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">待同步</span>
+                      )}
+                      {node.ddns_last_sync_error ? (
+                        <span
+                          className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/60"
+                          title={node.ddns_last_sync_error}
+                        >
+                          同步失败：{node.ddns_last_sync_error}
+                        </span>
+                      ) : (
+                        node.ddns_record_type === 'dual' &&
+                        (!node.public_ip || !node.public_ipv6) && (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                            {!node.public_ip && !node.public_ipv6
+                              ? '双栈暂无公网 IP'
+                              : !node.public_ipv6
+                                ? '双栈缺 IPv6，已仅同步 A 记录'
+                                : '双栈缺 IPv4，已仅同步 AAAA 记录'}
+                          </span>
+                        )
+                      )}
+                      <button
+                        type="button"
+                        disabled={ddnsSyncingId === node.id}
+                        onClick={() => void handleSyncDDNS(node)}
+                        className="ml-auto inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${ddnsSyncingId === node.id ? 'animate-spin' : ''}`}
+                        />
+                        {ddnsSyncingId === node.id ? '同步中...' : '同步 DDNS'}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />
@@ -1852,6 +2037,150 @@ export function NodesPage() {
                     onChange={(e) => setForm({ ...form, public_ipv6: e.target.value })}
                     placeholder="留空由节点端自动探测上报"
                   />
+                </div>
+                <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                      <input
+                        type="checkbox"
+                        checked={form.ddns_enabled}
+                        onChange={(e) => setForm({ ...form, ddns_enabled: e.target.checked })}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <Globe className="h-4 w-4 text-indigo-500" />
+                      启用出口 DDNS 域名（华为云 DNS）
+                    </label>
+                    {editingNode?.ddns_enabled && editingNode.ddns_domain && (
+                      <button
+                        type="button"
+                        disabled={ddnsSyncingId === editingNode.id}
+                        onClick={() => void handleSyncDDNS(editingNode)}
+                        className="btn-secondary px-2.5 py-1 text-xs"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${ddnsSyncingId === editingNode.id ? 'animate-spin' : ''}`}
+                        />
+                        {ddnsSyncingId === editingNode.id ? '同步中...' : '立即同步 DDNS'}
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    节点公网 IP 变更时自动更新解析；未配置自定义入口时，订阅地址优先顺序为：
+                    <code className="font-mono">自定义入口 &gt; DDNS 域名 &gt; 公网 IP</code>。
+                  </p>
+
+                  {form.ddns_enabled && (
+                    <div className="mt-3 space-y-3 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+                      {zonesError && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                          {zonesError} — 请先在{' '}
+                          <Link to="/admin/settings" className="font-semibold underline">
+                            系统设置
+                          </Link>{' '}
+                          中配置华为云国际版 DNS AK/SK。
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <div className="mb-1 flex items-center justify-between">
+                            <label className="text-xs font-medium">华为云公网 Zone *</label>
+                            <button
+                              type="button"
+                              onClick={() => void loadZones()}
+                              className="text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+                            >
+                              {zonesLoading ? '拉取中...' : '刷新 Zone'}
+                            </button>
+                          </div>
+                          <select
+                            className="input-field"
+                            value={form.ddns_zone_id}
+                            onChange={(e) => handleDDNSZoneChange(e.target.value)}
+                          >
+                            <option value="">-- 请选择公网域名 Zone --</option>
+                            {zones.map((z) => (
+                              <option key={z.id} value={z.id}>
+                                {z.name} ({z.id.slice(0, 8)}...)
+                              </option>
+                            ))}
+                            {form.ddns_zone_id && !zones.some((z) => z.id === form.ddns_zone_id) && (
+                              <option value={form.ddns_zone_id}>
+                                {form.ddns_zone_name || form.ddns_zone_id} (当前保存)
+                              </option>
+                            )}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-medium">子域名前缀（自动拼接）</label>
+                          <input
+                            type="text"
+                            className="input-field font-mono text-xs"
+                            value={ddnsSubdomainPrefix}
+                            onChange={(e) => handleDDNSSubdomainChange(e.target.value)}
+                            placeholder="例如：hk1 或 @（根域名）"
+                            disabled={!form.ddns_zone_name}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-medium">绑定完整域名 (FQDN) *</label>
+                          <input
+                            type="text"
+                            className="input-field font-mono text-xs"
+                            value={form.ddns_domain}
+                            onChange={(e) => setForm({ ...form, ddns_domain: e.target.value })}
+                            placeholder="hk1.example.com"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="mb-1 block text-xs font-medium">解析记录类型</label>
+                            <select
+                              className="input-field"
+                              value={form.ddns_record_type}
+                              onChange={(e) =>
+                                setForm({ ...form, ddns_record_type: e.target.value as DDNSRecordType })
+                              }
+                            >
+                              <option value="a">仅 IPv4 (A)</option>
+                              <option value="aaaa">仅 IPv6 (AAAA)</option>
+                              <option value="dual">双栈 (A + AAAA)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs font-medium">DNS TTL（秒）</label>
+                            <NumericInput
+                              min={1}
+                              max={86400}
+                              className="input-field"
+                              value={form.ddns_ttl}
+                              onChange={(v) => setForm({ ...form, ddns_ttl: v })}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {editingNode && editingNode.ddns_enabled && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-white px-3 py-2 text-[11px] text-slate-600 ring-1 ring-slate-200 dark:bg-slate-950/60 dark:text-slate-300 dark:ring-slate-800">
+                          <span>
+                            最近已同步 IPv4：
+                            <strong className="font-mono">{editingNode.ddns_last_synced_ipv4 || '—'}</strong>
+                          </span>
+                          <span>
+                            最近已同步 IPv6：
+                            <strong className="font-mono">{editingNode.ddns_last_synced_ipv6 || '—'}</strong>
+                          </span>
+                          <span>
+                            最近同步：{formatDateTime(editingNode.ddns_last_sync_at)}
+                          </span>
+                          {editingNode.ddns_last_sync_error && (
+                            <span className="w-full text-rose-600 dark:text-rose-400">
+                              错误信息：{editingNode.ddns_last_sync_error}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {editingId === null && (
                   <>

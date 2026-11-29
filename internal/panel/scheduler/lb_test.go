@@ -28,7 +28,11 @@ func (f *fakeDNSProvider) ListRecordSets(_ context.Context, _, _, _ string) ([]d
 	return nil, nil
 }
 
-func (f *fakeDNSProvider) SyncARecords(_ context.Context, _, _ string, _ int, _ bool, desired []dnsprovider.DesiredRecord) ([]dnsprovider.SyncedRecord, error) {
+func (f *fakeDNSProvider) SyncARecords(ctx context.Context, zoneID, fqdn string, ttl int, weighted bool, desired []dnsprovider.DesiredRecord) ([]dnsprovider.SyncedRecord, error) {
+	return f.SyncRecords(ctx, zoneID, fqdn, "A", ttl, weighted, desired)
+}
+
+func (f *fakeDNSProvider) SyncRecords(_ context.Context, _, _, _ string, _ int, _ bool, desired []dnsprovider.DesiredRecord) ([]dnsprovider.SyncedRecord, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

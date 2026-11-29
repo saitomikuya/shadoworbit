@@ -12,6 +12,7 @@ export type TemplateClientType = 'surge_admin' | 'mihomo_user' | 'surge_user';
 export type KernelName = 'sing-box' | 'snell-server' | 'shadow-tls';
 export type WebhookProvider = 'feishu' | 'dingtalk' | 'wecom' | 'serverchan' | 'custom';
 export type LBStrategy = 'remaining_balance' | 'failover' | 'weighted_multi';
+export type DDNSRecordType = 'a' | 'aaaa' | 'dual';
 
 export const CANONICAL_WEBHOOK_EVENTS = [
   'node_offline',
@@ -28,6 +29,8 @@ export const CANONICAL_WEBHOOK_EVENTS = [
   'dns_lb_switched',
   'dns_lb_failover',
   'dns_lb_exhausted',
+  'node_ddns_updated',
+  'node_ddns_failed',
 ] as const;
 
 export interface PublicNodeView {
@@ -118,6 +121,16 @@ export interface NodeDTO {
   public_ipv6: string;
   custom_entry_host: string;
   custom_entry_port: number;
+  ddns_enabled: boolean;
+  ddns_zone_id: string;
+  ddns_zone_name: string;
+  ddns_domain: string;
+  ddns_record_type: DDNSRecordType;
+  ddns_ttl: number;
+  ddns_last_synced_ipv4: string;
+  ddns_last_synced_ipv6: string;
+  ddns_last_sync_at: string | null;
+  ddns_last_sync_error: string;
   sort_order: number;
   enabled: boolean;
   status: NodeStatus;
@@ -173,6 +186,12 @@ export interface NodeUpsertRequest {
   public_ipv6?: string;
   custom_entry_host: string;
   custom_entry_port: number;
+  ddns_enabled: boolean;
+  ddns_zone_id: string;
+  ddns_zone_name: string;
+  ddns_domain: string;
+  ddns_record_type: DDNSRecordType;
+  ddns_ttl: number;
   sort_order: number;
   enabled: boolean;
   snell_config: SnellConfig;

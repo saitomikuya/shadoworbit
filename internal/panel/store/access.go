@@ -225,7 +225,10 @@ ORDER BY u.id ASC`,
 func (s *Store) ListAuthorizedNodesForUser(ctx context.Context, userID int64) ([]Node, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT n.id, n.name, n.region_tag, n.token_hash, n.public_ip, n.public_ipv6,
-       n.custom_entry_host, n.custom_entry_port, n.sort_order, n.enabled, n.status, n.paused_reason,
+       n.custom_entry_host, n.custom_entry_port,
+       n.ddns_enabled, n.ddns_zone_id, n.ddns_zone_name, n.ddns_domain, n.ddns_record_type, n.ddns_ttl,
+       n.ddns_last_synced_ipv4, n.ddns_last_synced_ipv6, n.ddns_last_sync_at, n.ddns_last_sync_error,
+       n.sort_order, n.enabled, n.status, n.paused_reason,
        n.snell_config, n.ss_config, n.dns_unlock_enabled, n.dns_unlock_server, n.dns_rule_group_id, n.dns_extra_rules,
        n.traffic_limit_bytes, n.traffic_threshold_bytes, n.traffic_count_mode, n.threshold_action, n.billing_reset_day,
        n.cycle_rx_bytes, n.cycle_tx_bytes, n.total_rx_bytes, n.total_tx_bytes, n.last_reset_at, n.is_traffic_paused,

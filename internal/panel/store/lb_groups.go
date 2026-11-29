@@ -444,6 +444,13 @@ func (s *Store) CreateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	var affected []int64
 
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		var conflictNodeName string
+		if err := tx.QueryRowContext(ctx, `SELECT name FROM nodes WHERE ddns_domain = ?`, grp.DNSDomain).Scan(&conflictNodeName); err == nil {
+			return fmt.Errorf("%w: 域名 %s 已被节点 %q 绑定为 DDNS 域名", ErrConflict, grp.DNSDomain, conflictNodeName)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return mapSQLiteErr(err)
+		}
+
 		res, err := tx.ExecContext(ctx, `
 INSERT INTO lb_groups (
     name, region_tag, enabled, sort_order,
@@ -541,6 +548,13 @@ func (s *Store) UpdateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	var affected []int64
 
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		var conflictNodeName string
+		if err := tx.QueryRowContext(ctx, `SELECT name FROM nodes WHERE ddns_domain = ?`, grp.DNSDomain).Scan(&conflictNodeName); err == nil {
+			return fmt.Errorf("%w: 域名 %s 已被节点 %q 绑定为 DDNS 域名", ErrConflict, grp.DNSDomain, conflictNodeName)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return mapSQLiteErr(err)
+		}
+
 		var curPinned, curActive sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT pinned_node_id, active_node_id FROM lb_groups WHERE id = ?`, grp.ID).
 			Scan(&curPinned, &curActive); err != nil {

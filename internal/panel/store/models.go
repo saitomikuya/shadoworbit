@@ -16,6 +16,16 @@ type Node struct {
 	PublicIPv6             string                 `json:"public_ipv6"`
 	CustomEntryHost        string                 `json:"custom_entry_host"`
 	CustomEntryPort        int                    `json:"custom_entry_port"`
+	DDNSEnabled            bool                   `json:"ddns_enabled"`
+	DDNSZoneID             string                 `json:"ddns_zone_id"`
+	DDNSZoneName           string                 `json:"ddns_zone_name"`
+	DDNSDomain             string                 `json:"ddns_domain"`
+	DDNSRecordType         string                 `json:"ddns_record_type"`
+	DDNSTTL                int                    `json:"ddns_ttl"`
+	DDNSLastSyncedIPv4     string                 `json:"ddns_last_synced_ipv4"`
+	DDNSLastSyncedIPv6     string                 `json:"ddns_last_synced_ipv6"`
+	DDNSLastSyncAt         *time.Time             `json:"ddns_last_sync_at"`
+	DDNSLastSyncError      string                 `json:"ddns_last_sync_error"`
 	SortOrder              int                    `json:"sort_order"`
 	Enabled                bool                   `json:"enabled"`
 	Status                 string                 `json:"status"`
@@ -71,6 +81,14 @@ type NodeTelemetryUpdate struct {
 	CoreAHealthy    bool
 	CoreBHealthy    bool
 	LastSeenAt      time.Time
+}
+
+// NodeDDNSSyncState holds DDNS synchronization state persisted for a node.
+type NodeDDNSSyncState struct {
+	LastSyncedIPv4 string
+	LastSyncedIPv6 string
+	LastSyncAt     *time.Time
+	LastSyncError  string
 }
 
 // User represents a multi-user SS2022 + ShadowTLS v3 subscriber.

@@ -96,7 +96,11 @@ func resolveTarget(explicitTarget, userAgent string) (string, error) {
 }
 
 func resolveEntryHost(n store.Node) (string, bool) {
-	candidates := []string{n.CustomEntryHost, n.PublicIP, n.PublicIPv6}
+	ddnsHost := ""
+	if n.DDNSEnabled {
+		ddnsHost = n.DDNSDomain
+	}
+	candidates := []string{n.CustomEntryHost, ddnsHost, n.PublicIP, n.PublicIPv6}
 	for _, cand := range candidates {
 		h := strings.TrimSpace(cand)
 		if h == "" {

@@ -62,6 +62,12 @@ type createNodeRequest struct {
 	PublicIPv6            string                    `json:"public_ipv6"`
 	CustomEntryHost       string                    `json:"custom_entry_host"`
 	CustomEntryPort       int                       `json:"custom_entry_port"`
+	DDNSEnabled           bool                      `json:"ddns_enabled"`
+	DDNSZoneID            string                    `json:"ddns_zone_id"`
+	DDNSZoneName          string                    `json:"ddns_zone_name"`
+	DDNSDomain            string                    `json:"ddns_domain"`
+	DDNSRecordType        string                    `json:"ddns_record_type"`
+	DDNSTTL               *int                      `json:"ddns_ttl"`
 	SortOrder             int                       `json:"sort_order"`
 	Enabled               *bool                     `json:"enabled"`
 	SnellConfig           *createSnellConfigRequest `json:"snell_config"`
@@ -127,6 +133,12 @@ type updateNodeRequest struct {
 	PublicIPv6            *string                   `json:"public_ipv6"`
 	CustomEntryHost       *string                   `json:"custom_entry_host"`
 	CustomEntryPort       *int                      `json:"custom_entry_port"`
+	DDNSEnabled           *bool                     `json:"ddns_enabled"`
+	DDNSZoneID            *string                   `json:"ddns_zone_id"`
+	DDNSZoneName          *string                   `json:"ddns_zone_name"`
+	DDNSDomain            *string                   `json:"ddns_domain"`
+	DDNSRecordType        *string                   `json:"ddns_record_type"`
+	DDNSTTL               *int                      `json:"ddns_ttl"`
 	SortOrder             *int                      `json:"sort_order"`
 	Enabled               *bool                     `json:"enabled"`
 	SnellConfig           *updateSnellConfigRequest `json:"snell_config"`
@@ -234,6 +246,38 @@ func validateNodeConfig(n *store.Node) error {
 	}
 	if n.CustomEntryPort < 0 || n.CustomEntryPort > 65535 {
 		return errors.New("custom_entry_port must be between 0 and 65535")
+	}
+	n.DDNSZoneID = strings.TrimSpace(n.DDNSZoneID)
+	n.DDNSZoneName = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(n.DDNSZoneName)), ".")
+	n.DDNSDomain = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(n.DDNSDomain)), ".")
+	n.DDNSRecordType = strings.ToLower(strings.TrimSpace(n.DDNSRecordType))
+	if n.DDNSRecordType == "" {
+		n.DDNSRecordType = protocol.DDNSRecordTypeA
+	}
+	if !protocol.IsValidDDNSRecordType(n.DDNSRecordType) {
+		return fmt.Errorf("invalid ddns_record_type %q", n.DDNSRecordType)
+	}
+	if n.DDNSTTL == 0 {
+		n.DDNSTTL = 60
+	}
+	if n.DDNSTTL < 1 || n.DDNSTTL > 86400 {
+		return errors.New("ddns_ttl must be between 1 and 86400")
+	}
+	if n.DDNSDomain != "" {
+		if err := validateLBDomain(n.DDNSDomain); err != nil {
+			return fmt.Errorf("invalid ddns_domain: %w", err)
+		}
+	}
+	if n.DDNSEnabled {
+		if n.DDNSDomain == "" {
+			return errors.New("启用 DDNS 时必须填写绑定域名")
+		}
+		if n.DDNSZoneID == "" {
+			return errors.New("启用 DDNS 时必须选择华为云 DNS Zone")
+		}
+		if n.DDNSZoneName != "" && n.DDNSDomain != n.DDNSZoneName && !strings.HasSuffix(n.DDNSDomain, "."+n.DDNSZoneName) {
+			return fmt.Errorf("绑定域名 %s 不属于所选 Zone %s", n.DDNSDomain, n.DDNSZoneName)
+		}
 	}
 	if n.TrafficLimitBytes < 0 {
 		return errors.New("traffic_limit_bytes cannot be negative")
@@ -412,6 +456,11 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		extraRules = []string{}
 	}
 
+	ddnsTTL := 60
+	if req.DDNSTTL != nil {
+		ddnsTTL = *req.DDNSTTL
+	}
+
 	node := &store.Node{
 		Name:                  strings.TrimSpace(req.Name),
 		RegionTag:             req.RegionTag,
@@ -419,6 +468,12 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		PublicIPv6:            req.PublicIPv6,
 		CustomEntryHost:       req.CustomEntryHost,
 		CustomEntryPort:       req.CustomEntryPort,
+		DDNSEnabled:           req.DDNSEnabled,
+		DDNSZoneID:            req.DDNSZoneID,
+		DDNSZoneName:          req.DDNSZoneName,
+		DDNSDomain:            req.DDNSDomain,
+		DDNSRecordType:        req.DDNSRecordType,
+		DDNSTTL:               ddnsTTL,
 		SortOrder:             req.SortOrder,
 		Enabled:               enabled,
 		Status:                protocol.NodeStatusOffline,
@@ -469,6 +524,11 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 	if node.SSConfig.Enabled {
 		if _, err := s.store.GrantNodeToAllUsers(r.Context(), node.ID); err != nil {
 			s.logger.Warn("grant new SS node to existing users failed", "node_id", node.ID, "err", err)
+		}
+	}
+	if node.DDNSEnabled && node.Enabled && (strings.TrimSpace(node.PublicIP) != "" || strings.TrimSpace(node.PublicIPv6) != "") {
+		if _, err := s.sched.EvaluateNodeDDNS(r.Context(), node.ID, scheduler.DDNSEvalOptions{Trigger: "node_create"}); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.logger.Warn("evaluate node ddns after create failed", "node_id", node.ID, "err", err)
 		}
 	}
 
@@ -537,6 +597,24 @@ func (s *server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		}
 		if req.CustomEntryPort != nil {
 			updated.CustomEntryPort = *req.CustomEntryPort
+		}
+		if req.DDNSEnabled != nil {
+			updated.DDNSEnabled = *req.DDNSEnabled
+		}
+		if req.DDNSZoneID != nil {
+			updated.DDNSZoneID = *req.DDNSZoneID
+		}
+		if req.DDNSZoneName != nil {
+			updated.DDNSZoneName = *req.DDNSZoneName
+		}
+		if req.DDNSDomain != nil {
+			updated.DDNSDomain = *req.DDNSDomain
+		}
+		if req.DDNSRecordType != nil {
+			updated.DDNSRecordType = *req.DDNSRecordType
+		}
+		if req.DDNSTTL != nil {
+			updated.DDNSTTL = *req.DDNSTTL
 		}
 		if req.SortOrder != nil {
 			updated.SortOrder = *req.SortOrder
@@ -671,6 +749,11 @@ func (s *server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		s.syncNodeIDs(r.Context(), updateRes.SyncedNodeIDs)
 	} else if err := s.hub.SyncNode(r.Context(), id); err != nil && !errors.Is(err, hub.ErrNodeOffline) && !errors.Is(err, hub.ErrHubClosed) {
 		s.logger.Warn("sync node after update failed", "node_id", id, "err", err)
+	}
+	if updateRes.Node.DDNSEnabled && updateRes.Node.Enabled {
+		if _, err := s.sched.EvaluateNodeDDNS(r.Context(), id, scheduler.DDNSEvalOptions{Trigger: "node_update"}); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.logger.Warn("evaluate node ddns after update failed", "node_id", id, "err", err)
+		}
 	}
 	if s.hub != nil {
 		s.hub.BroadcastPublicStatus()
@@ -939,6 +1022,32 @@ func (s *server) handleSyncNode(w http.ResponseWriter, r *http.Request, _ *auth.
 		"synced":          true,
 		"config_revision": rev,
 	})
+}
+
+func (s *server) handleSyncNodeDDNS(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+
+	node, evalErr := s.sched.EvaluateNodeDDNS(r.Context(), id, scheduler.DDNSEvalOptions{
+		ForceSync: true,
+		Trigger:   "manual_sync",
+	})
+	if evalErr != nil {
+		switch {
+		case errors.Is(evalErr, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "node not found")
+		case errors.Is(evalErr, scheduler.ErrInvalidArgument):
+			writeError(w, http.StatusBadRequest, evalErr.Error())
+		default:
+			writeError(w, http.StatusBadGateway, evalErr.Error())
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, s.toSingleNodeDTO(r.Context(), *node, ""))
 }
 
 const defaultAgentInstallDir = "/home/node-agent"

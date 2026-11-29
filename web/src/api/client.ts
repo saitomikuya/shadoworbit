@@ -244,6 +244,8 @@ export const api = {
     }),
   syncNode: (id: number) =>
     request<NodeSyncResponse>(`/api/v1/admin/nodes/${id}/sync`, { method: 'POST' }),
+  syncNodeDDNS: (id: number) =>
+    request<NodeDTO>(`/api/v1/admin/nodes/${id}/ddns/sync`, { method: 'POST' }),
   getNodeInstallCmd: (id: number, installDir?: string) => {
     const qs = installDir && installDir.trim() ? `?install_dir=${encodeURIComponent(installDir.trim())}` : '';
     return request<InstallCmdResponse>(`/api/v1/admin/nodes/${id}/install-cmd${qs}`);

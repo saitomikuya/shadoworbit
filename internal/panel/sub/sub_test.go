@@ -2385,3 +2385,167 @@ func TestLBGroupStrictSubscriptionMerge(t *testing.T) {
 		t.Fatalf("expected paused group omitted from user sub, got:\n%s", mihomoPaused.Body)
 	}
 }
+
+func TestSubscriptionEntryHostPriorityWithDDNS(t *testing.T) {
+	nCustomAndDDNS := store.Node{
+		CustomEntryHost: "relay.example.com",
+		DDNSEnabled:     true,
+		DDNSDomain:      "ddns.example.com",
+		PublicIP:        "198.51.100.1",
+		PublicIPv6:      "2001:db8::1",
+	}
+	if host, ok := resolveEntryHost(nCustomAndDDNS); !ok || host != "relay.example.com" {
+		t.Fatalf("expected custom_entry_host priority, got (%q, %v)", host, ok)
+	}
+
+	nDDNSOnly := store.Node{
+		DDNSEnabled: true,
+		DDNSDomain:  "ddns.example.com",
+		PublicIP:    "198.51.100.1",
+		PublicIPv6:  "2001:db8::1",
+	}
+	if host, ok := resolveEntryHost(nDDNSOnly); !ok || host != "ddns.example.com" {
+		t.Fatalf("expected ddns_domain priority when custom_entry_host is empty, got (%q, %v)", host, ok)
+	}
+
+	nDDNSDisabled := store.Node{
+		DDNSEnabled: false,
+		DDNSDomain:  "ddns.example.com",
+		PublicIP:    "198.51.100.1",
+	}
+	if host, ok := resolveEntryHost(nDDNSDisabled); !ok || host != "198.51.100.1" {
+		t.Fatalf("expected disabled ddns_domain to fall back to public_ip, got (%q, %v)", host, ok)
+	}
+
+	// End-to-end render test with LB group coexistence.
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "sub_ddns.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SeedDefaults(ctx, store.SeedConfig{AdminInitialPass: "secret12345"}); err != nil {
+		t.Fatal(err)
+	}
+	adminToken, err := st.GetSetting(ctx, "admin_sub_token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snellCfg := protocol.SnellConfig{
+		Enabled:      true,
+		Version:      protocol.SnellVersionV5,
+		PublicPort:   18443,
+		InnerPort:    18444,
+		PSK:          "psk123456",
+		Obfs:         protocol.SnellObfsOff,
+		STLSPassword: "stlspwd",
+		STLSSNI:      "gateway.icloud.com",
+	}
+	ssCfg := protocol.SSConfig{
+		Enabled: true,
+		TCPPort: 28443,
+		UDPPort: 28444,
+		Cipher:  protocol.CipherAES128GCM,
+		IPSK:    "Q0FOQVJZX1NTX0lQU0tfMQ==",
+		STLSSNI: "swdist.apple.com",
+		TFO:     true,
+	}
+
+	nRelay := &store.Node{
+		Name:            "Relay-DDNS",
+		TokenHash:       "tok-ddns-1",
+		CustomEntryHost: "cdn.example.com",
+		DDNSEnabled:     true,
+		DDNSZoneID:      "z1",
+		DDNSZoneName:    "example.com",
+		DDNSDomain:      "exit1.example.com",
+		PublicIP:        "198.51.100.10",
+		Enabled:         true,
+		SnellConfig:     snellCfg,
+		SSConfig:        ssCfg,
+	}
+	nDirect := &store.Node{
+		Name:         "Direct-DDNS",
+		TokenHash:    "tok-ddns-2",
+		DDNSEnabled:  true,
+		DDNSZoneID:   "z1",
+		DDNSZoneName: "example.com",
+		DDNSDomain:   "exit2.example.com",
+		PublicIP:     "198.51.100.11",
+		Enabled:      true,
+		SnellConfig:  snellCfg,
+		SSConfig:     ssCfg,
+	}
+	nGrouped := &store.Node{
+		Name:         "Grouped-DDNS",
+		TokenHash:    "tok-ddns-3",
+		DDNSEnabled:  true,
+		DDNSZoneID:   "z1",
+		DDNSZoneName: "example.com",
+		DDNSDomain:   "exit3.example.com",
+		PublicIP:     "198.51.100.12",
+		Enabled:      true,
+		SnellConfig:  snellCfg,
+		SSConfig:     ssCfg,
+	}
+	for _, n := range []*store.Node{nRelay, nDirect, nGrouped} {
+		if err := st.CreateNode(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	grp := &store.LBGroup{
+		Name:        "LB-Cluster",
+		Enabled:     true,
+		DNSZoneID:   "z1",
+		DNSZoneName: "example.com",
+		DNSDomain:   "lb.example.com",
+		DNSTTL:      60,
+		Strategy:    protocol.LBStrategyRemainingBalance,
+		SnellConfig: snellCfg,
+		SSConfig:    ssCfg,
+	}
+	grp.SnellConfig.InnerPort = 0
+	if _, err := st.CreateLBGroup(ctx, grp, []int64{nGrouped.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	u := &store.User{
+		Username:     "ddns-user",
+		Enabled:      true,
+		SubToken:     "sub-tok-ddns",
+		SSUPSK16:     "Q0FOQVJZX1NTX0lQU0tfMQ==",
+		SSUPSK32:     "Q0FOQVJZX1NTX0lQU0tfMzJfQllURV9LRVlfMDAwMDA=",
+		STLSPassword: "user-stls-pwd",
+	}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetUserNodes(ctx, u.ID, []int64{nRelay.ID, nDirect.ID, nGrouped.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewRenderer(st, nil)
+	adminRes, err := r.RenderAdmin(ctx, adminToken, AdminRenderOptions{Mode: ModeProxy, BaseURL: "https://panel.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(adminRes.Body, "Relay-DDNS = snell, cdn.example.com, 18443") ||
+		!strings.Contains(adminRes.Body, "Direct-DDNS = snell, exit2.example.com, 18443") ||
+		!strings.Contains(adminRes.Body, "LB-Cluster = snell, lb.example.com, 18443") ||
+		strings.Contains(adminRes.Body, "exit3.example.com") {
+		t.Fatalf("unexpected admin render with DDNS:\n%s", adminRes.Body)
+	}
+
+	userRes, err := r.RenderUser(ctx, u.SubToken, "", UserRenderOptions{Target: protocol.SubTargetMihomo, Mode: ModeProxy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(userRes.Body, "server: cdn.example.com") ||
+		!strings.Contains(userRes.Body, "server: exit2.example.com") ||
+		!strings.Contains(userRes.Body, "server: lb.example.com") ||
+		strings.Contains(userRes.Body, "exit3.example.com") {
+		t.Fatalf("unexpected user mihomo render with DDNS:\n%s", userRes.Body)
+	}
+}
