@@ -181,6 +181,13 @@ type sbConfig struct {
 }
 
 func renderSingBoxJSON(cfg protocol.SSConfig, effectiveDNSPort, statsPort, effectiveSSInnerTCPPort int, useTypedDNS bool, includeV2RayAPI bool) ([]byte, error) {
+	return renderSingBoxJSONWithLogLevel(cfg, effectiveDNSPort, statsPort, effectiveSSInnerTCPPort, useTypedDNS, includeV2RayAPI, defaultSingBoxLogLevel)
+}
+
+func renderSingBoxJSONWithLogLevel(cfg protocol.SSConfig, effectiveDNSPort, statsPort, effectiveSSInnerTCPPort int, useTypedDNS bool, includeV2RayAPI bool, logLevel string) ([]byte, error) {
+	if strings.TrimSpace(logLevel) == "" {
+		logLevel = defaultSingBoxLogLevel
+	}
 	sniHost, sniPort, _, err := normalizeSTLSSNI(cfg.STLSSNI)
 	if err != nil {
 		return nil, err
@@ -234,7 +241,7 @@ func renderSingBoxJSON(cfg protocol.SSConfig, effectiveDNSPort, statsPort, effec
 
 	doc := sbConfig{
 		Log: sbLogConfig{
-			Level:     "info",
+			Level:     logLevel,
 			Timestamp: true,
 		},
 		DNS: sbDNSConfig{

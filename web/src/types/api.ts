@@ -103,6 +103,7 @@ export interface SSConfig {
 }
 
 export interface AgentVersions {
+  agent?: string;
   sing_box: string;
   snell_server: string;
   shadow_tls: string;
@@ -187,6 +188,8 @@ export interface InstallCmdResponse {
   panel_url: string;
   node_token: string;
   docker_image?: string;
+  install_dir?: string;
+  one_click_cmd?: string;
   docker_run: string;
   docker_compose: string;
 }
@@ -425,6 +428,8 @@ export interface TrafficUsageLogsResponse {
   items: TrafficUsageLog[];
   max_entries: number;
   total_stored: number;
+  has_more?: boolean;
+  next_before?: string;
 }
 
 export interface TrafficUsageLogQuery {
@@ -432,9 +437,36 @@ export interface TrafficUsageLogQuery {
   user_id?: number;
   from?: string;
   to?: string;
+  before?: string;
   limit?: number;
   merge?: boolean;
   merge_gap_minutes?: number;
+}
+
+export interface TrafficUsageChartBucket {
+  bucket: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  total_bytes: number;
+}
+
+export interface TrafficUsageBreakdownItem {
+  id: number;
+  name: string;
+  region_tag?: string;
+  rx_bytes: number;
+  tx_bytes: number;
+  total_bytes: number;
+}
+
+export interface TrafficUsageSummary {
+  granularity: 'hour' | 'day';
+  total_rx_bytes: number;
+  total_tx_bytes: number;
+  total_bytes: number;
+  buckets: TrafficUsageChartBucket[];
+  top_nodes: TrafficUsageBreakdownItem[];
+  top_users: TrafficUsageBreakdownItem[];
 }
 
 export interface SystemSettings {
@@ -448,6 +480,7 @@ export interface SystemSettings {
   default_upstream_dns: string;
   default_local_dns_port: number;
   agent_docker_image: string;
+  github_proxy: string;
   traffic_log_max_entries: number;
   alert_user_expired: boolean;
   alert_user_quota_exhausted: boolean;

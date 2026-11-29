@@ -2458,3 +2458,139 @@ func TestRunWithOptionsEventConfigAppliedOrderingAndReconnect(t *testing.T) {
 		t.Fatalf("expected reconnect hello ConfigRevision=7, got %d", hellos[len(hellos)-1].ConfigRevision)
 	}
 }
+
+func TestAgentNewFlagsHealthCheckAndHostTFO(t *testing.T) {
+	t.Run("ParseConfig defaults and overrides for new options", func(t *testing.T) {
+		cfgDef, err := ParseConfig(nil, func(k string) string {
+			switch k {
+			case "PANEL_URL":
+				return "https://panel.example.com"
+			case "NODE_TOKEN":
+				return "nd_live_token_123456"
+			default:
+				return ""
+			}
+		})
+		if err != nil {
+			t.Fatalf("ParseConfig defaults failed: %v", err)
+		}
+		if cfgDef.DNSCacheSize != dnsproxy.DefaultCacheMaxEntries ||
+			cfgDef.SingBoxLogLevel != "warn" ||
+			cfgDef.PublicIPRefreshInterval != 15*time.Minute ||
+			cfgDef.GitHubProxy != "" {
+			t.Fatalf("unexpected defaults: %+v", cfgDef)
+		}
+
+		cfgCustom, err := ParseConfig([]string{
+			"--dns-cache-size", "0",
+			"--sing-box-log-level", "INFO",
+			"--public-ip-refresh-interval", "off",
+			"--github-proxy", "https://ghfast.top/",
+		}, func(k string) string {
+			switch k {
+			case "PANEL_URL":
+				return "https://panel.example.com"
+			case "NODE_TOKEN":
+				return "nd_live_token_123456"
+			default:
+				return ""
+			}
+		})
+		if err != nil {
+			t.Fatalf("ParseConfig custom failed: %v", err)
+		}
+		if cfgCustom.DNSCacheSize != 0 ||
+			cfgCustom.SingBoxLogLevel != "info" ||
+			cfgCustom.PublicIPRefreshInterval != -1 ||
+			cfgCustom.GitHubProxy != "https://ghfast.top/" {
+			t.Fatalf("unexpected custom config: %+v", cfgCustom)
+		}
+
+		if _, err := ParseConfig([]string{"--sing-box-log-level", "verbose"}, func(k string) string {
+			if k == "PANEL_URL" {
+				return "https://panel.example.com"
+			}
+			if k == "NODE_TOKEN" {
+				return "nd_live_token_123456"
+			}
+			return ""
+		}); err == nil {
+			t.Fatal("expected error for invalid sing-box-log-level")
+		}
+		if _, err := ParseConfig([]string{"--github-proxy", "ftp://bad"}, func(k string) string {
+			if k == "PANEL_URL" {
+				return "https://panel.example.com"
+			}
+			if k == "NODE_TOKEN" {
+				return "nd_live_token_123456"
+			}
+			return ""
+		}); err == nil {
+			t.Fatal("expected error for invalid github-proxy")
+		}
+	})
+
+	t.Run("healthcheck mode and heartbeat validation", func(t *testing.T) {
+		dataDir := t.TempDir()
+		cfgHC, err := ParseConfig([]string{"--healthcheck", "--data-dir", dataDir}, nil)
+		if err != nil {
+			t.Fatalf("ParseConfig --healthcheck should not require PANEL_URL/NODE_TOKEN: %v", err)
+		}
+
+		// Missing heartbeat fails.
+		var out bytes.Buffer
+		if err := runWithOptions(context.Background(), cfgHC, &out, nil, runtimeOptions{}); err == nil {
+			t.Fatal("expected healthcheck failure when .heartbeat is missing")
+		}
+
+		// Fresh heartbeat for live PID passes.
+		if err := writeHeartbeat(dataDir, true); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		if err := runWithOptions(context.Background(), cfgHC, &out, nil, runtimeOptions{}); err != nil {
+			t.Fatalf("expected healthcheck pass with live heartbeat, got %v", err)
+		}
+		if strings.TrimSpace(out.String()) != "ok" {
+			t.Fatalf("expected 'ok' output, got %q", out.String())
+		}
+
+		// Stale heartbeat fails.
+		staleTime := time.Now().UTC().Add(2 * heartbeatMaxAge)
+		if err := checkHeartbeat(dataDir, staleTime, heartbeatMaxAge); err == nil {
+			t.Fatal("expected stale heartbeat error")
+		}
+
+		// Dead PID heartbeat fails.
+		deadPayload, _ := json.Marshal(agentHeartbeat{
+			PID:     999999,
+			TS:      time.Now().UTC().Unix(),
+			Version: "test",
+		})
+		if err := os.WriteFile(filepath.Join(dataDir, heartbeatFilename), deadPayload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkHeartbeat(dataDir, time.Now().UTC(), heartbeatMaxAge); err == nil {
+			t.Fatal("expected dead PID heartbeat error")
+		}
+	})
+
+	t.Run("checkHostTCPFastOpen reads sysctl integer", func(t *testing.T) {
+		if _, ok := checkHostTCPFastOpen(filepath.Join(t.TempDir(), "missing")); ok {
+			t.Fatal("expected false for missing tcp_fastopen path")
+		}
+		p := filepath.Join(t.TempDir(), "tcp_fastopen")
+		if err := os.WriteFile(p, []byte("3\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if val, ok := checkHostTCPFastOpen(p); !ok || val != 3 {
+			t.Fatalf("expected (3, true), got (%d, %v)", val, ok)
+		}
+		if err := os.WriteFile(p, []byte("1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if val, ok := checkHostTCPFastOpen(p); !ok || val != 1 {
+			t.Fatalf("expected (1, true), got (%d, %v)", val, ok)
+		}
+	})
+}

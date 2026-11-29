@@ -241,6 +241,24 @@ func (s *Scheduler) runLoop(ctx context.Context) {
 		kernelTicker = time.NewTicker(s.kernelSyncInterval)
 		kernelCh = kernelTicker.C
 		defer kernelTicker.Stop()
+
+		// Warm empty GitHub release cache in background without blocking startup.
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			if s.store == nil || ctx.Err() != nil {
+				return
+			}
+			cache, err := s.readKernelCache(ctx)
+			if err != nil || (len(cache.SingBox) > 0 && len(cache.ShadowTLS) > 0) {
+				return
+			}
+			syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			if _, err := s.SyncKernels(syncCtx); err != nil && ctx.Err() == nil {
+				s.logger.Warn("scheduler: initial kernel sync failed", "err", err)
+			}
+		}()
 	}
 
 	for {

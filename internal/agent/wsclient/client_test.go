@@ -1214,3 +1214,107 @@ func TestWSClient_MalformedInboundAndEventQueueOverflow(t *testing.T) {
 		}
 	}
 }
+
+func TestClientPublicIPRefreshSendsUpdatedHelloOnChangeOnly(t *testing.T) {
+	hellosCh := make(chan protocol.AgentHello, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			env, err := protocol.ParseEnvelope(data)
+			if err != nil {
+				continue
+			}
+			if env.Type == protocol.MsgTypeAgentHello {
+				var h protocol.AgentHello
+				if err := env.DecodePayload(&h); err == nil {
+					hellosCh <- h
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	var probeCalls atomic.Int32
+	var curRev atomic.Int64
+	curRev.Store(1)
+
+	probeIPs := func() (string, string) {
+		n := probeCalls.Add(1)
+		switch n {
+		case 1:
+			return "1.1.1.1", "2001:db8::1" // initial BuildHello
+		case 2:
+			return "1.1.1.1", "2001:db8::1" // unchanged -> no hello
+		case 3:
+			curRev.Store(5)
+			return "2.2.2.2", "2001:db8::1" // IPv4 changed -> send updated hello
+		default:
+			return "", "" // transient empty failure -> must not overwrite
+		}
+	}
+
+	client, err := New(Options{
+		PanelURL:                srv.URL,
+		NodeToken:               "nd_live_public_ip_refresh_test",
+		PingInterval:            -1,
+		PublicIPRefreshInterval: 25 * time.Millisecond,
+		BuildHello: func(ctx context.Context) protocol.AgentHello {
+			v4, v6 := probeIPs()
+			return protocol.AgentHello{
+				OS:             "linux",
+				Arch:           "amd64",
+				CPUCores:       2,
+				PublicIPv4:     v4,
+				PublicIPv6:     v6,
+				ConfigRevision: curRev.Load(),
+			}
+		},
+		RefreshPublicIP: func(ctx context.Context) (string, string) {
+			return probeIPs()
+		},
+		CurrentConfigRevision: func() int64 {
+			return curRev.Load()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := startTestClient(t, client)
+	defer stop()
+
+	// Expect initial hello (1.1.1.1) and updated hello (2.2.2.2, rev 5), and NO third hello for empty probe.
+	var received []protocol.AgentHello
+	deadline := time.After(3 * time.Second)
+	for len(received) < 2 {
+		select {
+		case h := <-hellosCh:
+			received = append(received, h)
+		case <-deadline:
+			t.Fatalf("timed out waiting for 2 hellos, got %d (%+v)", len(received), received)
+		}
+	}
+
+	if received[0].PublicIPv4 != "1.1.1.1" || received[0].ConfigRevision != 1 {
+		t.Fatalf("unexpected initial hello: %+v", received[0])
+	}
+	if received[1].PublicIPv4 != "2.2.2.2" || received[1].PublicIPv6 != "2001:db8::1" || received[1].ConfigRevision != 5 {
+		t.Fatalf("unexpected updated hello: %+v", received[1])
+	}
+
+	// Wait a couple extra refresh ticks to verify empty probe does NOT emit a spurious hello.
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case extra := <-hellosCh:
+		t.Fatalf("unexpected extra hello sent: %+v", extra)
+	default:
+	}
+}

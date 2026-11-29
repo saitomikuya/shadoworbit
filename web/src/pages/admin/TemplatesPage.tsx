@@ -4,12 +4,25 @@ import { api, ApiError } from '../../api/client';
 import type { SubTemplate, TemplateClientType } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatDateTime } from '../../utils/format';
 
-const PLACEHOLDERS_BY_TYPE: Record<TemplateClientType, string[]> = {
-  surge_admin: ['{{MANAGED_CONFIG_HEADER}}', '{{PROXIES}}', '{{PROXY_NAMES}}'],
-  surge_user: ['{{MANAGED_CONFIG_HEADER}}', '{{PROXIES}}', '{{PROXY_NAMES}}'],
-  mihomo_user: ['{{PROXIES}}', '{{PROXY_NAMES_YAML}}', '{{PROXY_NAMES}}'],
+const PLACEHOLDERS_BY_TYPE: Record<TemplateClientType, { token: string; desc: string }[]> = {
+  surge_admin: [
+    { token: '{{MANAGED_CONFIG_HEADER}}', desc: 'Surge 托管头（自动更新地址）' },
+    { token: '{{PROXIES}}', desc: 'Snell 节点配置行列表' },
+    { token: '{{PROXY_NAMES}}', desc: '逗号分隔的节点名称（用于策略组）' },
+  ],
+  surge_user: [
+    { token: '{{MANAGED_CONFIG_HEADER}}', desc: 'Surge 托管头（自动更新地址）' },
+    { token: '{{PROXIES}}', desc: 'SS2022 节点配置行列表' },
+    { token: '{{PROXY_NAMES}}', desc: '逗号分隔的节点名称（用于策略组）' },
+  ],
+  mihomo_user: [
+    { token: '{{PROXIES}}', desc: 'YAML 格式的 proxies 节点条目' },
+    { token: '{{PROXY_NAMES_YAML}}', desc: 'YAML 数组缩进的节点名列表（用于 proxy-groups）' },
+    { token: '{{PROXY_NAMES}}', desc: '逗号分隔的节点名列表' },
+  ],
 };
 
 const TYPE_LABELS: Record<TemplateClientType, string> = {
@@ -32,6 +45,8 @@ export function TemplatesPage() {
   const [content, setContent] = useState('');
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SubTemplate | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
@@ -118,14 +133,18 @@ export function TemplatesPage() {
     }
   };
 
-  const handleDelete = async (t: SubTemplate) => {
-    if (!window.confirm(`确定删除模板 "${t.name}" 吗？`)) return;
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
     try {
-      await api.deleteTemplate(t.id);
+      await api.deleteTemplate(deleteTarget.id);
       toast.success('已删除订阅模板');
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '删除订阅模板失败');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -218,7 +237,7 @@ export function TemplatesPage() {
                   <button type="button" onClick={() => openEdit(t)} className="btn-secondary px-2.5 py-1 text-xs">
                     <Edit3 className="h-3.5 w-3.5" /> 编辑
                   </button>
-                  <button type="button" onClick={() => void handleDelete(t)} className="btn-danger px-2.5 py-1 text-xs">
+                  <button type="button" onClick={() => setDeleteTarget(t)} className="btn-danger px-2.5 py-1 text-xs">
                     <Trash2 className="h-3.5 w-3.5" /> 删除
                   </button>
                 </div>
@@ -281,18 +300,22 @@ export function TemplatesPage() {
           </label>
 
           <div>
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-medium">模板正文</label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">快捷插入变量：</span>
+            <div className="mb-1.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium">模板正文</label>
+                <span className="text-[11px] text-slate-400">点击下方变量快速插入到光标位置</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 {PLACEHOLDERS_BY_TYPE[clientType].map((ph) => (
                   <button
-                    key={ph}
+                    key={ph.token}
                     type="button"
-                    onClick={() => insertPlaceholder(ph)}
-                    className="rounded-md bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900"
+                    onClick={() => insertPlaceholder(ph.token)}
+                    title={ph.desc}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-50 px-2 py-1 text-[11px] text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900"
                   >
-                    {ph}
+                    <code className="font-mono font-semibold">{ph.token}</code>
+                    <span className="font-sans text-[10px] opacity-80">{ph.desc}</span>
                   </button>
                 ))}
               </div>
@@ -307,6 +330,17 @@ export function TemplatesPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        busy={deleteBusy}
+        danger
+        title={`确认删除订阅模板「${deleteTarget?.name ?? ''}」`}
+        description="删除后无法恢复；若已有订阅链接指定了该模板 ID，将回退为系统默认模板。"
+        confirmText="确认删除"
+      />
     </div>
   );
 }

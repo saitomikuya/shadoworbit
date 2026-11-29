@@ -292,6 +292,16 @@ CREATE INDEX IF NOT EXISTS idx_lb_switch_logs_group_created
     ON lb_switch_logs(group_id, id DESC);
 `,
 	},
+	{
+		version: 5,
+		name:    "005_traffic_usage_logs_indexes",
+		ddl: `
+CREATE INDEX IF NOT EXISTS idx_traffic_usage_logs_user_minute
+    ON traffic_usage_logs(user_id, log_minute DESC);
+CREATE INDEX IF NOT EXISTS idx_traffic_usage_logs_minute_cover
+    ON traffic_usage_logs(log_minute DESC, node_id, user_id, rx_bytes, tx_bytes);
+`,
+	},
 }
 
 // Migrate applies all pending schema migrations idempotently.

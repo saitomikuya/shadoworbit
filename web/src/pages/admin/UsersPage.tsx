@@ -3,6 +3,7 @@ import {
   BarChart3,
   CheckSquare,
   Edit3,
+  ExternalLink,
   KeyRound,
   Link2,
   Plus,
@@ -25,6 +26,8 @@ import type {
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { QrCodeBox } from '../../components/QrCodeBox';
 import { CopyButton } from '../../components/CopyButton';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
 import { NumericInput } from '../../components/NumericInput';
@@ -34,7 +37,17 @@ import {
   localDateTimeToRFC3339,
   randomHex,
   toLocalDateTimeInput,
+  toLocalDateTimeOffset,
 } from '../../utils/format';
+
+function toBase64Utf8(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
 export function UsersPage() {
   const toast = useToast();
@@ -95,6 +108,15 @@ export function UsersPage() {
   const [breakdownUser, setBreakdownUser] = useState<UserDTO | null>(null);
   const [breakdownData, setBreakdownData] = useState<UserTrafficBreakdownResponse | null>(null);
   const [breakdownLoading, setBreakdownLoading] = useState(false);
+
+  // Confirm Dialog
+  const [confirmState, setConfirmState] = useState<
+    | { type: 'reset_admin_traffic' }
+    | { type: 'delete_user'; user: UserDTO }
+    | { type: 'reset_user_traffic'; user: UserDTO }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -159,14 +181,26 @@ export function UsersPage() {
     }
   };
 
-  const handleResetAdminTraffic = async () => {
-    if (!window.confirm('确定将管理员 (Snell) 在各节点的已用流量记录清零吗？')) return;
+  const handleConfirmAction = async () => {
+    if (!confirmState) return;
+    setConfirmBusy(true);
     try {
-      await api.resetAdminTraffic();
-      toast.success('已清零管理员流量统计');
+      if (confirmState.type === 'reset_admin_traffic') {
+        await api.resetAdminTraffic();
+        toast.success('已清零管理员流量统计');
+      } else if (confirmState.type === 'delete_user') {
+        await api.deleteUser(confirmState.user.id);
+        toast.success(`已删除用户 "${confirmState.user.username}"`);
+      } else {
+        await api.resetUserTraffic(confirmState.user.id);
+        toast.success(`已重置 "${confirmState.user.username}" 的已用流量`);
+      }
+      setConfirmState(null);
       await load();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '清零管理员流量失败');
+      toast.error(err instanceof ApiError ? err.message : '操作失败');
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -257,28 +291,6 @@ export function UsersPage() {
       toast.error(err instanceof ApiError ? err.message : '保存用户失败');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleDelete = async (u: UserDTO) => {
-    if (!window.confirm(`确定删除用户 "${u.username}" 吗？`)) return;
-    try {
-      await api.deleteUser(u.id);
-      toast.success(`已删除用户 "${u.username}"`);
-      await load();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '删除用户失败');
-    }
-  };
-
-  const handleResetTraffic = async (u: UserDTO) => {
-    if (!window.confirm(`确定将 "${u.username}" 的已用流量和节点明细清零吗？`)) return;
-    try {
-      await api.resetUserTraffic(u.id);
-      toast.success(`已重置 "${u.username}" 的已用流量`);
-      await load();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '重置用户流量失败');
     }
   };
 
@@ -453,7 +465,7 @@ export function UsersPage() {
               </button>
               <button
                 type="button"
-                onClick={() => void handleResetAdminTraffic()}
+                onClick={() => setConfirmState({ type: 'reset_admin_traffic' })}
                 className="btn-secondary px-2.5 py-1 text-xs"
                 title="清零管理员流量统计"
               >
@@ -571,7 +583,7 @@ export function UsersPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleResetTraffic(u)}
+                    onClick={() => setConfirmState({ type: 'reset_user_traffic', user: u })}
                     className="btn-secondary px-2 py-1 text-xs"
                     title="清零已用流量"
                   >
@@ -587,7 +599,7 @@ export function UsersPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleDelete(u)}
+                    onClick={() => setConfirmState({ type: 'delete_user', user: u })}
                     className="btn-danger px-2 py-1 text-xs"
                     title="删除用户"
                   >
@@ -604,21 +616,21 @@ export function UsersPage() {
       <div className="card hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
-            <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
+            <thead className="bg-slate-50 text-left text-xs font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
               <tr>
-                <th className="px-4 py-3">用户</th>
-                <th className="px-4 py-3">状态</th>
-                <th className="px-4 py-3">已用流量 / 配额（点击查明细）</th>
-                <th className="px-4 py-3">重置日</th>
-                <th className="px-4 py-3">到期时间</th>
-                <th className="px-4 py-3">可用节点</th>
-                <th className="px-4 py-3 text-right">操作</th>
+                <th className="px-3 py-3">用户</th>
+                <th className="px-3 py-3">状态</th>
+                <th className="px-3 py-3">已用流量 / 配额</th>
+                <th className="px-3 py-3">重置日</th>
+                <th className="px-3 py-3">到期时间</th>
+                <th className="px-3 py-3">可用节点</th>
+                <th className="px-3 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {/* Pinned Admin Row */}
               <tr className="bg-indigo-50/40 hover:bg-indigo-50/70 dark:bg-indigo-950/20 dark:hover:bg-indigo-950/35">
-                <td className="px-4 py-3">
+                <td className="px-3 py-3">
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-md bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300">
                       <Shield className="h-3 w-3" />
@@ -627,12 +639,12 @@ export function UsersPage() {
                   </div>
                   <div className="text-[11px] text-slate-400">Snell + ShadowTLS v3</div>
                 </td>
-                <td className="px-4 py-3">
+                <td className="px-3 py-3">
                   <span className="inline-flex whitespace-nowrap rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
                     正常
                   </span>
                 </td>
-                <td className="px-4 py-3 font-mono text-xs">
+                <td className="px-3 py-3 font-mono text-xs">
                   <button
                     type="button"
                     onClick={() => setAdminBreakdownOpen(true)}
@@ -645,16 +657,16 @@ export function UsersPage() {
                     </div>
                   </button>
                 </td>
-                <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">不自动重置</td>
-                <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">永不过期</td>
-                <td className="px-4 py-3">
+                <td className="px-3 py-3 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">不自动重置</td>
+                <td className="px-3 py-3 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">永不过期</td>
+                <td className="px-3 py-3">
                   <span className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-indigo-200 bg-white/80 px-2 py-1 text-xs font-medium text-indigo-700 dark:border-indigo-900 dark:bg-slate-900/70 dark:text-indigo-300">
                     <Shield className="h-3.5 w-3.5" />
                     {snellNodesCount} / {nodes.length} (Snell)
                   </span>
                 </td>
-                <td className="px-4 py-3">
-                  <div className="flex flex-wrap justify-end gap-1.5">
+                <td className="px-3 py-3">
+                  <div className="flex flex-nowrap justify-end gap-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -668,11 +680,12 @@ export function UsersPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleResetAdminTraffic()}
+                      onClick={() => setConfirmState({ type: 'reset_admin_traffic' })}
                       className="btn-secondary px-2 py-1 text-xs"
                       title="清零管理员流量统计"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
+                      清零
                     </button>
                   </div>
                 </td>
@@ -680,7 +693,7 @@ export function UsersPage() {
 
               {users.length === 0 && !loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-3 py-10 text-center text-xs text-slate-500">
                     暂无普通用户，点击右上角“添加用户”创建多用户 SS2022 订阅账号。
                   </td>
                 </tr>
@@ -694,11 +707,11 @@ export function UsersPage() {
                   const expired = u.expire_at ? new Date(u.expire_at).getTime() <= Date.now() : false;
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         <div className="font-semibold text-slate-900 dark:text-white">{u.username}</div>
                         <div className="font-mono text-[11px] text-slate-400">#{u.id}</div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         {!u.enabled ? (
                           <span className="inline-flex whitespace-nowrap rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-400">
                             已禁用
@@ -713,7 +726,7 @@ export function UsersPage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs">
+                      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => void openTrafficBreakdown(u)}
@@ -728,7 +741,7 @@ export function UsersPage() {
                             </span>
                           </div>
                           {u.traffic_quota_bytes > 0 && (
-                            <div className="mt-1 h-1.5 w-32 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                            <div className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
                               <div
                                 className={`h-full rounded-full ${pct >= 95 ? 'bg-rose-500' : 'bg-indigo-500'}`}
                                 style={{ width: `${pct}%` }}
@@ -737,13 +750,13 @@ export function UsersPage() {
                           )}
                         </button>
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="px-3 py-3 whitespace-nowrap text-xs">
                         {u.billing_reset_day === 0 ? '不自动重置' : `每月 ${u.billing_reset_day} 日`}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+                      <td className="px-3 py-3 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
                         {u.expire_at ? formatDateTime(u.expire_at) : '永不过期'}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         {(() => {
                           const tableAuthorizedSSIds = (u.node_ids || []).filter((id) =>
                             ssEnabledNodeIdSet.has(id)
@@ -763,8 +776,8 @@ export function UsersPage() {
                           );
                         })()}
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap justify-end gap-1.5">
+                      <td className="px-3 py-3">
+                        <div className="flex flex-nowrap justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -792,27 +805,33 @@ export function UsersPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleResetTraffic(u)}
-                            className="btn-secondary px-2 py-1 text-xs"
+                            onClick={() => setConfirmState({ type: 'reset_user_traffic', user: u })}
+                            className="btn-secondary px-1.5 py-1 text-xs"
                             title="清零已用流量"
+                            aria-label="清零已用流量"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
+                            清零
                           </button>
                           <button
                             type="button"
                             onClick={() => openEdit(u)}
-                            className="btn-secondary px-2 py-1 text-xs"
+                            className="btn-secondary px-1.5 py-1 text-xs"
                             title="编辑用户"
+                            aria-label="编辑用户"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
+                            编辑
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleDelete(u)}
-                            className="btn-danger px-2 py-1 text-xs"
+                            onClick={() => setConfirmState({ type: 'delete_user', user: u })}
+                            className="btn-danger px-1.5 py-1 text-xs"
                             title="删除用户"
+                            aria-label="删除用户"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
+                            删除
                           </button>
                         </div>
                       </td>
@@ -886,7 +905,7 @@ export function UsersPage() {
                   setAdminPreview(null);
                 }}
               />
-              <div className="flex gap-2">
+              <div className="flex shrink-0 gap-2">
                 <button
                   type="button"
                   disabled={adminSubTokenSaving}
@@ -895,7 +914,7 @@ export function UsersPage() {
                     setAdminSubToken(next);
                     void handleSaveAdminToken(next);
                   }}
-                  className="btn-secondary flex-1 sm:flex-none px-2.5 text-xs"
+                  className="btn-secondary flex-1 sm:flex-none px-3 text-xs"
                   title="随机生成并保存新 Token"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
@@ -905,7 +924,7 @@ export function UsersPage() {
                   type="button"
                   disabled={adminSubTokenSaving}
                   onClick={() => void handleSaveAdminToken()}
-                  className="btn-primary flex-1 sm:flex-none px-2.5 text-xs"
+                  className="btn-primary flex-1 sm:flex-none px-3 text-xs"
                   title="保存手动修改的 Token"
                 >
                   <Save className="h-3.5 w-3.5" />
@@ -916,26 +935,38 @@ export function UsersPage() {
           </div>
 
           {adminSubUrl && (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60">
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Admin Surge 订阅地址
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handlePreviewAdminSub()}
-                    disabled={adminPreviewLoading}
-                    className="btn-secondary px-2.5 py-1 text-xs"
-                  >
-                    {adminPreviewLoading ? '加载中...' : adminPreview !== null ? '收起预览' : '预览输出'}
-                  </button>
-                  <CopyButton text={adminSubUrl} label="复制链接" />
+            <div className="flex flex-col gap-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-800/60">
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Admin Surge 订阅地址
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewAdminSub()}
+                      disabled={adminPreviewLoading}
+                      className="btn-secondary px-2.5 py-1 text-xs"
+                    >
+                      {adminPreviewLoading ? '加载中...' : adminPreview !== null ? '收起预览' : '预览输出'}
+                    </button>
+                    <CopyButton text={adminSubUrl} label="复制链接" />
+                    <a
+                      href={`surge:///install-config?url=${encodeURIComponent(adminSubUrl)}`}
+                      className="btn-primary px-2.5 py-1 text-xs"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      一键导入 Surge
+                    </a>
+                  </div>
                 </div>
+                <code className="block break-all font-mono text-xs text-indigo-600 dark:text-indigo-400">
+                  {adminSubUrl}
+                </code>
               </div>
-              <code className="block break-all font-mono text-xs text-indigo-600 dark:text-indigo-400">
-                {adminSubUrl}
-              </code>
+              <div className="flex shrink-0 justify-center">
+                <QrCodeBox value={adminSubUrl} size={136} label="Surge 扫码导入" />
+              </div>
             </div>
           )}
 
@@ -1180,17 +1211,36 @@ export function UsersPage() {
           />
 
           <div>
-            <div className="mb-1 flex items-center justify-between">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-medium">过期时间（可选）</label>
-              {expireInput && (
-                <button
-                  type="button"
-                  onClick={() => setExpireInput('')}
-                  className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
-                >
-                  清除（设为永不过期）
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ['+7天', 7],
+                    ['+30天', 30],
+                    ['+90天', 90],
+                    ['+1年', 365],
+                  ] as const
+                ).map(([lbl, days]) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => setExpireInput(toLocalDateTimeOffset(days * 86400 * 1000))}
+                    className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                {expireInput && (
+                  <button
+                    type="button"
+                    onClick={() => setExpireInput('')}
+                    className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    永不过期
+                  </button>
+                )}
+              </div>
             </div>
             <input
               type="datetime-local"
@@ -1353,23 +1403,23 @@ export function UsersPage() {
       >
         {keysUser && (
           <div className="space-y-4">
-            <div className="space-y-2 rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/70">
-              <div>
-                <span className="text-slate-400">16B uPSK：</span>
-                <span className="break-all">{keysUser.ss_upsk_16}</span>
-              </div>
-              <div>
-                <span className="text-slate-400">32B uPSK：</span>
-                <span className="break-all">{keysUser.ss_upsk_32}</span>
-              </div>
-              <div>
-                <span className="text-slate-400">ShadowTLS 密码：</span>
-                <span className="break-all">{keysUser.stls_password}</span>
-              </div>
-              <div>
-                <span className="text-slate-400">订阅 Token：</span>
-                <span className="break-all">{keysUser.sub_token}</span>
-              </div>
+            <div className="space-y-2.5 rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/70">
+              {(
+                [
+                  ['16B uPSK', keysUser.ss_upsk_16],
+                  ['32B uPSK', keysUser.ss_upsk_32],
+                  ['ShadowTLS 密码', keysUser.stls_password],
+                  ['订阅 Token', keysUser.sub_token],
+                ] as const
+              ).map(([label, val]) => (
+                <div key={label} className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-slate-400">{label}：</span>
+                    <span className="break-all text-slate-800 dark:text-slate-200">{val}</span>
+                  </div>
+                  <CopyButton text={val} label="复制" />
+                </div>
+              ))}
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1383,7 +1433,7 @@ export function UsersPage() {
                 onChange={(e) => setResetSubToken(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-rose-600"
               />
-              同时重置订阅链接 Token（<code>reset_sub_token</code>）
+              同时重置订阅链接 Token（旧订阅链接将立即失效）
             </label>
           </div>
         )}
@@ -1458,26 +1508,58 @@ export function UsersPage() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60">
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  订阅链接
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handlePreviewSub()}
-                    disabled={previewLoading}
-                    className="btn-secondary px-2.5 py-1 text-xs"
-                  >
-                    {previewLoading ? '加载中...' : subPreview !== null ? '收起预览' : '预览输出'}
-                  </button>
-                  <CopyButton text={subUrl} label="复制链接" />
+            <div className="flex flex-col gap-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-800/60">
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    订阅链接
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewSub()}
+                      disabled={previewLoading}
+                      className="btn-secondary px-2.5 py-1 text-xs"
+                    >
+                      {previewLoading ? '加载中...' : subPreview !== null ? '收起预览' : '预览输出'}
+                    </button>
+                    <CopyButton text={subUrl} label="复制链接" />
+                    <a
+                      href={
+                        subTarget === 'mihomo'
+                          ? `clash://install-config?url=${encodeURIComponent(subUrl)}&name=${encodeURIComponent(subUser.username)}`
+                          : subTarget === 'surge'
+                            ? `surge:///install-config?url=${encodeURIComponent(subUrl)}`
+                            : `shadowrocket://add/sub://${toBase64Utf8(subUrl)}?remark=${encodeURIComponent(subUser.username)}`
+                      }
+                      className="btn-primary px-2.5 py-1 text-xs"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      {subTarget === 'mihomo'
+                        ? '导入 Clash'
+                        : subTarget === 'surge'
+                          ? '导入 Surge'
+                          : '导入 Shadowrocket'}
+                    </a>
+                  </div>
                 </div>
+                <code className="block break-all font-mono text-xs text-indigo-600 dark:text-indigo-400">
+                  {subUrl}
+                </code>
               </div>
-              <code className="block break-all font-mono text-xs text-indigo-600 dark:text-indigo-400">
-                {subUrl}
-              </code>
+              <div className="flex shrink-0 justify-center">
+                <QrCodeBox
+                  value={subUrl}
+                  size={136}
+                  label={
+                    subTarget === 'mihomo'
+                      ? 'Clash 扫码导入'
+                      : subTarget === 'surge'
+                        ? 'Surge 扫码导入'
+                        : '小火箭扫码导入'
+                  }
+                />
+              </div>
             </div>
 
             {subPreview !== null && (
@@ -1488,6 +1570,29 @@ export function UsersPage() {
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        onClose={() => setConfirmState(null)}
+        onConfirm={handleConfirmAction}
+        busy={confirmBusy}
+        danger={confirmState?.type === 'delete_user'}
+        title={
+          confirmState?.type === 'reset_admin_traffic'
+            ? '确认清零管理员流量统计'
+            : confirmState?.type === 'delete_user'
+              ? `确认删除用户「${confirmState.user.username}」`
+              : `确认清零「${confirmState?.user.username ?? ''}」的已用流量`
+        }
+        description={
+          confirmState?.type === 'reset_admin_traffic'
+            ? '将清空管理员 (Snell) 在各节点的已用流量记录，不影响各节点的总流量统计。'
+            : confirmState?.type === 'delete_user'
+              ? '删除后该用户的订阅链接和连接密钥将立即失效，并从所有已授权节点同步移除。'
+              : '将清零该用户当前周期的已用流量和节点流量分布明细。'
+        }
+        confirmText={confirmState?.type === 'delete_user' ? '确认删除' : '确认清零'}
+      />
     </div>
   );
 }

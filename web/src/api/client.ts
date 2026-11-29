@@ -36,6 +36,7 @@ import type {
   TemplateClientType,
   TrafficUsageLogQuery,
   TrafficUsageLogsResponse,
+  TrafficUsageSummary,
   UpdateSettingsRequest,
   UpdateUserRequest,
   UserDTO,
@@ -100,10 +101,11 @@ interface RequestOptions {
   body?: unknown;
   auth?: boolean;
   allowKernelBatch400?: boolean;
+  signal?: AbortSignal;
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, auth = true, allowKernelBatch400 = false } = opts;
+  const { method = 'GET', body, auth = true, allowKernelBatch400 = false, signal } = opts;
   const headers: Record<string, string> = {};
 
   if (body !== undefined) {
@@ -120,6 +122,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
   });
 
   const data = await parseResponseBody(res);
@@ -241,8 +244,10 @@ export const api = {
     }),
   syncNode: (id: number) =>
     request<NodeSyncResponse>(`/api/v1/admin/nodes/${id}/sync`, { method: 'POST' }),
-  getNodeInstallCmd: (id: number) =>
-    request<InstallCmdResponse>(`/api/v1/admin/nodes/${id}/install-cmd`),
+  getNodeInstallCmd: (id: number, installDir?: string) => {
+    const qs = installDir && installDir.trim() ? `?install_dir=${encodeURIComponent(installDir.trim())}` : '';
+    return request<InstallCmdResponse>(`/api/v1/admin/nodes/${id}/install-cmd${qs}`);
+  },
 
   // DNS Rule Groups
   listDnsRules: () => request<DNSRuleGroup[]>('/api/v1/admin/dns-rules'),
@@ -333,19 +338,29 @@ export const api = {
     const qs = params.toString();
     return request<DailyTrafficEntry[]>(`/api/v1/admin/traffic/daily${qs ? `?${qs}` : ''}`);
   },
-  getTrafficLogs: (query: TrafficUsageLogQuery) => {
+  getTrafficLogs: (query: TrafficUsageLogQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (query.node_id && query.node_id > 0) params.set('node_id', String(query.node_id));
     if (query.user_id !== undefined && query.user_id >= 0) params.set('user_id', String(query.user_id));
     if (query.from) params.set('from', query.from);
     if (query.to) params.set('to', query.to);
+    if (query.before) params.set('before', query.before);
     if (query.limit && query.limit > 0) params.set('limit', String(query.limit));
     if (query.merge !== undefined) params.set('merge', String(query.merge));
     if (query.merge_gap_minutes && query.merge_gap_minutes > 0) {
       params.set('merge_gap_minutes', String(query.merge_gap_minutes));
     }
     const qs = params.toString();
-    return request<TrafficUsageLogsResponse>(`/api/v1/admin/traffic/logs${qs ? `?${qs}` : ''}`);
+    return request<TrafficUsageLogsResponse>(`/api/v1/admin/traffic/logs${qs ? `?${qs}` : ''}`, { signal });
+  },
+  getTrafficSummary: (query: Pick<TrafficUsageLogQuery, 'node_id' | 'user_id' | 'from' | 'to'>, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (query.node_id && query.node_id > 0) params.set('node_id', String(query.node_id));
+    if (query.user_id !== undefined && query.user_id >= 0) params.set('user_id', String(query.user_id));
+    if (query.from) params.set('from', query.from);
+    if (query.to) params.set('to', query.to);
+    const qs = params.toString();
+    return request<TrafficUsageSummary>(`/api/v1/admin/traffic/summary${qs ? `?${qs}` : ''}`, { signal });
   },
 
   // System Settings

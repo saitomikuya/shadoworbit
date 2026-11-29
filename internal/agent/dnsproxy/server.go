@@ -308,13 +308,17 @@ func (s *Server) ApplyProtocolConfig(cfg protocol.DNSConfig) error {
 	}
 
 	next := Config{
-		ListenHost:      host,
-		ListenPort:      port,
-		UnlockEnabled:   cfg.UnlockEnabled,
-		UnlockServer:    cfg.UnlockServer,
-		Rules:           slices.Clone(cfg.Rules),
-		UpstreamDNS:     upstream,
-		UpstreamTimeout: cur.UpstreamTimeout,
+		ListenHost:       host,
+		ListenPort:       port,
+		UnlockEnabled:    cfg.UnlockEnabled,
+		UnlockServer:     cfg.UnlockServer,
+		Rules:            slices.Clone(cfg.Rules),
+		UpstreamDNS:      upstream,
+		UpstreamTimeout:  cur.UpstreamTimeout,
+		CacheMaxEntries:  cur.CacheMaxEntries,
+		CacheMinTTL:      cur.CacheMinTTL,
+		CacheMaxTTL:      cur.CacheMaxTTL,
+		CacheNegativeTTL: cur.CacheNegativeTTL,
 	}
 	return s.updateConfigLocked(next)
 }
@@ -508,6 +512,7 @@ func (s *Server) serveDNSWithContext(baseCtx context.Context, w dns.ResponseWrit
 	if addr := w.RemoteAddr(); addr != nil && strings.HasPrefix(addr.Network(), "tcp") {
 		isTCP = true
 	}
+	cacheable := st.cache != nil && len(r.Question) == 1 && !r.CheckingDisabled
 
 	if st.unlockEnabled && st.matcher.MatchDomain(q.Name) {
 		if isBlockedUnlockQtype(q.Qtype) {
@@ -520,12 +525,34 @@ func (s *Server) serveDNSWithContext(baseCtx context.Context, w dns.ResponseWrit
 				writeServFail(w, r)
 				return
 			}
+			var cacheKey dnsCacheKey
+			if cacheable {
+				cacheKey = makeCacheKey(q, true)
+				if cached, hit := st.cache.Get(cacheKey, time.Now()); hit {
+					cached.Question = slices.Clone(r.Question)
+					finalizeAndWrite(w, r, cached, isTCP)
+					return
+				}
+			}
 			resp, err := exchangeUpstream(baseCtx, r, st.unlockServer, isTCP, st.timeout)
 			if err != nil || resp == nil {
 				writeServFail(w, r)
 				return
 			}
+			if cacheable {
+				st.cache.Set(cacheKey, resp, time.Now())
+			}
 			finalizeAndWrite(w, r, resp, isTCP)
+			return
+		}
+	}
+
+	var cacheKey dnsCacheKey
+	if cacheable {
+		cacheKey = makeCacheKey(q, false)
+		if cached, hit := st.cache.Get(cacheKey, time.Now()); hit {
+			cached.Question = slices.Clone(r.Question)
+			finalizeAndWrite(w, r, cached, isTCP)
 			return
 		}
 	}
@@ -545,6 +572,9 @@ func (s *Server) serveDNSWithContext(baseCtx context.Context, w dns.ResponseWrit
 			continue
 		}
 		if !isFailoverRcode(resp.Rcode) {
+			if cacheable {
+				st.cache.Set(cacheKey, resp, time.Now())
+			}
 			finalizeAndWrite(w, r, resp, isTCP)
 			return
 		}

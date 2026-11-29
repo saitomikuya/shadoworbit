@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,19 +36,24 @@ var (
 
 // Config holds Node Agent runtime configuration.
 type Config struct {
-	PanelURL         string
-	NodeToken        string
-	DataDir          string
-	Iface            string
-	SnellBin         string
-	ShadowTLSBin     string
-	SingBoxBin       string
-	LocalDNSPort     int
-	StatsPort        int
-	TLSSkipVerify    bool
-	ShowVersion      bool
-	ProcNetDevPath   string
-	ProcNetRoutePath string
+	PanelURL                string
+	NodeToken               string
+	DataDir                 string
+	Iface                   string
+	SnellBin                string
+	ShadowTLSBin            string
+	SingBoxBin              string
+	SingBoxLogLevel         string
+	LocalDNSPort            int
+	StatsPort               int
+	DNSCacheSize            int
+	PublicIPRefreshInterval time.Duration
+	GitHubProxy             string
+	TLSSkipVerify           bool
+	ShowVersion             bool
+	HealthCheck             bool
+	ProcNetDevPath          string
+	ProcNetRoutePath        string
 }
 
 type runtimeOptions struct {
@@ -55,6 +61,7 @@ type runtimeOptions struct {
 	PublicIPEndpointsV4     []string
 	PublicIPEndpointsV6     []string
 	MetricsInterval         time.Duration
+	PublicIPRefreshInterval time.Duration
 	BackoffBase             time.Duration
 	BackoffMax              time.Duration
 	PingInterval            time.Duration
@@ -100,6 +107,17 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 		tlsSkipVerify = b
 	}
 
+	dnsCacheSize := dnsproxy.DefaultCacheMaxEntries
+	if v := strings.TrimSpace(getenv("DNS_CACHE_SIZE")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid DNS_CACHE_SIZE %q: %w", v, err)
+		}
+		dnsCacheSize = n
+	}
+
+	publicIPRefreshRaw := envOrDefault("PUBLIC_IP_REFRESH_INTERVAL", "15m")
+
 	cfg := Config{
 		PanelURL:         strings.TrimSpace(getenv("PANEL_URL")),
 		NodeToken:        strings.TrimSpace(getenv("NODE_TOKEN")),
@@ -108,8 +126,11 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 		SnellBin:         envOrDefault("SNELL_BIN", "snell-server"),
 		ShadowTLSBin:     envOrDefault("SHADOW_TLS_BIN", "shadow-tls"),
 		SingBoxBin:       envOrDefault("SING_BOX_BIN", "sing-box"),
+		SingBoxLogLevel:  envOrDefault("SING_BOX_LOG_LEVEL", "warn"),
 		LocalDNSPort:     localDNSPort,
 		StatsPort:        statsPort,
+		DNSCacheSize:     dnsCacheSize,
+		GitHubProxy:      strings.TrimSpace(getenv("GITHUB_PROXY")),
 		TLSSkipVerify:    tlsSkipVerify,
 		ProcNetDevPath:   strings.TrimSpace(getenv("PROC_NET_DEV_PATH")),
 		ProcNetRoutePath: strings.TrimSpace(getenv("PROC_NET_ROUTE_PATH")),
@@ -124,10 +145,15 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 	fs.StringVar(&cfg.SnellBin, "snell-bin", cfg.SnellBin, "snell-server binary path")
 	fs.StringVar(&cfg.ShadowTLSBin, "shadow-tls-bin", cfg.ShadowTLSBin, "shadow-tls binary path")
 	fs.StringVar(&cfg.SingBoxBin, "sing-box-bin", cfg.SingBoxBin, "sing-box binary path")
+	fs.StringVar(&cfg.SingBoxLogLevel, "sing-box-log-level", cfg.SingBoxLogLevel, "sing-box log level (trace|debug|info|warn|error|fatal|panic)")
 	fs.IntVar(&cfg.LocalDNSPort, "local-dns-port", cfg.LocalDNSPort, "loopback DNS dispatcher port")
 	fs.IntVar(&cfg.StatsPort, "stats-port", cfg.StatsPort, "sing-box V2Ray Stats gRPC port")
+	fs.IntVar(&cfg.DNSCacheSize, "dns-cache-size", cfg.DNSCacheSize, "DNS proxy cache capacity (0 disables)")
+	fs.StringVar(&publicIPRefreshRaw, "public-ip-refresh-interval", publicIPRefreshRaw, "background public IP refresh interval (e.g. 15m, off)")
+	fs.StringVar(&cfg.GitHubProxy, "github-proxy", cfg.GitHubProxy, "optional GitHub mirror prefix for kernel downloads")
 	fs.BoolVar(&cfg.TLSSkipVerify, "tls-skip-verify", cfg.TLSSkipVerify, "skip TLS certificate verification")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version information and exit")
+	fs.BoolVar(&cfg.HealthCheck, "healthcheck", false, "verify agent heartbeat health and exit")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parse flags: %w", err)
@@ -135,6 +161,31 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 	if cfg.ShowVersion {
 		return cfg, nil
 	}
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return Config{}, errors.New("DATA_DIR cannot be empty")
+	}
+	if cfg.HealthCheck {
+		return cfg, nil
+	}
+
+	if cfg.DNSCacheSize < 0 {
+		return Config{}, fmt.Errorf("invalid dns-cache-size %d: must be >= 0", cfg.DNSCacheSize)
+	}
+	if err := validateSingBoxLogLevel(cfg.SingBoxLogLevel); err != nil {
+		return Config{}, err
+	}
+	cfg.SingBoxLogLevel = strings.ToLower(strings.TrimSpace(cfg.SingBoxLogLevel))
+
+	refreshInterval, err := parsePublicIPRefreshInterval(publicIPRefreshRaw)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PublicIPRefreshInterval = refreshInterval
+
+	if err := validateOptionalHTTPProxy(cfg.GitHubProxy); err != nil {
+		return Config{}, err
+	}
+	cfg.GitHubProxy = strings.TrimSpace(cfg.GitHubProxy)
 
 	normalizedURL, err := validatePanelURL(cfg.PanelURL)
 	if err != nil {
@@ -144,9 +195,6 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 
 	if strings.TrimSpace(cfg.NodeToken) == "" {
 		return Config{}, errors.New("NODE_TOKEN cannot be empty")
-	}
-	if strings.TrimSpace(cfg.DataDir) == "" {
-		return Config{}, errors.New("DATA_DIR cannot be empty")
 	}
 	if err := validateConfigPorts(cfg.LocalDNSPort, cfg.StatsPort); err != nil {
 		return Config{}, err
@@ -166,6 +214,148 @@ func validateConfigPorts(localDNSPort, statsPort int) error {
 		return fmt.Errorf("local-dns-port (%d) cannot equal stats-port (%d)", localDNSPort, statsPort)
 	}
 	return nil
+}
+
+func validateSingBoxLogLevel(raw string) error {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "trace", "debug", "info", "warn", "error", "fatal", "panic":
+		return nil
+	default:
+		return fmt.Errorf("invalid SING_BOX_LOG_LEVEL %q: must be trace, debug, info, warn, error, fatal, or panic", raw)
+	}
+}
+
+func parsePublicIPRefreshInterval(raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 15 * time.Minute, nil
+	}
+	switch strings.ToLower(trimmed) {
+	case "off", "false", "0", "disable", "disabled":
+		return -1, nil
+	}
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid PUBLIC_IP_REFRESH_INTERVAL %q: %w", raw, err)
+	}
+	if d <= 0 {
+		return -1, nil
+	}
+	return d, nil
+}
+
+func validateOptionalHTTPProxy(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n\x00") {
+		return fmt.Errorf("invalid GITHUB_PROXY %q: contains whitespace or control characters", raw)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("invalid GITHUB_PROXY %q: %w", raw, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid GITHUB_PROXY %q: must be an http/https URL", raw)
+	}
+	return nil
+}
+
+const (
+	heartbeatFilename = ".heartbeat"
+	heartbeatInterval = 10 * time.Second
+	heartbeatMaxAge   = 35 * time.Second
+)
+
+type agentHeartbeat struct {
+	PID         int    `json:"pid"`
+	TS          int64  `json:"ts"`
+	Version     string `json:"version"`
+	WSConnected bool   `json:"ws_connected"`
+}
+
+func writeHeartbeat(dataDir string, connected bool) error {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(agentHeartbeat{
+		PID:         os.Getpid(),
+		TS:          time.Now().UTC().Unix(),
+		Version:     version,
+		WSConnected: connected,
+	})
+	if err != nil {
+		return err
+	}
+	tmpFile, err := os.CreateTemp(dataDir, ".heartbeat.tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmpFile.Write(payload); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Chmod(0o640); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, filepath.Join(dataDir, heartbeatFilename)); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func checkHeartbeat(dataDir string, now time.Time, maxAge time.Duration) error {
+	hbPath := filepath.Join(dataDir, heartbeatFilename)
+	raw, err := os.ReadFile(hbPath)
+	if err != nil {
+		return fmt.Errorf("read heartbeat %s: %w", hbPath, err)
+	}
+	var hb agentHeartbeat
+	if err := json.Unmarshal(raw, &hb); err != nil {
+		return fmt.Errorf("parse heartbeat %s: %w", hbPath, err)
+	}
+	if hb.PID <= 0 {
+		return fmt.Errorf("invalid heartbeat pid %d", hb.PID)
+	}
+	if hb.TS <= 0 {
+		return errors.New("invalid heartbeat timestamp")
+	}
+	if maxAge > 0 {
+		age := now.UTC().Sub(time.Unix(hb.TS, 0).UTC())
+		if age > maxAge {
+			return fmt.Errorf("heartbeat stale (%s old, max %s)", age.Round(time.Second), maxAge)
+		}
+	}
+	if err := syscall.Kill(hb.PID, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return fmt.Errorf("agent process %d not alive: %w", hb.PID, err)
+	}
+	return nil
+}
+
+func checkHostTCPFastOpen(path string) (int, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	val, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return 0, false
+	}
+	return val, true
 }
 
 func validatePanelURL(raw string) (string, error) {
@@ -278,6 +468,23 @@ func runWithOptions(
 		_, err := fmt.Fprintf(stdout, "node-agent version=%s commit=%s date=%s\n", version, commit, date)
 		return err
 	}
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return errors.New("DATA_DIR cannot be empty")
+	}
+	if cfg.HealthCheck {
+		if err := checkHeartbeat(cfg.DataDir, time.Now().UTC(), heartbeatMaxAge); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(stdout, "ok")
+		return err
+	}
+
+	if err := validateSingBoxLogLevel(cfg.SingBoxLogLevel); err != nil {
+		return err
+	}
+	if err := validateOptionalHTTPProxy(cfg.GitHubProxy); err != nil {
+		return err
+	}
 
 	normalizedURL, err := validatePanelURL(cfg.PanelURL)
 	if err != nil {
@@ -286,9 +493,6 @@ func runWithOptions(
 	cfg.PanelURL = normalizedURL
 	if strings.TrimSpace(cfg.NodeToken) == "" {
 		return errors.New("NODE_TOKEN cannot be empty")
-	}
-	if strings.TrimSpace(cfg.DataDir) == "" {
-		return errors.New("DATA_DIR cannot be empty")
 	}
 	if err := validateConfigPorts(cfg.LocalDNSPort, cfg.StatsPort); err != nil {
 		return err
@@ -304,13 +508,26 @@ func runWithOptions(
 
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	logger.Info("node agent initialized",
+		"version", version,
 		"panel_url", redactPanelURL(cfg.PanelURL),
 		"node_token", RedactToken(cfg.NodeToken),
 		"data_dir", cfg.DataDir,
 		"iface", cfg.Iface,
 		"local_dns_port", cfg.LocalDNSPort,
 		"stats_port", cfg.StatsPort,
+		"dns_cache_size", cfg.DNSCacheSize,
+		"sing_box_log_level", cfg.SingBoxLogLevel,
 	)
+
+	if tfoVal, ok := checkHostTCPFastOpen("/proc/sys/net/ipv4/tcp_fastopen"); ok {
+		logger.Info("checked host TCP Fast Open setting", "host_tcp_fastopen", tfoVal)
+		if tfoVal&2 == 0 {
+			logger.Warn("host kernel server-side TCP Fast Open is disabled; TFO config will not take effect until enabled",
+				"host_tcp_fastopen", tfoVal,
+				"hint", "sysctl -w net.ipv4.tcp_fastopen=3",
+			)
+		}
+	}
 
 	procNetDevPath := strings.TrimSpace(cfg.ProcNetDevPath)
 	if procNetDevPath == "" {
@@ -323,11 +540,9 @@ func runWithOptions(
 
 	cachedCfg, hasCached := loadLastConfig(filepath.Join(cfg.DataDir, lastConfigFilename), logger)
 
-	initialDNS := dnsproxy.Config{
-		ListenHost:  dnsproxy.DefaultListenHost,
-		ListenPort:  cfg.LocalDNSPort,
-		UpstreamDNS: dnsproxy.DefaultUpstreamDNS,
-	}
+	initialDNS := dnsproxy.DefaultConfig()
+	initialDNS.ListenPort = cfg.LocalDNSPort
+	initialDNS.CacheMaxEntries = cfg.DNSCacheSize
 	dnsSrv, err := dnsproxy.New(initialDNS)
 	if err != nil {
 		return fmt.Errorf("init dnsproxy: %w", err)
@@ -356,6 +571,7 @@ func runWithOptions(
 		SnellBin:                cfg.SnellBin,
 		ShadowTLSBin:            cfg.ShadowTLSBin,
 		SingBoxBin:              cfg.SingBoxBin,
+		SingBoxLogLevel:         cfg.SingBoxLogLevel,
 		StatsPort:               cfg.StatsPort,
 		LocalDNSPort:            cfg.LocalDNSPort,
 		OnEvent:                 supervisorEventHandler(emitEvent),
@@ -416,6 +632,7 @@ func runWithOptions(
 	upd, err := updater.New(updater.Options{
 		DataDir:          cfg.DataDir,
 		Controller:       sup,
+		GitHubProxy:      cfg.GitHubProxy,
 		OnEvent:          emitEvent,
 		AcquireApplyLock: coord.AcquireOpLock,
 	})
@@ -423,15 +640,24 @@ func runWithOptions(
 		return fmt.Errorf("init updater: %w", err)
 	}
 
+	publicIPRefresh := cfg.PublicIPRefreshInterval
+	if opts.PublicIPRefreshInterval != 0 {
+		publicIPRefresh = opts.PublicIPRefreshInterval
+	}
+	if publicIPRefresh <= 0 {
+		publicIPRefresh = -1
+	}
+
 	wsClient, err := wsclient.New(wsclient.Options{
-		PanelURL:        cfg.PanelURL,
-		NodeToken:       cfg.NodeToken,
-		TLSSkipVerify:   cfg.TLSSkipVerify,
-		MetricsInterval: opts.MetricsInterval,
-		BackoffBase:     opts.BackoffBase,
-		BackoffMax:      opts.BackoffMax,
-		PingInterval:    opts.PingInterval,
-		Logger:          logger,
+		PanelURL:                cfg.PanelURL,
+		NodeToken:               cfg.NodeToken,
+		TLSSkipVerify:           cfg.TLSSkipVerify,
+		MetricsInterval:         opts.MetricsInterval,
+		PublicIPRefreshInterval: publicIPRefresh,
+		BackoffBase:             opts.BackoffBase,
+		BackoffMax:              opts.BackoffMax,
+		PingInterval:            opts.PingInterval,
+		Logger:                  logger,
 		BuildHello: func(hctx context.Context) protocol.AgentHello {
 			osName, arch, cpuCores, totalRAM := col.HostInfo()
 			var ipv4, ipv6 string
@@ -448,6 +674,7 @@ func runWithOptions(
 				versions = sup.Versions(hctx)
 			}()
 			wg.Wait()
+			versions.Agent = version
 
 			return protocol.AgentHello{
 				OS:             osName,
@@ -460,6 +687,8 @@ func runWithOptions(
 				ConfigRevision: coord.CurrentRevision(),
 			}
 		},
+		RefreshPublicIP:       col.DetectPublicIPs,
+		CurrentConfigRevision: coord.CurrentRevision,
 		StageMetrics: func(mctx context.Context) (protocol.AgentMetrics, func() error, error) {
 			return col.StageMetrics(mctx, sup.Health())
 		},
@@ -511,12 +740,30 @@ func runWithOptions(
 		wsDone <- wsClient.Run(ctx)
 	}()
 
+	_ = writeHeartbeat(cfg.DataDir, wsClient.Connected())
+	hbDone := make(chan struct{})
+	go func() {
+		defer close(hbDone)
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = writeHeartbeat(cfg.DataDir, wsClient.Connected())
+			}
+		}
+	}()
+
 	if ready != nil {
 		close(ready)
 	}
 
 	<-ctx.Done()
 	logger.Info("node agent shutting down")
+	<-hbDone
+	_ = os.Remove(filepath.Join(cfg.DataDir, heartbeatFilename))
 
 	// Clean reverse-order shutdown for tini: wsclient -> collector -> supervisor -> dnsproxy.
 	wsTimer := time.NewTimer(10 * time.Second)

@@ -1364,3 +1364,45 @@ func TestAgentWS_CloseAbortsTeardownPromptly(t *testing.T) {
 		t.Fatalf("expected Hub.Close() to abort promptly (<1s), took %s", elapsed)
 	}
 }
+
+func TestAgentWS_HelloPreservesAgentVersion(t *testing.T) {
+	st := openTestStore(t)
+	h := hub.NewHub(st, nil, hub.WithPublicDebounce(10*time.Millisecond))
+	t.Cleanup(func() { _ = h.Close() })
+	srv := newTestServer(t, h)
+
+	node, tok := createTestNode(t, st, "agent-ver-node", true)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	c, _, err := dialAgentWS(ctx, srv.URL, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	_ = readEnvelope(t, c, 3*time.Second)
+
+	if err := sendAgentEnvelope(ctx, c, protocol.MsgTypeAgentHello, "h-ver", protocol.AgentHello{
+		OS:   "linux",
+		Arch: "amd64",
+		Versions: protocol.AgentVersions{
+			Agent:       " v1.9.0 ",
+			SingBox:     "sing-box version 1.14.4",
+			SnellServer: "snell-server v5.0.0",
+			ShadowTLS:   "shadow-tls 0.2.25",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		n, err := st.GetNodeByID(ctx, node.ID)
+		if err == nil && n.ReportedVersions.Agent == "v1.9.0" && n.ReportedVersions.SingBox == "1.14.4" {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	n, _ := st.GetNodeByID(ctx, node.ID)
+	t.Fatalf("expected ReportedVersions.Agent=v1.9.0 preserved, got %+v", n.ReportedVersions)
+}

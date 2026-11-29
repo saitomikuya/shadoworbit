@@ -357,6 +357,9 @@ func (s *Scheduler) DispatchKernelUpdate(ctx context.Context, req KernelUpdateRe
 		}
 	}
 
+	githubProxy, _ := s.store.GetSettingOrDefault(ctx, "github_proxy", "")
+	githubProxy = strings.TrimSpace(githubProxy)
+
 	res := &KernelUpdateBatchResult{
 		Dispatched: []int64{},
 		Failed:     []KernelUpdateNodeResult{},
@@ -409,6 +412,7 @@ func (s *Scheduler) DispatchKernelUpdate(ctx context.Context, req KernelUpdateRe
 			Version:     version,
 			DownloadURL: downloadURL,
 			SHA256:      resolvedSHA,
+			GitHubProxy: githubProxy,
 		}
 		err = s.hub.SendKernelUpdate(ctx, nid, cmd)
 		switch {

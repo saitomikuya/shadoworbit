@@ -124,6 +124,12 @@ func (s *Supervisor) resolveBinary(raw string) (string, error) {
 	if strings.Contains(raw, "/") || filepath.IsAbs(raw) {
 		return filepath.Abs(raw)
 	}
+	if s.binDir != "" {
+		overridePath := filepath.Join(s.binDir, raw)
+		if info, err := os.Stat(overridePath); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return filepath.Abs(overridePath)
+		}
+	}
 	resolved, err := exec.LookPath(raw)
 	if err != nil {
 		return "", err

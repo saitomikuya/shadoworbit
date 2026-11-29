@@ -1733,3 +1733,172 @@ func TestDNSProxy_RawMalformedWireAndConcurrentReload(t *testing.T) {
 		t.Fatalf("unexpected post-stress answer: %+v", resp.Answer)
 	}
 }
+
+func TestDNSCache_HitExpiryNegativeLRUAndReloadFlush(t *testing.T) {
+	t.Run("unit cache TTL decrement, expiry, truncated/servfail skip, and LRU eviction", func(t *testing.T) {
+		c := newDNSCache(2, 10*time.Second, 60*time.Second, 20*time.Second)
+		baseTime := time.Unix(1700000000, 0)
+
+		makeResp := func(qname string, ttl uint32, ip string) *dns.Msg {
+			m := new(dns.Msg)
+			m.SetQuestion(qname, dns.TypeA)
+			m.Response = true
+			m.Rcode = dns.RcodeSuccess
+			m.Answer = []dns.RR{
+				&dns.A{
+					Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
+					A:   net.ParseIP(ip),
+				},
+			}
+			m.SetEdns0(4096, false)
+			return m
+		}
+
+		k1 := dnsCacheKey{name: "a.example.com.", qtype: dns.TypeA, qclass: dns.ClassINET, unlockRoute: false}
+		k2 := dnsCacheKey{name: "b.example.com.", qtype: dns.TypeA, qclass: dns.ClassINET, unlockRoute: false}
+		k3 := dnsCacheKey{name: "c.example.com.", qtype: dns.TypeA, qclass: dns.ClassINET, unlockRoute: false}
+
+		c.Set(k1, makeResp("a.example.com.", 30, "1.1.1.1"), baseTime)
+		c.Set(k2, makeResp("b.example.com.", 30, "2.2.2.2"), baseTime)
+
+		// Touch k1 so k2 becomes LRU, then verify TTL decrements and OPT was stripped.
+		got, ok := c.Get(k1, baseTime.Add(5*time.Second))
+		if !ok || len(got.Answer) != 1 {
+			t.Fatalf("expected cache hit for k1")
+		}
+		if got.Answer[0].Header().Ttl != 25 {
+			t.Fatalf("expected decremented TTL 25, got %d", got.Answer[0].Header().Ttl)
+		}
+		if got.IsEdns0() != nil {
+			t.Fatalf("expected cached OPT RR stripped from Extra")
+		}
+
+		// Insert k3 -> k2 must be evicted (capacity=2), k1 preserved.
+		c.Set(k3, makeResp("c.example.com.", 30, "3.3.3.3"), baseTime.Add(6*time.Second))
+		if _, ok := c.Get(k2, baseTime.Add(7*time.Second)); ok {
+			t.Fatalf("expected LRU entry k2 to be evicted")
+		}
+		if _, ok := c.Get(k1, baseTime.Add(7*time.Second)); !ok {
+			t.Fatalf("expected MRU entry k1 to remain cached")
+		}
+
+		// Expiry at +30s.
+		if _, ok := c.Get(k1, baseTime.Add(30*time.Second)); ok {
+			t.Fatalf("expected k1 expired at +30s")
+		}
+
+		// Truncated and SERVFAIL responses must NOT be cached.
+		trunc := makeResp("trunc.example.com.", 30, "4.4.4.4")
+		trunc.Truncated = true
+		kTrunc := dnsCacheKey{name: "trunc.example.com.", qtype: dns.TypeA, qclass: dns.ClassINET}
+		c.Set(kTrunc, trunc, baseTime)
+		if _, ok := c.Get(kTrunc, baseTime.Add(time.Second)); ok {
+			t.Fatalf("expected truncated response not cached")
+		}
+
+		sf := new(dns.Msg)
+		sf.SetQuestion("sf.example.com.", dns.TypeA)
+		sf.Response = true
+		sf.Rcode = dns.RcodeServerFailure
+		kSF := dnsCacheKey{name: "sf.example.com.", qtype: dns.TypeA, qclass: dns.ClassINET}
+		c.Set(kSF, sf, baseTime)
+		if _, ok := c.Get(kSF, baseTime.Add(time.Second)); ok {
+			t.Fatalf("expected SERVFAIL response not cached")
+		}
+	})
+
+	t.Run("server cache hits, NXDOMAIN caching, CD bypass, and reload flush", func(t *testing.T) {
+		unlockMock := startMockDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
+			resp := new(dns.Msg)
+			resp.SetReply(r)
+			resp.RecursionAvailable = true
+			resp.Answer = []dns.RR{&dns.A{
+				Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120},
+				A:   net.ParseIP("10.20.30.40"),
+			}}
+			_ = w.WriteMsg(resp)
+		})
+		normalMock := startMockDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
+			resp := new(dns.Msg)
+			resp.SetReply(r)
+			resp.RecursionAvailable = true
+			if r.Question[0].Name == "missing.example.com." {
+				resp.Rcode = dns.RcodeNameError
+				_ = w.WriteMsg(resp)
+				return
+			}
+			resp.Answer = []dns.RR{&dns.A{
+				Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120},
+				A:   net.ParseIP("93.184.216.34"),
+			}}
+			_ = w.WriteMsg(resp)
+		})
+
+		srv, err := New(Config{
+			ListenHost:       "127.0.0.1",
+			ListenPort:       0,
+			UnlockEnabled:    true,
+			UnlockServer:     unlockMock.addr,
+			Rules:            []string{"netflix.com"},
+			UpstreamDNS:      normalMock.addr,
+			UpstreamTimeout:  time.Second,
+			CacheMaxEntries:  64,
+			CacheMinTTL:      10 * time.Second,
+			CacheMaxTTL:      120 * time.Second,
+			CacheNegativeTTL: 15 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := srv.Start(context.Background()); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		t.Cleanup(func() { _ = srv.Stop(context.Background()) })
+
+		// 1. Two queries for example.com -> 1 upstream hit (case-insensitive cache hit).
+		r1 := exchangeQuery(t, "udp", srv.Addr(), "example.com", dns.TypeA, 0)
+		r2 := exchangeQuery(t, "tcp", srv.Addr(), "EXAMPLE.COM", dns.TypeA, 0)
+		if len(r1.Answer) != 1 || len(r2.Answer) != 1 {
+			t.Fatalf("unexpected cached answers")
+		}
+		if normalMock.Hits() != 1 {
+			t.Fatalf("expected 1 normal upstream hit after cache hit, got %d", normalMock.Hits())
+		}
+
+		// 2. NXDOMAIN cached.
+		nx1 := exchangeQuery(t, "udp", srv.Addr(), "missing.example.com", dns.TypeA, 0)
+		nx2 := exchangeQuery(t, "udp", srv.Addr(), "missing.example.com", dns.TypeA, 0)
+		if nx1.Rcode != dns.RcodeNameError || nx2.Rcode != dns.RcodeNameError {
+			t.Fatalf("expected NXDOMAIN rcodes")
+		}
+		if normalMock.Hits() != 2 {
+			t.Fatalf("expected 2 total normal upstream hits after NXDOMAIN cache, got %d", normalMock.Hits())
+		}
+
+		// 3. Unlock domain cached cleanly under unlockMock.
+		u1 := exchangeQuery(t, "udp", srv.Addr(), "www.netflix.com", dns.TypeA, 0)
+		u2 := exchangeQuery(t, "udp", srv.Addr(), "www.netflix.com", dns.TypeA, 0)
+		if u1.Answer[0].(*dns.A).A.String() != "10.20.30.40" || u2.Answer[0].(*dns.A).A.String() != "10.20.30.40" {
+			t.Fatalf("unexpected unlock answer")
+		}
+		if unlockMock.Hits() != 1 {
+			t.Fatalf("expected 1 unlock upstream hit after cache hit, got %d", unlockMock.Hits())
+		}
+
+		// 4. ApplyProtocolConfig preserves CacheMaxEntries and flushes cached entries.
+		if err := srv.ApplyProtocolConfig(protocol.DNSConfig{
+			UnlockEnabled: true,
+			UnlockServer:  unlockMock.addr,
+			Rules:         []string{"netflix.com"},
+			UpstreamDNS:   normalMock.addr,
+			LocalPort:     0,
+		}); err != nil {
+			t.Fatalf("ApplyProtocolConfig failed: %v", err)
+		}
+		_ = exchangeQuery(t, "udp", srv.Addr(), "example.com", dns.TypeA, 0)
+		_ = exchangeQuery(t, "udp", srv.Addr(), "example.com", dns.TypeA, 0)
+		if normalMock.Hits() != 3 {
+			t.Fatalf("expected 1 more upstream hit after reload flush + cache re-hit (total 3), got %d", normalMock.Hits())
+		}
+	})
+}

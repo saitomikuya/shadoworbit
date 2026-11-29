@@ -4,6 +4,7 @@ import { api, ApiError } from '../../api/client';
 import type { DNSRuleGroup } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formatDateTime } from '../../utils/format';
 
 export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
@@ -17,6 +18,8 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
   const [description, setDescription] = useState('');
   const [rulesText, setRulesText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<DNSRuleGroup | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -83,16 +86,18 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  const handleDelete = async (g: DNSRuleGroup) => {
-    if (!window.confirm(`确定删除 DNS 规则组 "${g.name}" 吗？关联节点将取消绑定并触发配置同步。`)) {
-      return;
-    }
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
     try {
-      await api.deleteDnsRule(g.id);
+      await api.deleteDnsRule(deleteTarget.id);
       toast.success('已删除 DNS 规则组');
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '删除 DNS 规则组失败');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -162,7 +167,7 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
                   <button type="button" onClick={() => openEdit(g)} className="btn-secondary px-2.5 py-1 text-xs">
                     <Edit3 className="h-3.5 w-3.5" /> 编辑
                   </button>
-                  <button type="button" onClick={() => void handleDelete(g)} className="btn-danger px-2.5 py-1 text-xs">
+                  <button type="button" onClick={() => setDeleteTarget(g)} className="btn-danger px-2.5 py-1 text-xs">
                     <Trash2 className="h-3.5 w-3.5" /> 删除
                   </button>
                 </div>
@@ -224,6 +229,17 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        busy={deleteBusy}
+        danger
+        title={`确认删除 DNS 规则组「${deleteTarget?.name ?? ''}」`}
+        description="删除后关联节点将取消绑定该规则组并触发在线配置同步。"
+        confirmText="确认删除"
+      />
     </div>
   );
 }

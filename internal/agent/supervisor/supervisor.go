@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -144,7 +145,7 @@ func (s *Supervisor) ApplyConfig(ctx context.Context, cfg protocol.ServerConfigS
 	if cloned.SS.Enabled {
 		var useTypedDNS bool
 		useTypedDNS, hasV2RayAPI = s.detectSingBoxCapabilities(ctx)
-		singBoxBytes, err = renderSingBoxJSON(cloned.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI)
+		singBoxBytes, err = renderSingBoxJSONWithLogLevel(cloned.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI, s.opts.SingBoxLogLevel)
 		if err != nil {
 			s.emitEvent(protocol.AgentEvent{
 				Event:          protocol.EventConfigError,
@@ -599,7 +600,7 @@ func (s *Supervisor) restartSingBoxLocked(ctx context.Context, cfg protocol.Serv
 	s.versionCacheMu.Unlock()
 
 	useTypedDNS, hasV2RayAPI := s.detectSingBoxCapabilities(ctx)
-	singBoxBytes, err := renderSingBoxJSON(cfg.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI)
+	singBoxBytes, err := renderSingBoxJSONWithLogLevel(cfg.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI, s.opts.SingBoxLogLevel)
 	if err != nil {
 		return fmt.Errorf("render sing-box.json on restart: %w", err)
 	}
@@ -635,22 +636,46 @@ func (s *Supervisor) restartSingBoxLocked(ctx context.Context, cfg protocol.Serv
 
 // BinaryPath returns the resolved filesystem path for a managed kernel binary.
 func (s *Supervisor) BinaryPath(kernel string) (string, error) {
-	var raw string
-	switch kernel {
-	case protocol.KernelSnellServer:
-		raw = s.opts.SnellBin
-	case protocol.KernelShadowTLS:
-		raw = s.opts.ShadowTLSBin
-	case protocol.KernelSingBox:
-		raw = s.opts.SingBoxBin
-	default:
-		return "", fmt.Errorf("%w: %s", ErrInvalidKernel, kernel)
+	raw, err := s.rawBinarySpec(kernel)
+	if err != nil {
+		return "", err
 	}
 	resolved, err := s.resolveBinary(raw)
 	if err != nil {
 		return "", fmt.Errorf("resolve %s binary %q: %w", kernel, raw, err)
 	}
 	return resolved, nil
+}
+
+// UpdateBinaryPath returns the target filesystem path where OTA updates for kernel
+// should be installed. Bare binary names are persisted under <DataDir>/bin/<name>
+// so kernel upgrades survive container recreates, while explicit paths are preserved.
+func (s *Supervisor) UpdateBinaryPath(kernel string) (string, error) {
+	raw, err := s.rawBinarySpec(kernel)
+	if err != nil {
+		return "", err
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("empty binary path for %s", kernel)
+	}
+	if strings.Contains(raw, "/") || filepath.IsAbs(raw) {
+		return filepath.Abs(raw)
+	}
+	return filepath.Abs(filepath.Join(s.binDir, raw))
+}
+
+func (s *Supervisor) rawBinarySpec(kernel string) (string, error) {
+	switch kernel {
+	case protocol.KernelSnellServer:
+		return s.opts.SnellBin, nil
+	case protocol.KernelShadowTLS:
+		return s.opts.ShadowTLSBin, nil
+	case protocol.KernelSingBox:
+		return s.opts.SingBoxBin, nil
+	default:
+		return "", fmt.Errorf("%w: %s", ErrInvalidKernel, kernel)
+	}
 }
 
 // ListenAddrs returns TCP-dialable 127.0.0.1:<port> endpoints for an enabled kernel.

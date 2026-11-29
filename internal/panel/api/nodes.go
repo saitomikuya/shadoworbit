@@ -923,10 +923,41 @@ func (s *server) handleSyncNode(w http.ResponseWriter, r *http.Request, _ *auth.
 	})
 }
 
+const defaultAgentInstallDir = "/home/node-agent"
+
+func sanitizeInstallDir(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return defaultAgentInstallDir, nil
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "", errors.New("install_dir must be an absolute path starting with /")
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n'\"`;|&$<>\\") {
+		return "", errors.New("install_dir contains invalid characters")
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == ".." {
+			return "", errors.New("install_dir must not contain path traversal")
+		}
+	}
+	cleaned := strings.TrimRight(trimmed, "/")
+	if cleaned == "" {
+		return "", errors.New("install_dir cannot be root /")
+	}
+	return cleaned, nil
+}
+
 func (s *server) handleNodeInstallCmd(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
 	id, err := parseID(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+
+	installDir, err := sanitizeInstallDir(r.URL.Query().Get("install_dir"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -965,8 +996,8 @@ func (s *server) handleNodeInstallCmd(w http.ResponseWriter, r *http.Request, _ 
 		agentImage = "saitomikuya/shadoworbit-agent:latest"
 	}
 	dockerRun := fmt.Sprintf(
-		"docker run -d --name node-agent --restart always --network host -v /opt/node-agent:/var/lib/node-agent -e PANEL_URL=%q -e NODE_TOKEN=%q -e TZ=Asia/Shanghai %s",
-		panelURL, rawToken, agentImage,
+		"docker run -d --name node-agent --restart always --network host --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 -v %s:/var/lib/node-agent -e PANEL_URL=%q -e NODE_TOKEN=%q -e TZ=Asia/Shanghai %s",
+		installDir, panelURL, rawToken, agentImage,
 	)
 	dockerCompose := fmt.Sprintf(`services:
   node-agent:
@@ -974,19 +1005,31 @@ func (s *server) handleNodeInstallCmd(w http.ResponseWriter, r *http.Request, _ 
     container_name: node-agent
     restart: always
     network_mode: host
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
-      - /opt/node-agent:/var/lib/node-agent
+      - %s:/var/lib/node-agent
     environment:
       - PANEL_URL=%s
       - NODE_TOKEN=%s
       - TZ=Asia/Shanghai
-`, agentImage, panelURL, rawToken)
+`, agentImage, installDir, panelURL, rawToken)
+
+	oneClickCmd := fmt.Sprintf(
+		"mkdir -p %s && cat <<'EOF' > %s/docker-compose.yml\n%sEOF\ncd %s && docker compose up -d",
+		installDir, installDir, dockerCompose, installDir,
+	)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"node_id":        id,
 		"panel_url":      panelURL,
 		"node_token":     rawToken,
 		"docker_image":   agentImage,
+		"install_dir":    installDir,
+		"one_click_cmd":  oneClickCmd,
 		"docker_run":     dockerRun,
 		"docker_compose": dockerCompose,
 	})

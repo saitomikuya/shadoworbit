@@ -77,4 +77,6 @@ ENV DATA_DIR=/var/lib/node-agent \
     TZ=UTC
 VOLUME ["/var/lib/node-agent"]
 WORKDIR /var/lib/node-agent
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["/usr/local/bin/node-agent", "--healthcheck"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/node-agent"]

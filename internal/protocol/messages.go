@@ -2,6 +2,7 @@ package protocol
 
 // AgentVersions reports installed binary versions on the node.
 type AgentVersions struct {
+	Agent       string `json:"agent,omitempty"`
 	SingBox     string `json:"sing_box"`
 	SnellServer string `json:"snell_server"`
 	ShadowTLS   string `json:"shadow_tls"`
@@ -119,6 +120,7 @@ type ServerKernelUpdate struct {
 	Version     string `json:"version"`
 	DownloadURL string `json:"download_url"`
 	SHA256      string `json:"sha256"`
+	GitHubProxy string `json:"github_proxy,omitempty"`
 }
 
 // ServerServiceCtl instructs the agent to restart isolated proxy services (type: "server.service_ctl").

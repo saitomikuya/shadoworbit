@@ -29,10 +29,11 @@ const (
 	defaultDialTimeout          = 15 * time.Second
 	defaultWriteTimeout         = 10 * time.Second
 	defaultHelloTimeout         = 5 * time.Second
-	defaultPingInterval         = 25 * time.Second
-	defaultPingTimeout          = 10 * time.Second
-	defaultMetricsInterval      = 5 * time.Second
-	maxAllowedMetricsInterval   = 10 * time.Second
+	defaultPingInterval            = 25 * time.Second
+	defaultPingTimeout             = 10 * time.Second
+	defaultMetricsInterval         = 5 * time.Second
+	maxAllowedMetricsInterval      = 10 * time.Second
+	defaultPublicIPRefreshInterval = 15 * time.Minute
 	defaultBackoffBase          = 1 * time.Second
 	defaultBackoffMax           = 30 * time.Second
 	maxAllowedBackoff           = 30 * time.Second
@@ -55,10 +56,11 @@ type Options struct {
 	HelloTimeout         time.Duration
 	PingInterval         time.Duration // < 0 disables client-initiated Ping keepalive; 0 uses default (25s)
 	PingTimeout          time.Duration
-	MetricsInterval      time.Duration // 0 uses default (5s); must be <= 10s
-	BackoffBase          time.Duration // 0 uses default (1s)
-	BackoffMax           time.Duration // 0 uses default (30s); capped <= 30s
-	HealthyResetDuration time.Duration
+	MetricsInterval         time.Duration // 0 uses default (5s); must be <= 10s
+	PublicIPRefreshInterval time.Duration // < 0 disables periodic public IP refresh; 0 uses default (15m)
+	BackoffBase             time.Duration // 0 uses default (1s)
+	BackoffMax              time.Duration // 0 uses default (30s); capped <= 30s
+	HealthyResetDuration    time.Duration
 
 	EventQueueSize   int
 	CommandQueueSize int
@@ -66,8 +68,10 @@ type Options struct {
 
 	Logger *slog.Logger
 
-	BuildHello     func(ctx context.Context) protocol.AgentHello
-	StageMetrics   func(ctx context.Context) (protocol.AgentMetrics, func() error, error)
+	BuildHello            func(ctx context.Context) protocol.AgentHello
+	RefreshPublicIP       func(ctx context.Context) (ipv4, ipv6 string)
+	CurrentConfigRevision func() int64
+	StageMetrics          func(ctx context.Context) (protocol.AgentMetrics, func() error, error)
 	OnConfigSync   func(ctx context.Context, cfg protocol.ServerConfigSync)
 	OnServiceCtl   func(ctx context.Context, cmd protocol.ServerServiceCtl)
 	OnKernelUpdate func(ctx context.Context, cmd protocol.ServerKernelUpdate)
@@ -188,6 +192,9 @@ func New(opts Options) (*Client, error) {
 	}
 	if opts.MetricsInterval <= 0 {
 		opts.MetricsInterval = defaultMetricsInterval
+	}
+	if opts.PublicIPRefreshInterval == 0 {
+		opts.PublicIPRefreshInterval = defaultPublicIPRefreshInterval
 	}
 	if opts.BackoffBase <= 0 {
 		opts.BackoffBase = defaultBackoffBase
@@ -548,6 +555,15 @@ func (c *Client) runSession(
 		}()
 	}
 
+	// Periodic background public IP change detection.
+	if c.opts.RefreshPublicIP != nil && c.opts.PublicIPRefreshInterval > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.runPublicIPRefreshLoop(sessCtx, hello, writeText, sessCancel)
+		}()
+	}
+
 	select {
 	case <-agentCtx.Done():
 		// Send NormalClosure BEFORE cancelling readCtx/sessCtx so coder/websocket
@@ -781,6 +797,70 @@ func (c *Client) runPingLoop(
 			if err != nil {
 				if sessCtx.Err() == nil {
 					c.logger.Warn("websocket ping keepalive failed", "error", err)
+				}
+				sessCancel()
+				return
+			}
+		}
+	}
+}
+
+func (c *Client) runPublicIPRefreshLoop(
+	sessCtx context.Context,
+	baseHello protocol.AgentHello,
+	writeText func(context.Context, []byte) error,
+	sessCancel context.CancelFunc,
+) {
+	ticker := time.NewTicker(c.opts.PublicIPRefreshInterval)
+	defer ticker.Stop()
+
+	lastV4 := baseHello.PublicIPv4
+	lastV6 := baseHello.PublicIPv6
+
+	for {
+		select {
+		case <-sessCtx.Done():
+			return
+		case <-ticker.C:
+			pctx, pcancel := context.WithTimeout(sessCtx, c.opts.HelloTimeout)
+			newV4, newV6 := c.opts.RefreshPublicIP(pctx)
+			pcancel()
+			if sessCtx.Err() != nil {
+				return
+			}
+
+			v4Changed := newV4 != "" && newV4 != lastV4
+			v6Changed := newV6 != "" && newV6 != lastV6
+			if !v4Changed && !v6Changed {
+				continue
+			}
+
+			if v4Changed {
+				lastV4 = newV4
+			}
+			if v6Changed {
+				lastV6 = newV6
+			}
+
+			updated := baseHello
+			updated.PublicIPv4 = lastV4
+			updated.PublicIPv6 = lastV6
+			if c.opts.CurrentConfigRevision != nil {
+				updated.ConfigRevision = c.opts.CurrentConfigRevision()
+			}
+
+			c.logger.Info("public IP changed, sending updated agent.hello",
+				"public_ipv4", lastV4,
+				"public_ipv6", lastV6,
+			)
+			frame, err := protocol.MarshalEnvelope(protocol.MsgTypeAgentHello, c.nextReqID(), updated)
+			if err != nil {
+				c.logger.Warn("failed to marshal updated agent.hello", "error", err)
+				continue
+			}
+			if err := writeText(sessCtx, frame); err != nil {
+				if sessCtx.Err() == nil {
+					c.logger.Warn("failed to write updated agent.hello", "error", err)
 				}
 				sessCancel()
 				return

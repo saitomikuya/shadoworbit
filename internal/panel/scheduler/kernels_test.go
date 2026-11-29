@@ -271,6 +271,29 @@ func TestDispatchKernelUpdate_ValidationAndPartialOnlineOffline(t *testing.T) {
 	if cmd.Kernel != protocol.KernelSnellServer || !strings.Contains(cmd.DownloadURL, "linux-aarch64.zip") {
 		t.Fatalf("expected resolved arm64 snell URL, got %+v", cmd)
 	}
+	if cmd.GitHubProxy != "" {
+		t.Fatalf("expected empty GitHubProxy by default, got %q", cmd.GitHubProxy)
+	}
+
+	// Verify github_proxy setting is propagated when configured.
+	if err := st.SetSetting(ctx, "github_proxy", "https://ghfast.top/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sched.DispatchKernelUpdate(ctx, scheduler.KernelUpdateRequest{
+		NodeIDs: []int64{nOnline.ID},
+		Kernel:  protocol.KernelSnellServer,
+		Version: "v5.0.0",
+	}); err != nil {
+		t.Fatalf("DispatchKernelUpdate with github_proxy: %v", err)
+	}
+	env2 := readEnvelope(t, conn, 3*time.Second)
+	var cmd2 protocol.ServerKernelUpdate
+	if err := json.Unmarshal(env2.Payload, &cmd2); err != nil {
+		t.Fatalf("unmarshal kernel_update 2: %v", err)
+	}
+	if cmd2.GitHubProxy != "https://ghfast.top/" {
+		t.Fatalf("expected GitHubProxy=https://ghfast.top/, got %q", cmd2.GitHubProxy)
+	}
 }
 
 func TestSyncKernels_FiltersPrereleases(t *testing.T) {

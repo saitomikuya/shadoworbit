@@ -25,22 +25,30 @@ var (
 
 // Config defines settings for the built-in miekg/dns loopback unlock dispatcher.
 type Config struct {
-	ListenHost      string
-	ListenPort      int
-	UnlockEnabled   bool
-	UnlockServer    string
-	Rules           []string
-	UpstreamDNS     string
-	UpstreamTimeout time.Duration
+	ListenHost       string
+	ListenPort       int
+	UnlockEnabled    bool
+	UnlockServer     string
+	Rules            []string
+	UpstreamDNS      string
+	UpstreamTimeout  time.Duration
+	CacheMaxEntries  int
+	CacheMinTTL      time.Duration
+	CacheMaxTTL      time.Duration
+	CacheNegativeTTL time.Duration
 }
 
 // DefaultConfig returns the standard production defaults for dnsproxy.
 func DefaultConfig() Config {
 	return Config{
-		ListenHost:      DefaultListenHost,
-		ListenPort:      DefaultListenPort,
-		UpstreamDNS:     DefaultUpstreamDNS,
-		UpstreamTimeout: DefaultUpstreamTimeout,
+		ListenHost:       DefaultListenHost,
+		ListenPort:       DefaultListenPort,
+		UpstreamDNS:      DefaultUpstreamDNS,
+		UpstreamTimeout:  DefaultUpstreamTimeout,
+		CacheMaxEntries:  DefaultCacheMaxEntries,
+		CacheMinTTL:      DefaultCacheMinTTL,
+		CacheMaxTTL:      DefaultCacheMaxTTL,
+		CacheNegativeTTL: DefaultCacheNegativeTTL,
 	}
 }
 
@@ -51,6 +59,7 @@ type runtimeState struct {
 	matcher       *RuleMatcher
 	upstreams     []string
 	timeout       time.Duration
+	cache         *dnsCache
 }
 
 func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
@@ -100,6 +109,22 @@ func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
 	normalized.UpstreamTimeout = timeout
 
 	matcher := ParseRules(normalized.Rules)
+	var cache *dnsCache
+	if normalized.CacheMaxEntries > 0 {
+		if normalized.CacheMinTTL <= 0 {
+			normalized.CacheMinTTL = DefaultCacheMinTTL
+		}
+		if normalized.CacheMaxTTL <= 0 {
+			normalized.CacheMaxTTL = DefaultCacheMaxTTL
+		}
+		if normalized.CacheMaxTTL < normalized.CacheMinTTL {
+			normalized.CacheMaxTTL = normalized.CacheMinTTL
+		}
+		if normalized.CacheNegativeTTL <= 0 {
+			normalized.CacheNegativeTTL = DefaultCacheNegativeTTL
+		}
+		cache = newDNSCache(normalized.CacheMaxEntries, normalized.CacheMinTTL, normalized.CacheMaxTTL, normalized.CacheNegativeTTL)
+	}
 
 	return &runtimeState{
 		cfg:           normalized,
@@ -108,6 +133,7 @@ func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
 		matcher:       matcher,
 		upstreams:     upstreams,
 		timeout:       timeout,
+		cache:         cache,
 	}, nil
 }
 

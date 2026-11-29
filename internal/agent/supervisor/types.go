@@ -22,6 +22,7 @@ const (
 	defaultLocalDNSPort    = 1053
 	defaultSnellInnerStart = 31001
 	defaultSSInnerStart    = 31002
+	defaultSingBoxLogLevel = "warn"
 
 	defaultStartupGrace     = 350 * time.Millisecond
 	defaultStopTimeout      = 3 * time.Second
@@ -62,6 +63,7 @@ type Options struct {
 	SnellBin                string
 	ShadowTLSBin            string
 	SingBoxBin              string
+	SingBoxLogLevel         string
 	StatsPort               int
 	LocalDNSPort            int
 	SSInnerTCPPort          int
@@ -141,6 +143,7 @@ type versionCacheEntry struct {
 // and sing-box (user SS2022 + ShadowTLS v3 channel) subprocesses.
 type Supervisor struct {
 	opts       Options
+	binDir     string
 	configsDir string
 	tmpDir     string
 	snellConf  string
@@ -190,6 +193,11 @@ func New(opts Options) (*Supervisor, error) {
 	} else {
 		opts.SingBoxBin = strings.TrimSpace(opts.SingBoxBin)
 	}
+	normalizedLogLevel, err := normalizeSingBoxLogLevel(opts.SingBoxLogLevel)
+	if err != nil {
+		return nil, err
+	}
+	opts.SingBoxLogLevel = normalizedLogLevel
 
 	if opts.StatsPort == 0 {
 		opts.StatsPort = defaultStatsPort
@@ -239,6 +247,7 @@ func New(opts Options) (*Supervisor, error) {
 		opts.StabilityWindow = defaultStabilityWindow
 	}
 
+	binDir := filepath.Join(opts.DataDir, "bin")
 	configsDir := filepath.Join(opts.DataDir, "configs")
 	tmpDir := filepath.Join(opts.DataDir, "tmp")
 	if err := os.MkdirAll(configsDir, 0o750); err != nil {
@@ -252,6 +261,7 @@ func New(opts Options) (*Supervisor, error) {
 
 	s := &Supervisor{
 		opts:       opts,
+		binDir:     binDir,
 		configsDir: configsDir,
 		tmpDir:     tmpDir,
 		snellConf:  filepath.Join(configsDir, "snell-server.conf"),
@@ -265,4 +275,17 @@ func New(opts Options) (*Supervisor, error) {
 		stopCancel: stopCancel,
 	}
 	return s, nil
+}
+
+func normalizeSingBoxLogLevel(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return defaultSingBoxLogLevel, nil
+	}
+	switch trimmed {
+	case "trace", "debug", "info", "warn", "error", "fatal", "panic":
+		return trimmed, nil
+	default:
+		return "", fmt.Errorf("supervisor: invalid SingBoxLogLevel %q: must be trace, debug, info, warn, error, fatal, or panic", raw)
+	}
 }

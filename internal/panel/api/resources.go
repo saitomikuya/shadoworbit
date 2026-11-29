@@ -872,41 +872,23 @@ func parseTrafficLogTimeBound(raw string, endOfDay bool) (string, error) {
 	return "", fmt.Errorf("invalid time filter %q", raw)
 }
 
-func (s *server) handleListTrafficLogs(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+func parseTrafficUsageFilter(r *http.Request, includePagination bool) (store.TrafficUsageLogFilter, error) {
 	q := r.URL.Query()
 	var filter store.TrafficUsageLogFilter
 
 	if rawNodeID := strings.TrimSpace(q.Get("node_id")); rawNodeID != "" {
 		nid, err := strconv.ParseInt(rawNodeID, 10, 64)
 		if err != nil || nid <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid node_id")
-			return
+			return filter, errors.New("invalid node_id")
 		}
 		filter.NodeID = nid
 	}
 	if rawUserID := strings.TrimSpace(q.Get("user_id")); rawUserID != "" {
 		uid, err := strconv.ParseInt(rawUserID, 10, 64)
 		if err != nil || uid < 0 {
-			writeError(w, http.StatusBadRequest, "invalid user_id")
-			return
+			return filter, errors.New("invalid user_id")
 		}
 		filter.UserID = &uid
-	}
-	if rawMerge := strings.TrimSpace(q.Get("merge")); rawMerge != "" {
-		merge, err := strconv.ParseBool(rawMerge)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid merge")
-			return
-		}
-		filter.Merge = merge
-	}
-	if rawGap := strings.TrimSpace(q.Get("merge_gap_minutes")); rawGap != "" {
-		gap, err := strconv.Atoi(rawGap)
-		if err != nil || gap < 1 || gap > store.MaxTrafficLogMergeGapMinutes {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid merge_gap_minutes: must be between 1 and %d", store.MaxTrafficLogMergeGapMinutes))
-			return
-		}
-		filter.MergeGapMinutes = gap
 	}
 
 	rawFrom := q.Get("from")
@@ -915,8 +897,7 @@ func (s *server) handleListTrafficLogs(w http.ResponseWriter, r *http.Request, _
 	}
 	fromBound, err := parseTrafficLogTimeBound(rawFrom, false)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return filter, err
 	}
 	filter.From = fromBound
 
@@ -926,21 +907,52 @@ func (s *server) handleListTrafficLogs(w http.ResponseWriter, r *http.Request, _
 	}
 	toBound, err := parseTrafficLogTimeBound(rawTo, true)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return filter, err
 	}
 	filter.To = toBound
 
-	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
-		lim, err := strconv.Atoi(rawLimit)
-		if err != nil || lim <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid limit")
-			return
+	if includePagination {
+		if rawMerge := strings.TrimSpace(q.Get("merge")); rawMerge != "" {
+			merge, err := strconv.ParseBool(rawMerge)
+			if err != nil {
+				return filter, errors.New("invalid merge")
+			}
+			filter.Merge = merge
 		}
-		filter.Limit = lim
+		if rawGap := strings.TrimSpace(q.Get("merge_gap_minutes")); rawGap != "" {
+			gap, err := strconv.Atoi(rawGap)
+			if err != nil || gap < 1 || gap > store.MaxTrafficLogMergeGapMinutes {
+				return filter, fmt.Errorf("invalid merge_gap_minutes: must be between 1 and %d", store.MaxTrafficLogMergeGapMinutes)
+			}
+			filter.MergeGapMinutes = gap
+		}
+		if rawBefore := strings.TrimSpace(q.Get("before")); rawBefore != "" {
+			beforeBound, err := parseTrafficLogTimeBound(rawBefore, false)
+			if err != nil {
+				return filter, err
+			}
+			filter.Before = beforeBound
+		}
+		if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+			lim, err := strconv.Atoi(rawLimit)
+			if err != nil || lim <= 0 {
+				return filter, errors.New("invalid limit")
+			}
+			filter.Limit = lim
+		}
 	}
 
-	items, err := s.store.QueryTrafficUsageLogs(r.Context(), filter)
+	return filter, nil
+}
+
+func (s *server) handleListTrafficLogs(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	filter, err := parseTrafficUsageFilter(r, true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	items, hasMore, nextBefore, err := s.store.QueryTrafficUsageLogsPage(r.Context(), filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to query traffic logs")
 		return
@@ -966,7 +978,23 @@ func (s *server) handleListTrafficLogs(w http.ResponseWriter, r *http.Request, _
 		"items":        items,
 		"max_entries":  maxEntries,
 		"total_stored": totalStored,
+		"has_more":     hasMore,
+		"next_before":  nextBefore,
 	})
+}
+
+func (s *server) handleTrafficSummary(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	filter, err := parseTrafficUsageFilter(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	summary, err := s.store.QueryTrafficUsageSummary(r.Context(), filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to query traffic summary")
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 // --- Daily Traffic ---
@@ -1050,6 +1078,7 @@ type safeSettingsDTO struct {
 	DefaultUpstreamDNS      string `json:"default_upstream_dns"`
 	DefaultLocalDNSPort     int    `json:"default_local_dns_port"`
 	AgentDockerImage        string `json:"agent_docker_image"`
+	GitHubProxy             string `json:"github_proxy"`
 	TrafficLogMaxEntries       int    `json:"traffic_log_max_entries"`
 	AlertUserExpired           bool   `json:"alert_user_expired"`
 	AlertUserQuotaExhausted    bool   `json:"alert_user_quota_exhausted"`
@@ -1136,6 +1165,7 @@ func buildSafeSettingsDTO(all map[string]string) safeSettingsDTO {
 		DefaultUpstreamDNS:         upstreamDNS,
 		DefaultLocalDNSPort:        parseInt("default_local_dns_port", 15353),
 		AgentDockerImage:           agentDockerImage,
+		GitHubProxy:                strings.TrimSpace(all["github_proxy"]),
 		TrafficLogMaxEntries:       logMaxEntries,
 		AlertUserExpired:           parseBool("alert_user_expired", true),
 		AlertUserQuotaExhausted:    parseBool("alert_user_quota_exhausted", true),
@@ -1312,6 +1342,25 @@ func (s *server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, _ 
 				return
 			}
 			updates["agent_docker_image"] = v
+		case "github_proxy":
+			v, err := parseFlexibleString(rawVal)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid github_proxy")
+				return
+			}
+			v = strings.TrimSpace(v)
+			if v != "" {
+				if strings.ContainsAny(v, " \t\r\n\x00'\"`;|&$<>\\") {
+					writeError(w, http.StatusBadRequest, "github_proxy contains invalid characters")
+					return
+				}
+				u, uErr := url.Parse(v)
+				if uErr != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || u.Host == "" {
+					writeError(w, http.StatusBadRequest, "github_proxy must be empty or a valid http/https URL")
+					return
+				}
+			}
+			updates["github_proxy"] = v
 		case "traffic_log_max_entries":
 			v, err := parseFlexibleInt(rawVal)
 			if err != nil || v < store.MinTrafficLogMaxEntries || v > store.MaxTrafficLogMaxEntries {

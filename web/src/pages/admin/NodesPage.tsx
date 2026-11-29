@@ -3,12 +3,15 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  Copy,
   Cpu,
   Edit3,
+  MoreHorizontal,
   Plus,
-  RefreshCw,
   RotateCcw,
   Scale,
+  Search,
   Server,
   SlidersHorizontal,
   Sparkles,
@@ -32,6 +35,8 @@ import type {
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { AutoRefreshControl } from '../../components/AutoRefreshControl';
 import { HealthPill, NodeStatusBadge } from '../../components/Badge';
 import { CopyButton } from '../../components/CopyButton';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
@@ -140,7 +145,11 @@ export function NodesPage() {
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
   const [dnsGroups, setDnsGroups] = useState<DNSRuleGroup[]>([]);
   const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [regionFilter, setRegionFilter] = useState<string>('__ALL__');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline' | 'unsynced' | 'traffic_paused'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
 
   // Create/Edit Modal
   const [editOpen, setEditOpen] = useState(false);
@@ -152,6 +161,9 @@ export function NodesPage() {
 
   // Install Command Modal
   const [installOpen, setInstallOpen] = useState(false);
+  const [installNodeId, setInstallNodeId] = useState<number | null>(null);
+  const [installDirInput, setInstallDirInput] = useState('/home/node-agent');
+  const [installTab, setInstallTab] = useState<'one_click' | 'compose' | 'docker_run'>('one_click');
   const [installData, setInstallData] = useState<InstallCmdResponse | null>(null);
   const [installLoading, setInstallLoading] = useState(false);
 
@@ -165,26 +177,57 @@ export function NodesPage() {
   const [ctlNode, setCtlNode] = useState<NodeDTO | null>(null);
   const [ctlBusy, setCtlBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [nList, gList] = await Promise.all([api.listNodes(), api.listDnsRules()]);
-      setNodes(nList);
-      setDnsGroups(gList);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '加载节点列表失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  // Confirm Dialog
+  const [confirmState, setConfirmState] = useState<{
+    type: 'delete' | 'reset_traffic';
+    node: NodeDTO;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const [nList, gList] = await Promise.all([api.listNodes(), api.listDnsRules()]);
+        setNodes(nList);
+        setDnsGroups(gList);
+        setLastUpdated(new Date());
+      } catch (err) {
+        if (!silent) {
+          toast.error(err instanceof ApiError ? err.message : '加载节点列表失败');
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const { regionTags, hasUntagged, filteredNodes } = useMemo(() => {
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const onDocClick = () => setOpenMenuId(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    window.addEventListener('click', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenuId]);
+
+  const { regionTags, hasUntagged, statusCounts, filteredNodes } = useMemo(() => {
     const tagSet = new Set<string>();
     let untagged = false;
+    let online = 0;
+    let offline = 0;
+    let unsynced = 0;
+    let paused = 0;
     for (const n of nodes) {
       const tag = (n.region_tag || '').trim();
       if (tag) {
@@ -192,16 +235,47 @@ export function NodesPage() {
       } else {
         untagged = true;
       }
+      if (n.status === 'online') online++;
+      else if (n.status === 'traffic_paused') paused++;
+      else offline++;
+      if (!(n.config_revision > 0 && n.reported_config_revision === n.config_revision)) {
+        unsynced++;
+      }
     }
     const sortedTags = Array.from(tagSet).sort((a, b) => a.localeCompare(b));
-    const filtered =
-      regionFilter === '__ALL__'
-        ? nodes
-        : regionFilter === '__UNTAGGED__'
-          ? nodes.filter((n) => !(n.region_tag || '').trim())
-          : nodes.filter((n) => (n.region_tag || '').trim() === regionFilter);
-    return { regionTags: sortedTags, hasUntagged: untagged, filteredNodes: filtered };
-  }, [nodes, regionFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = nodes.filter((n) => {
+      const tag = (n.region_tag || '').trim();
+      if (regionFilter === '__UNTAGGED__' && tag !== '') return false;
+      if (regionFilter !== '__ALL__' && regionFilter !== '__UNTAGGED__' && tag !== regionFilter) {
+        return false;
+      }
+      if (statusFilter === 'online' && n.status !== 'online') return false;
+      if (statusFilter === 'offline' && n.status !== 'offline') return false;
+      if (statusFilter === 'traffic_paused' && n.status !== 'traffic_paused') return false;
+      if (
+        statusFilter === 'unsynced' &&
+        n.config_revision > 0 &&
+        n.reported_config_revision === n.config_revision
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = `${n.name} ${n.region_tag} ${n.public_ip} ${n.public_ipv6} ${n.custom_entry_host} #${n.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return {
+      regionTags: sortedTags,
+      hasUntagged: untagged,
+      statusCounts: { online, offline, unsynced, paused },
+      filteredNodes: filtered,
+    };
+  }, [nodes, regionFilter, statusFilter, searchQuery]);
+
+  const canReorder =
+    regionFilter === '__ALL__' && statusFilter === 'all' && searchQuery.trim() === '';
 
   useEffect(() => {
     if (
@@ -227,6 +301,25 @@ export function NodesPage() {
     setEditOpen(true);
   };
 
+  const openClone = (n: NodeDTO) => {
+    const nextSort = nodes.length > 0 ? Math.max(...nodes.map((x) => x.sort_order)) + 1 : 0;
+    const cloned = nodeToForm(n);
+    cloned.name = `${n.name}-副本`;
+    cloned.public_ip = '';
+    cloned.public_ipv6 = '';
+    cloned.sort_order = nextSort;
+    cloned.snell_config.psk = randomAlnum(24);
+    cloned.snell_config.stls_password = randomAlnum(20);
+    cloned.ss_config.ipsk = randomBase64(
+      cloned.ss_config.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16
+    );
+    setEditingId(null);
+    setForm(cloned);
+    setExtraRulesText((n.dns_extra_rules || []).join('\n'));
+    setActiveTab('basic');
+    setEditOpen(true);
+  };
+
   const openEdit = (n: NodeDTO) => {
     setEditingId(n.id);
     setForm(nodeToForm(n));
@@ -235,19 +328,34 @@ export function NodesPage() {
     setEditOpen(true);
   };
 
-  const openInstallCmd = async (nodeId: number) => {
-    setInstallOpen(true);
+  const fetchInstallCmd = async (nodeId: number, dir: string, initialOpen = false) => {
+    if (initialOpen) {
+      setInstallOpen(true);
+      setInstallTab('one_click');
+      setInstallData(null);
+    }
+    setInstallNodeId(nodeId);
     setInstallLoading(true);
-    setInstallData(null);
     try {
-      const cmd = await api.getNodeInstallCmd(nodeId);
+      const cmd = await api.getNodeInstallCmd(nodeId, dir);
       setInstallData(cmd);
+      if (cmd.install_dir) {
+        setInstallDirInput(cmd.install_dir);
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '获取安装命令失败');
-      setInstallOpen(false);
+      if (initialOpen) {
+        setInstallOpen(false);
+      }
     } finally {
       setInstallLoading(false);
     }
+  };
+
+  const openInstallCmd = (nodeId: number) => {
+    const defaultDir = '/home/node-agent';
+    setInstallDirInput(defaultDir);
+    void fetchInstallCmd(nodeId, defaultDir, true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -358,21 +466,34 @@ export function NodesPage() {
     }
   };
 
-  const handleDelete = async (n: NodeDTO) => {
-    if (!window.confirm(`确定删除节点 "${n.name}" 吗？该节点的历史每日流量日志也会一并移除。`)) {
-      return;
-    }
+  const handleConfirmAction = async () => {
+    if (!confirmState) return;
+    setConfirmBusy(true);
     try {
-      await api.deleteNode(n.id);
-      toast.success(`已删除节点 "${n.name}"`);
+      if (confirmState.type === 'delete') {
+        await api.deleteNode(confirmState.node.id);
+        toast.success(`已删除节点 "${confirmState.node.name}"`);
+      } else {
+        await api.resetNodeTraffic(confirmState.node.id);
+        toast.success(`已清零 "${confirmState.node.name}" 的本周期流量`);
+      }
+      setConfirmState(null);
       await load();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '删除节点失败');
+      toast.error(
+        err instanceof ApiError
+          ? err.message
+          : confirmState.type === 'delete'
+            ? '删除节点失败'
+            : '清零周期流量失败'
+      );
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
   const handleMove = async (index: number, delta: -1 | 1) => {
-    if (regionFilter !== '__ALL__') return;
+    if (!canReorder) return;
     const targetIdx = index + delta;
     if (targetIdx < 0 || targetIdx >= nodes.length) return;
     const reordered = [...nodes];
@@ -404,17 +525,6 @@ export function NodesPage() {
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '同步节点配置失败');
-    }
-  };
-
-  const handleResetTraffic = async (n: NodeDTO) => {
-    if (!window.confirm(`确定将 "${n.name}" 的本周期流量计数器清零吗？（累计总流量将保留）`)) return;
-    try {
-      await api.resetNodeTraffic(n.id);
-      toast.success(`已清零 "${n.name}" 的本周期流量`);
-      await load();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '清零周期流量失败');
     }
   };
 
@@ -464,11 +574,20 @@ export function NodesPage() {
               管理 Snell + ShadowTLS v3、sing-box SS2022 EIH、DNS 解锁、流量上限及节点部署命令
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              刷新
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <AutoRefreshControl
+              onRefresh={load}
+              loading={loading}
+              defaultSeconds={10}
+              paused={
+                editOpen ||
+                installOpen ||
+                Boolean(calNode) ||
+                Boolean(ctlNode) ||
+                Boolean(confirmState)
+              }
+              lastUpdated={lastUpdated}
+            />
             <button type="button" onClick={openCreate} className="btn-primary">
               <Plus className="h-4 w-4" />
               添加节点
@@ -476,51 +595,97 @@ export function NodesPage() {
           </div>
         </div>
 
-        {/* Region Tag Filter Bar */}
+        {/* Search + Region & Status Filter Bar */}
         {nodes.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">地区筛选：</span>
-            <button
-              type="button"
-              onClick={() => setRegionFilter('__ALL__')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                regionFilter === '__ALL__'
-                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                  : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
-              }`}
-            >
-              全部地区 ({nodes.length})
-            </button>
-            {regionTags.map((tag) => {
-              const count = nodes.filter((n) => (n.region_tag || '').trim() === tag).length;
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setRegionFilter(tag)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                    regionFilter === tag
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                      : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
-                  }`}
-                >
-                  {tag} ({count})
-                </button>
-              );
-            })}
-            {hasUntagged && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[180px] sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索节点名、IP 或入口域名..."
+                  className="input-field py-1.5 pl-8 text-xs"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ['all', `全部 (${nodes.length})`],
+                    ['online', `在线 (${statusCounts.online})`],
+                    ['offline', `离线 (${statusCounts.offline})`],
+                    ['unsynced', `待同步 (${statusCounts.unsynced})`],
+                    ['traffic_paused', `流量暂停 (${statusCounts.paused})`],
+                  ] as const
+                )
+                  .filter(([k]) => {
+                    if (k === 'all' || k === 'online') return true;
+                    if (k === 'offline') return statusCounts.offline > 0;
+                    if (k === 'unsynced') return statusCounts.unsynced > 0;
+                    return statusCounts.paused > 0;
+                  })
+                  .map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setStatusFilter(key)}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        statusFilter === key
+                          ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">地区筛选：</span>
               <button
                 type="button"
-                onClick={() => setRegionFilter('__UNTAGGED__')}
+                onClick={() => setRegionFilter('__ALL__')}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                  regionFilter === '__UNTAGGED__'
+                  regionFilter === '__ALL__'
                     ? 'bg-indigo-600 text-white dark:bg-indigo-500'
                     : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
                 }`}
               >
-                未分组 ({nodes.filter((n) => !(n.region_tag || '').trim()).length})
+                全部地区 ({nodes.length})
               </button>
-            )}
+              {regionTags.map((tag) => {
+                const count = nodes.filter((n) => (n.region_tag || '').trim() === tag).length;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setRegionFilter(tag)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      regionFilter === tag
+                        ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                        : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                    }`}
+                  >
+                    {tag} ({count})
+                  </button>
+                );
+              })}
+              {hasUntagged && (
+                <button
+                  type="button"
+                  onClick={() => setRegionFilter('__UNTAGGED__')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                    regionFilter === '__UNTAGGED__'
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                  }`}
+                >
+                  未分组 ({nodes.filter((n) => !(n.region_tag || '').trim()).length})
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -562,14 +727,18 @@ export function NodesPage() {
       ) : filteredNodes.length === 0 ? (
         <div className="card flex flex-col items-center justify-center py-12 text-center">
           <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-            当前地区筛选条件下没有匹配的节点
+            当前筛选条件下没有匹配的节点
           </p>
           <button
             type="button"
-            onClick={() => setRegionFilter('__ALL__')}
+            onClick={() => {
+              setRegionFilter('__ALL__');
+              setStatusFilter('all');
+              setSearchQuery('');
+            }}
             className="btn-secondary mt-3 text-xs"
           >
-            查看全部节点
+            重置筛选条件
           </button>
         </div>
       ) : (
@@ -644,10 +813,11 @@ export function NodesPage() {
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />
                       <HealthPill label="sing-box" healthy={node.core_b_healthy} />
-                      <span className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] break-words text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        <Cpu className="h-3 w-3 shrink-0" />
-                        <span>
-                          Snell: {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS:{' '}
+                      <span className="inline-flex max-w-full items-start gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] break-words text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="min-w-0 leading-snug">
+                          Agent: {node.reported_versions?.agent || '旧版'} · Snell:{' '}
+                          {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS:{' '}
                           {formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box:{' '}
                           {formatKernelVersion(node.reported_versions?.sing_box)}
                         </span>
@@ -656,33 +826,33 @@ export function NodesPage() {
                   </div>
 
                   {/* Telemetry */}
-                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60 sm:grid-cols-3 xl:w-[580px] xl:shrink-0 xl:grid-cols-6">
+                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60 sm:grid-cols-3 xl:w-[600px] xl:shrink-0 xl:grid-cols-6">
                     <div>
                       <div className="text-slate-400">CPU / 磁盘</div>
-                      <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
                         {node.cpu_percent.toFixed(1)}% / {node.disk_used_percent.toFixed(0)}%
                       </div>
                     </div>
                     <div>
                       <div className="text-slate-400">内存</div>
-                      <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
                         {formatBytes(node.mem_used_bytes)}
                       </div>
                       {node.mem_total_bytes > 0 && (
-                        <div className="text-[10px] font-mono text-slate-400">
+                        <div className="whitespace-nowrap text-[10px] font-mono text-slate-400">
                           / {formatBytes(node.mem_total_bytes)}
                         </div>
                       )}
                     </div>
                     <div>
                       <div className="text-slate-400">运行时长</div>
-                      <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
                         {formatUptime(node.uptime_seconds)}
                       </div>
                     </div>
                     <div>
                       <div className="text-slate-400">实时速率</div>
-                      <div className="mt-0.5 font-mono text-[11px]">
+                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px]">
                         <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(node.rx_bps)}</span>
                         <br />
                         <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(node.tx_bps)}</span>
@@ -690,14 +860,14 @@ export function NodesPage() {
                     </div>
                     <div>
                       <div className="text-slate-400">周期流量</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
                         ↓{formatBytes(node.cycle_rx_bytes)}
                         <br />↑{formatBytes(node.cycle_tx_bytes)}
                       </div>
                     </div>
                     <div>
                       <div className="text-slate-400">累计流量</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
                         ↓{formatBytes(node.total_rx_bytes)}
                         <br />↑{formatBytes(node.total_tx_bytes)}
                       </div>
@@ -710,19 +880,19 @@ export function NodesPage() {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      disabled={regionFilter !== '__ALL__' || idx === 0}
+                      disabled={!canReorder || idx === 0}
                       onClick={() => void handleMove(idx, -1)}
                       className="btn-secondary px-2 py-1 text-xs"
-                      title={regionFilter === '__ALL__' ? '上移' : '请先切换到“全部地区”再调整排序'}
+                      title={canReorder ? '上移' : '请先清空搜索并切回“全部”再调整排序'}
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
-                      disabled={regionFilter !== '__ALL__' || idx === filteredNodes.length - 1}
+                      disabled={!canReorder || idx === filteredNodes.length - 1}
                       onClick={() => void handleMove(idx, 1)}
                       className="btn-secondary px-2 py-1 text-xs"
-                      title={regionFilter === '__ALL__' ? '下移' : '请先切换到“全部地区”再调整排序'}
+                      title={canReorder ? '下移' : '请先清空搜索并切回“全部”再调整排序'}
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -747,48 +917,88 @@ export function NodesPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setCtlNode(node)}
-                      className="btn-secondary px-2.5 py-1 text-xs"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
-                      服务控制
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCalNode(node);
-                        setCalRx(String(node.cycle_rx_bytes));
-                        setCalTx(String(node.cycle_tx_bytes));
-                      }}
-                      className="btn-secondary px-2.5 py-1 text-xs"
-                    >
-                      <Scale className="h-3.5 w-3.5" />
-                      流量校准
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleResetTraffic(node)}
-                      className="btn-secondary px-2.5 py-1 text-xs"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      重置周期流量
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => openEdit(node)}
                       className="btn-secondary px-2.5 py-1 text-xs"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       编辑
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(node)}
-                      className="btn-danger px-2.5 py-1 text-xs"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      删除
-                    </button>
+
+                    <div className="relative" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => setOpenMenuId((prev) => (prev === node.id ? null : node.id))}
+                        className="btn-secondary px-2.5 py-1 text-xs"
+                        aria-expanded={openMenuId === node.id}
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                        更多
+                        <ChevronDown className="h-3 w-3 opacity-70" />
+                      </button>
+
+                      {openMenuId === node.id && (
+                        <div className="absolute right-0 bottom-full z-20 mb-1.5 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              openClone(node);
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
+                          >
+                            <Copy className="h-3.5 w-3.5 text-slate-400" />
+                            克隆节点配置
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setCtlNode(node);
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+                            服务控制
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setCalNode(node);
+                              setCalRx(String(node.cycle_rx_bytes));
+                              setCalTx(String(node.cycle_tx_bytes));
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
+                          >
+                            <Scale className="h-3.5 w-3.5 text-slate-400" />
+                            流量校准
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setConfirmState({ type: 'reset_traffic', node });
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            重置周期流量
+                          </button>
+                          <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setConfirmState({ type: 'delete', node });
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除节点
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -842,86 +1052,132 @@ export function NodesPage() {
 
         <form id="node-upsert-form" onSubmit={handleSave} className="space-y-4">
           {activeTab === 'basic' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium">节点名称 *</label>
-                <input
-                  type="text"
-                  className="input-field"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="例如：HK-Edge-01"
-                  required
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">地区标签 (Region Tag)</label>
-                <input
-                  type="text"
-                  className="input-field"
-                  value={form.region_tag}
-                  onChange={(e) => setForm({ ...form, region_tag: e.target.value })}
-                  placeholder="例如：HK, JP, SG, US"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">自定义入口域名/IP（CDN / 中转）</label>
-                <input
-                  type="text"
-                  className="input-field"
-                  value={form.custom_entry_host}
-                  onChange={(e) => setForm({ ...form, custom_entry_host: e.target.value })}
-                  placeholder="可选：中转域名或入口 IP"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">自定义入口端口（0 = 使用内核端口）</label>
-                <NumericInput
-                  min={0}
-                  max={65535}
-                  className="input-field"
-                  value={form.custom_entry_port}
-                  onChange={(v) => setForm({ ...form, custom_entry_port: v })}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">公网 IPv4 覆盖</label>
-                <input
-                  type="text"
-                  className="input-field font-mono text-xs"
-                  value={form.public_ip || ''}
-                  onChange={(e) => setForm({ ...form, public_ip: e.target.value })}
-                  placeholder="留空由节点端自动探测上报"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">公网 IPv6 覆盖</label>
-                <input
-                  type="text"
-                  className="input-field font-mono text-xs"
-                  value={form.public_ipv6 || ''}
-                  onChange={(e) => setForm({ ...form, public_ipv6: e.target.value })}
-                  placeholder="留空由节点端自动探测上报"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">排序权重</label>
-                <NumericInput
-                  className="input-field"
-                  value={form.sort_order}
-                  onChange={(v) => setForm({ ...form, sort_order: v })}
-                />
-              </div>
-              <div className="flex items-end pb-1">
-                <label className="flex items-center gap-2 text-sm font-medium">
+            <div className="space-y-4">
+              {editingId === null && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-900 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200">
+                  💡 快捷提示：Snell 与 SS2022 端口及随机密钥已自动预设，仅填节点名称即可创建，创建后将立即生成一键部署命令。
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">节点名称 *</label>
                   <input
-                    type="checkbox"
-                    checked={form.enabled}
-                    onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    type="text"
+                    className="input-field"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="例如：HK-Edge-01"
+                    required
                   />
-                  启用节点（展示在公开状态页并下发订阅）
-                </label>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">地区标签 (Region Tag)</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={form.region_tag}
+                    onChange={(e) => setForm({ ...form, region_tag: e.target.value })}
+                    placeholder="例如：🇭🇰香港、🇯🇵东京、🇸🇬新加坡"
+                  />
+                  {regionTags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] text-slate-400">已有标签：</span>
+                      {regionTags.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => setForm({ ...form, region_tag: tag })}
+                          className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
+                            form.region_tag === tag
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">自定义入口域名/IP（CDN / 中转）</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={form.custom_entry_host}
+                    onChange={(e) => setForm({ ...form, custom_entry_host: e.target.value })}
+                    placeholder="可选：中转域名或入口 IP"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">自定义入口端口（0 = 使用内核端口）</label>
+                  <NumericInput
+                    min={0}
+                    max={65535}
+                    className="input-field"
+                    value={form.custom_entry_port}
+                    onChange={(v) => setForm({ ...form, custom_entry_port: v })}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">公网 IPv4 覆盖</label>
+                  <input
+                    type="text"
+                    className="input-field font-mono text-xs"
+                    value={form.public_ip || ''}
+                    onChange={(e) => setForm({ ...form, public_ip: e.target.value })}
+                    placeholder="留空由节点端自动探测上报"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">公网 IPv6 覆盖</label>
+                  <input
+                    type="text"
+                    className="input-field font-mono text-xs"
+                    value={form.public_ipv6 || ''}
+                    onChange={(e) => setForm({ ...form, public_ipv6: e.target.value })}
+                    placeholder="留空由节点端自动探测上报"
+                  />
+                </div>
+                {editingId === null && (
+                  <>
+                    <ByteSizeInput
+                      label="月度展示流量上限"
+                      value={form.traffic_limit_bytes}
+                      onChange={(v) => setForm({ ...form, traffic_limit_bytes: v })}
+                    />
+                    <div>
+                      <label className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
+                      <NumericInput
+                        min={1}
+                        max={31}
+                        className="input-field"
+                        value={form.billing_reset_day}
+                        onChange={(v) => setForm({ ...form, billing_reset_day: v })}
+                        required
+                      />
+                    </div>
+                  </>
+                )}
+                <div>
+                  <label className="mb-1 block text-xs font-medium">排序权重</label>
+                  <NumericInput
+                    className="input-field"
+                    value={form.sort_order}
+                    onChange={(v) => setForm({ ...form, sort_order: v })}
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      checked={form.enabled}
+                      onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    启用节点（展示在公开状态页并下发订阅）
+                  </label>
+                </div>
               </div>
             </div>
           )}
@@ -1266,6 +1522,15 @@ export function NodesPage() {
                 />
                 启用内置本地回环 DNS 流媒体解锁分流器
               </label>
+              {form.dns_unlock_enabled && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                  提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
+                  <code className="font-mono">53</code> 端口（写入{' '}
+                  <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
+                  53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
+                  <code className="font-mono">53</code>。
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -1387,10 +1652,127 @@ export function NodesPage() {
           </button>
         }
       >
-        {installLoading ? (
+        {installLoading && !installData ? (
           <p className="py-8 text-center text-sm text-slate-500">正在获取安装命令...</p>
         ) : installData ? (
           <div className="space-y-4">
+            {/* Install Path Config */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (installNodeId) {
+                  void fetchInstallCmd(installNodeId, installDirInput);
+                }
+              }}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60"
+            >
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                宿主机安装与数据目录（默认 /home/node-agent）
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={installDirInput}
+                  onChange={(e) => setInstallDirInput(e.target.value)}
+                  placeholder="/home/node-agent"
+                  className="input-field flex-1 font-mono text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={installLoading}
+                  className="btn-primary px-3 py-1.5 text-xs"
+                >
+                  {installLoading ? '生成中...' : '应用路径'}
+                </button>
+                {installDirInput !== '/home/node-agent' && (
+                  <button
+                    type="button"
+                    disabled={installLoading}
+                    onClick={() => {
+                      setInstallDirInput('/home/node-agent');
+                      if (installNodeId) void fetchInstallCmd(installNodeId, '/home/node-agent');
+                    }}
+                    className="btn-secondary px-2.5 py-1.5 text-xs"
+                  >
+                    恢复默认
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                该目录用于保存 <code>docker-compose.yml</code> 与节点运行状态文件（容器内挂载为{' '}
+                <code>/var/lib/node-agent</code>）。
+              </p>
+            </form>
+
+            {/* Deployment Tabs */}
+            <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+              {(
+                [
+                  ['one_click', '一键部署命令（推荐）'],
+                  ['compose', 'Docker Compose'],
+                  ['docker_run', 'Docker Run'],
+                ] as const
+              ).map(([tabKey, tabLabel]) => (
+                <button
+                  key={tabKey}
+                  type="button"
+                  onClick={() => setInstallTab(tabKey)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    installTab === tabKey
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {tabLabel}
+                </button>
+              ))}
+            </div>
+
+            {installTab === 'one_click' && (
+              <div>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    在目标 VPS 的 SSH 终端中直接粘贴并回车，即可自动创建目录、写入配置并后台启动：
+                  </span>
+                  <CopyButton
+                    text={installData.one_click_cmd || ''}
+                    label="复制一键命令"
+                  />
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
+                  {installData.one_click_cmd}
+                </pre>
+              </div>
+            )}
+
+            {installTab === 'compose' && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    docker-compose.yml
+                  </span>
+                  <CopyButton text={installData.docker_compose} label="复制 Compose" />
+                </div>
+                <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
+                  {installData.docker_compose}
+                </pre>
+              </div>
+            )}
+
+            {installTab === 'docker_run' && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Docker Run
+                  </span>
+                  <CopyButton text={installData.docker_run} label="复制命令" />
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
+                  {installData.docker_run}
+                </pre>
+              </div>
+            )}
+
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">NODE_TOKEN</span>
@@ -1399,30 +1781,6 @@ export function NodesPage() {
               <code className="mt-1.5 block break-all font-mono text-xs text-indigo-600 dark:text-indigo-400">
                 {installData.node_token}
               </code>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Docker Compose（推荐）
-                </span>
-                <CopyButton text={installData.docker_compose} label="复制 Compose" />
-              </div>
-              <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
-                {installData.docker_compose}
-              </pre>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Docker Run
-                </span>
-                <CopyButton text={installData.docker_run} label="复制命令" />
-              </div>
-              <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
-                {installData.docker_run}
-              </pre>
             </div>
           </div>
         ) : null}
@@ -1521,6 +1879,24 @@ export function NodesPage() {
           </div>
         )}
       </Modal>
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        onClose={() => setConfirmState(null)}
+        onConfirm={handleConfirmAction}
+        busy={confirmBusy}
+        danger={confirmState?.type === 'delete'}
+        title={
+          confirmState?.type === 'delete'
+            ? `确认删除节点「${confirmState.node.name}」`
+            : `确认清零「${confirmState?.node.name ?? ''}」的周期流量`
+        }
+        description={
+          confirmState?.type === 'delete'
+            ? '删除后该节点及其历史每日流量记录将一并移除，且无法恢复。'
+            : '仅将本计费周期的流量计数器清零（若节点因超限被暂停，清零后会自动恢复），累计总流量会保留。'
+        }
+        confirmText={confirmState?.type === 'delete' ? '确认删除' : '确认清零'}
+      />
     </div>
   );
 }

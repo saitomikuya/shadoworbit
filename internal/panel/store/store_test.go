@@ -2252,3 +2252,71 @@ func TestUpdateNodeTx_ConcurrentAtomicMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryTrafficUsageLogsPageAndSummary(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	n1 := &Node{Name: "Sum-N1", RegionTag: "HK", TokenHash: "hash_sum_n1", Enabled: true}
+	n2 := &Node{Name: "Sum-N2", RegionTag: "JP", TokenHash: "hash_sum_n2", Enabled: true}
+	if err := s.CreateNode(ctx, n1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateNode(ctx, n2); err != nil {
+		t.Fatal(err)
+	}
+	u1 := &User{
+		Username:        "sum_u1",
+		Enabled:         true,
+		SubToken:        "sub_sum_u1",
+		SSUPSK16:        "AAAAAAAAAAAAAAAAAAAAAA==",
+		SSUPSK32:        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		STLSPassword:    "pw",
+		BillingResetDay: 1,
+	}
+	if err := s.CreateUser(ctx, u1); err != nil {
+		t.Fatal(err)
+	}
+
+	day1 := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
+	day5 := time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC)
+	if _, err := s.ApplyTrafficDeltasAt(ctx, n1.ID, 0, 0, []protocol.UserTrafficDelta{{UserID: u1.ID, UpBytes: 100, DownBytes: 400}}, day1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyTrafficDeltasAt(ctx, n2.ID, 0, 0, []protocol.UserTrafficDelta{{UserID: u1.ID, UpBytes: 50, DownBytes: 150}}, day5); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAdminSnellTraffic(ctx, n1.ID, 900, day5.Add(1*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	items, hasMore, nextBefore, err := s.QueryTrafficUsageLogsPage(ctx, TrafficUsageLogFilter{Limit: 2, Merge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || !hasMore || nextBefore == "" {
+		t.Fatalf("expected 2 items + hasMore=true, got len=%d hasMore=%v nextBefore=%q", len(items), hasMore, nextBefore)
+	}
+	items2, hasMore2, _, err := s.QueryTrafficUsageLogsPage(ctx, TrafficUsageLogFilter{Limit: 2, Merge: true, Before: nextBefore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items2) != 1 || hasMore2 {
+		t.Fatalf("expected 1 trailing item + hasMore=false, got len=%d hasMore=%v", len(items2), hasMore2)
+	}
+
+	// Range > 48h -> granularity=day
+	sum, err := s.QueryTrafficUsageSummary(ctx, TrafficUsageLogFilter{
+		From: day1.Add(-time.Hour).Format("2006-01-02T15:04:05Z"),
+		To:   day5.Add(time.Hour).Format("2006-01-02T15:04:05Z"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Granularity != "day" || len(sum.Buckets) != 2 || sum.TotalRxBytes != 400+150+900 || sum.TotalTxBytes != 150 {
+		t.Fatalf("unexpected daily summary: %+v", sum)
+	}
+	if len(sum.TopNodes) != 2 || sum.TopNodes[0].ID != n1.ID {
+		t.Fatalf("unexpected top nodes: %+v", sum.TopNodes)
+	}
+}

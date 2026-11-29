@@ -889,3 +889,67 @@ func TestSupervisor_CrashBackoffGenerationRace(t *testing.T) {
 		t.Fatal("expected sing-box healthy after rev 2")
 	}
 }
+
+func TestSupervisor_PersistentBinDirOverrideAndUpdateTarget(t *testing.T) {
+	pathDir := t.TempDir()
+	pathBin := filepath.Join(pathDir, "sing-box")
+	if err := os.WriteFile(pathBin, []byte("#!/bin/sh\necho 'sing-box version 1.0.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", pathDir+":"+os.Getenv("PATH"))
+
+	dataDir := t.TempDir()
+	sup, err := New(Options{
+		DataDir:    dataDir,
+		SingBoxBin: "sing-box",
+		SnellBin:   filepath.Join(t.TempDir(), "custom-snell"),
+	})
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	defer sup.Stop(context.Background())
+
+	// 1. Before any OTA override exists, BinaryPath resolves PATH binary while UpdateBinaryPath points to <DataDir>/bin/sing-box.
+	gotBin, err := sup.BinaryPath(protocol.KernelSingBox)
+	if err != nil {
+		t.Fatalf("BinaryPath fallback failed: %v", err)
+	}
+	wantPathBin, _ := filepath.Abs(pathBin)
+	if gotBin != wantPathBin {
+		t.Fatalf("expected PATH fallback %q, got %q", wantPathBin, gotBin)
+	}
+
+	wantOverride, _ := filepath.Abs(filepath.Join(dataDir, "bin", "sing-box"))
+	gotUpdateTarget, err := sup.UpdateBinaryPath(protocol.KernelSingBox)
+	if err != nil {
+		t.Fatalf("UpdateBinaryPath failed: %v", err)
+	}
+	if gotUpdateTarget != wantOverride {
+		t.Fatalf("expected UpdateBinaryPath %q, got %q", wantOverride, gotUpdateTarget)
+	}
+
+	// 2. Explicit path must stay untouched by <DataDir>/bin redirection.
+	wantExplicit, _ := filepath.Abs(sup.opts.SnellBin)
+	gotExplicitTarget, err := sup.UpdateBinaryPath(protocol.KernelSnellServer)
+	if err != nil {
+		t.Fatalf("UpdateBinaryPath explicit failed: %v", err)
+	}
+	if gotExplicitTarget != wantExplicit {
+		t.Fatalf("expected explicit UpdateBinaryPath %q, got %q", wantExplicit, gotExplicitTarget)
+	}
+
+	// 3. Once <DataDir>/bin/sing-box is installed and executable, BinaryPath prefers it over PATH.
+	if err := os.MkdirAll(filepath.Dir(wantOverride), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wantOverride, []byte("#!/bin/sh\necho 'sing-box version 2.0.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gotAfterOTA, err := sup.BinaryPath(protocol.KernelSingBox)
+	if err != nil {
+		t.Fatalf("BinaryPath override failed: %v", err)
+	}
+	if gotAfterOTA != wantOverride {
+		t.Fatalf("expected persistent override %q, got %q", wantOverride, gotAfterOTA)
+	}
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CloudDownload, Cpu, Plus, RefreshCw, Rocket, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type {
@@ -9,8 +9,15 @@ import type {
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { NodeStatusBadge } from '../../components/Badge';
 import { formatBytes, formatDateTime, formatKernelVersion } from '../../utils/format';
+
+function normVer(v?: string | null): string {
+  const cleaned = formatKernelVersion(v);
+  if (cleaned === '—') return '';
+  return cleaned.trim().replace(/^v/i, '').toLowerCase();
+}
 
 export function KernelsPage() {
   const toast = useToast();
@@ -34,6 +41,9 @@ export function KernelsPage() {
   const [snellAmd64, setSnellAmd64] = useState('');
   const [snellArm64, setSnellArm64] = useState('');
   const [snellSaving, setSnellSaving] = useState(false);
+  const [deleteSnellVer, setDeleteSnellVer] = useState<string | null>(null);
+  const [deleteSnellBusy, setDeleteSnellBusy] = useState(false);
+  const autoSyncedRef = useRef(false);
 
   const openSnellModal = () => {
     setSnellVer('');
@@ -70,6 +80,57 @@ export function KernelsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!catalog || autoSyncedRef.current) return;
+    if ((catalog['sing-box']?.length ?? 0) === 0 && (catalog['shadow-tls']?.length ?? 0) === 0) {
+      autoSyncedRef.current = true;
+      void (async () => {
+        setSyncing(true);
+        try {
+          const cat = await api.syncKernels();
+          setCatalog(cat);
+          setVersion((prev) => prev || cat['sing-box']?.[0]?.version || '');
+        } catch {
+          // ignore silent cold-start sync failure; manual sync button remains available
+        } finally {
+          setSyncing(false);
+        }
+      })();
+    }
+  }, [catalog]);
+
+  const latestVersions = useMemo(
+    () => ({
+      'sing-box': catalog?.['sing-box']?.[0]?.version || '',
+      'shadow-tls': catalog?.['shadow-tls']?.[0]?.version || '',
+      'snell-server': catalog?.['snell-server']?.[0]?.version || '',
+    }),
+    [catalog]
+  );
+
+  const isOutdated = useCallback(
+    (k: KernelName, reported?: string | null) => {
+      const target = normVer(latestVersions[k]);
+      const current = normVer(reported);
+      return Boolean(target && current && target !== current);
+    },
+    [latestVersions]
+  );
+
+  const outdatedNodeIds = useMemo(() => {
+    return nodes
+      .filter((n) => {
+        const rep =
+          kernel === 'sing-box'
+            ? n.reported_versions?.sing_box
+            : kernel === 'shadow-tls'
+              ? n.reported_versions?.shadow_tls
+              : n.reported_versions?.snell_server;
+        return isOutdated(kernel, rep);
+      })
+      .map((n) => n.id);
+  }, [nodes, kernel, isOutdated]);
 
   const handleKernelChange = (nextKernel: KernelName) => {
     setKernel(nextKernel);
@@ -126,14 +187,18 @@ export function KernelsPage() {
     }
   };
 
-  const handleDeleteSnell = async (ver: string) => {
-    if (!window.confirm(`确定删除自定义 snell-server 版本 "${ver}" 吗？`)) return;
+  const handleDeleteSnellConfirm = async () => {
+    if (!deleteSnellVer) return;
+    setDeleteSnellBusy(true);
     try {
-      await api.deleteSnellVersion(ver);
-      toast.success(`已删除 snell-server ${ver}`);
+      await api.deleteSnellVersion(deleteSnellVer);
+      toast.success(`已删除 snell-server ${deleteSnellVer}`);
+      setDeleteSnellVer(null);
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '删除 snell 版本失败');
+    } finally {
+      setDeleteSnellBusy(false);
     }
   };
 
@@ -215,12 +280,21 @@ export function KernelsPage() {
 
       {/* OTA Upgrade Dispatcher */}
       <form onSubmit={handleBatchUpdate} className="card space-y-4 p-5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
             <Rocket className="h-4 w-4 text-indigo-500" />
             批量下发内核升级（已选 {selectedNodeIds.length} 个节点）
           </h2>
-          <div className="flex gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            {outdatedNodeIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedNodeIds(outdatedNodeIds)}
+                className="rounded-md bg-amber-50 px-2 py-0.5 font-medium text-amber-700 ring-1 ring-amber-200 hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800/70"
+              >
+                勾选可升级节点 ({outdatedNodeIds.length})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSelectedNodeIds(nodes.map((n) => n.id))}
@@ -341,9 +415,9 @@ export function KernelsPage() {
         {/* Desktop Node Selection Table */}
         <div className="hidden overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 md:block">
           <table className="min-w-full divide-y divide-slate-200 text-xs dark:divide-slate-800">
-            <thead className="bg-slate-50 text-left font-semibold text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+            <thead className="bg-slate-50 text-left font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
-                <th className="w-10 px-3 py-2.5">选择</th>
+                <th className="w-14 px-3 py-2.5">选择</th>
                 <th className="px-3 py-2.5">节点</th>
                 <th className="px-3 py-2.5">状态</th>
                 <th className="px-3 py-2.5">架构</th>
@@ -379,9 +453,30 @@ export function KernelsPage() {
                       <NodeStatusBadge status={n.status} />
                     </td>
                     <td className="px-3 py-2.5 font-mono">{n.agent_arch || '—'}</td>
-                    <td className="px-3 py-2.5 font-mono">{formatKernelVersion(n.reported_versions?.sing_box)}</td>
-                    <td className="px-3 py-2.5 font-mono">{formatKernelVersion(n.reported_versions?.shadow_tls)}</td>
-                    <td className="px-3 py-2.5 font-mono">{formatKernelVersion(n.reported_versions?.snell_server)}</td>
+                    <td className="px-3 py-2.5 font-mono">
+                      <span>{formatKernelVersion(n.reported_versions?.sing_box)}</span>
+                      {isOutdated('sing-box', n.reported_versions?.sing_box) && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                          可升级
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono">
+                      <span>{formatKernelVersion(n.reported_versions?.shadow_tls)}</span>
+                      {isOutdated('shadow-tls', n.reported_versions?.shadow_tls) && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                          可升级
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono">
+                      <span>{formatKernelVersion(n.reported_versions?.snell_server)}</span>
+                      {isOutdated('snell-server', n.reported_versions?.snell_server) && (
+                        <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                          可升级
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))
               )}
@@ -462,7 +557,7 @@ export function KernelsPage() {
                   {!entry.built_in && (
                     <button
                       type="button"
-                      onClick={() => void handleDeleteSnell(entry.version)}
+                      onClick={() => setDeleteSnellVer(entry.version)}
                       className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
                       title="删除自定义版本"
                     >
@@ -591,6 +686,17 @@ export function KernelsPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteSnellVer)}
+        onClose={() => setDeleteSnellVer(null)}
+        onConfirm={handleDeleteSnellConfirm}
+        busy={deleteSnellBusy}
+        danger
+        title={`确认删除自定义 snell-server 版本「${deleteSnellVer ?? ''}」`}
+        description="删除后该版本将从下载源目录中移除，不影响已安装该版本的节点运行。"
+        confirmText="确认删除"
+      />
     </div>
   );
 }

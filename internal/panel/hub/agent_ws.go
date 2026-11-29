@@ -842,6 +842,7 @@ func normalizeReportedVersion(raw string) string {
 
 func normalizeAgentVersions(v protocol.AgentVersions) protocol.AgentVersions {
 	return protocol.AgentVersions{
+		Agent:       strings.TrimSpace(v.Agent),
 		SnellServer: normalizeReportedVersion(v.SnellServer),
 		ShadowTLS:   normalizeReportedVersion(v.ShadowTLS),
 		SingBox:     normalizeReportedVersion(v.SingBox),

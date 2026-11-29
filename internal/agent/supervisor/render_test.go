@@ -626,3 +626,53 @@ func TestSupervisor_ConfigRenderAdversarialMatrix(t *testing.T) {
 		}
 	})
 }
+
+func TestSingBoxLogLevelRenderingAndValidation(t *testing.T) {
+	cfg := validSyncConfig().SS
+
+	rawDefault, err := renderSingBoxJSON(cfg, 15353, 18080, 31002, true, true)
+	if err != nil {
+		t.Fatalf("renderSingBoxJSON failed: %v", err)
+	}
+	if !strings.Contains(string(rawDefault), `"level": "warn"`) {
+		t.Fatalf("expected default log level warn, got:\n%s", string(rawDefault))
+	}
+
+	rawInfo, err := renderSingBoxJSONWithLogLevel(cfg, 15353, 18080, 31002, true, true, "info")
+	if err != nil {
+		t.Fatalf("renderSingBoxJSONWithLogLevel(info) failed: %v", err)
+	}
+	if !strings.Contains(string(rawInfo), `"level": "info"`) {
+		t.Fatalf("expected info log level, got:\n%s", string(rawInfo))
+	}
+
+	rawDebug, err := renderSingBoxJSONWithLogLevel(cfg, 15353, 18080, 31002, true, true, "debug")
+	if err != nil {
+		t.Fatalf("renderSingBoxJSONWithLogLevel(debug) failed: %v", err)
+	}
+	if !strings.Contains(string(rawDebug), `"level": "debug"`) {
+		t.Fatalf("expected debug log level, got:\n%s", string(rawDebug))
+	}
+
+	supDef, err := New(Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New with default log level failed: %v", err)
+	}
+	_ = supDef.Stop(context.Background())
+	if supDef.opts.SingBoxLogLevel != "warn" {
+		t.Fatalf("expected normalized default SingBoxLogLevel warn, got %q", supDef.opts.SingBoxLogLevel)
+	}
+
+	supUpper, err := New(Options{DataDir: t.TempDir(), SingBoxLogLevel: " INFO "})
+	if err != nil {
+		t.Fatalf("New with INFO failed: %v", err)
+	}
+	_ = supUpper.Stop(context.Background())
+	if supUpper.opts.SingBoxLogLevel != "info" {
+		t.Fatalf("expected normalized SingBoxLogLevel info, got %q", supUpper.opts.SingBoxLogLevel)
+	}
+
+	if _, err := New(Options{DataDir: t.TempDir(), SingBoxLogLevel: "verbose"}); err == nil {
+		t.Fatal("expected error for invalid SingBoxLogLevel")
+	}
+}

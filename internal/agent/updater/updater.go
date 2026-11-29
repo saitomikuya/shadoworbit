@@ -28,6 +28,7 @@ const (
 	defaultHealthPollInterval    = 250 * time.Millisecond
 	defaultPortDialTimeout       = 500 * time.Millisecond
 	defaultDownloadTimeout       = 5 * time.Minute
+	defaultDownloadRetryDelay    = 2 * time.Second
 	defaultProbeTimeout          = 5 * time.Second
 	defaultRollbackTimeout       = 15 * time.Second
 	defaultMaxDownloadBytes      = int64(256 << 20)
@@ -45,6 +46,13 @@ type KernelController interface {
 	IsKernelHealthy(kernel string) bool
 	ListenAddrs(kernel string) []string
 	ProbeVersion(ctx context.Context, kernel string, binPath string) (string, error)
+}
+
+// UpdateTargetController is an optional extension of KernelController that specifies
+// the destination path where OTA updates should write a kernel binary (for example,
+// a persistent volume override path rather than the container image's fallback binary).
+type UpdateTargetController interface {
+	UpdateBinaryPath(kernel string) (string, error)
 }
 
 // UpdateGuardController is an optional extension of KernelController that suppresses
@@ -86,6 +94,8 @@ type Options struct {
 	HealthPollInterval    time.Duration
 	PortDialTimeout       time.Duration
 	DownloadTimeout       time.Duration
+	DownloadRetryDelay    time.Duration
+	GitHubProxy           string
 	ProbeTimeout          time.Duration
 	RollbackTimeout       time.Duration
 	MaxDownloadBytes      int64
@@ -129,6 +139,10 @@ func New(opts Options) (*Updater, error) {
 	if opts.DownloadTimeout <= 0 {
 		opts.DownloadTimeout = defaultDownloadTimeout
 	}
+	if opts.DownloadRetryDelay <= 0 {
+		opts.DownloadRetryDelay = defaultDownloadRetryDelay
+	}
+	opts.GitHubProxy = strings.TrimSpace(opts.GitHubProxy)
 	if opts.ProbeTimeout <= 0 {
 		opts.ProbeTimeout = defaultProbeTimeout
 	}
@@ -212,7 +226,11 @@ func (u *Updater) ApplyUpdate(ctx context.Context, req protocol.ServerKernelUpda
 
 	// 1. Download & optional SHA-256 verification.
 	u.emitProgress(req.Kernel, req.Version, "downloading", "")
-	dlResult, err := u.downloadArtifact(ctx, workDir, req.Kernel, req.Version, parsedURL, expectedSHA256, hasExpectedSHA256)
+	effectiveProxy := strings.TrimSpace(req.GitHubProxy)
+	if effectiveProxy == "" {
+		effectiveProxy = u.opts.GitHubProxy
+	}
+	dlResult, err := u.downloadArtifact(ctx, workDir, req.Kernel, req.Version, parsedURL, effectiveProxy, expectedSHA256, hasExpectedSHA256)
 	if err != nil {
 		u.emitResult(req.Kernel, StatusUpdateFailed, req.Version, "kernel download or verification failed", err.Error())
 		return err
@@ -340,7 +358,12 @@ func (u *Updater) validateRequest(req protocol.ServerKernelUpdate) (*url.URL, []
 		return nil, nil, false, "", err
 	}
 
-	targetBinary, err := u.opts.Controller.BinaryPath(req.Kernel)
+	var targetBinary string
+	if targetCtrl, ok := u.opts.Controller.(UpdateTargetController); ok {
+		targetBinary, err = targetCtrl.UpdateBinaryPath(req.Kernel)
+	} else {
+		targetBinary, err = u.opts.Controller.BinaryPath(req.Kernel)
+	}
 	if err != nil {
 		return nil, nil, false, "", fmt.Errorf("resolve binary path for %q: %w", req.Kernel, err)
 	}
@@ -505,9 +528,21 @@ func (u *Updater) rollbackAndFail(ctx context.Context, req protocol.ServerKernel
 	var rbErrs []string
 	if err := restoreBackup(targetBinary, swapInfo); err != nil {
 		rbErrs = append(rbErrs, fmt.Sprintf("restore backup: %v", err))
-	} else if swapInfo.hadOriginal {
-		if err := u.opts.Controller.RestartKernel(rbCtx, req.Kernel); err != nil {
-			rbErrs = append(rbErrs, fmt.Sprintf("restart previous kernel: %v", err))
+	} else {
+		shouldRestartPrev := swapInfo.hadOriginal
+		if !shouldRestartPrev {
+			if fallbackPath, err := u.opts.Controller.BinaryPath(req.Kernel); err == nil && strings.TrimSpace(fallbackPath) != "" {
+				if info, statErr := os.Stat(fallbackPath); statErr == nil && !info.IsDir() {
+					shouldRestartPrev = true
+				}
+			}
+		}
+		if shouldRestartPrev {
+			if err := u.opts.Controller.RestartKernel(rbCtx, req.Kernel); err != nil {
+				if _, inactive := isInactiveKernelErr(err); !inactive {
+					rbErrs = append(rbErrs, fmt.Sprintf("restart previous kernel: %v", err))
+				}
+			}
 		}
 	}
 

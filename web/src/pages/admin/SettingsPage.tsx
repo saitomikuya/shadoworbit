@@ -4,6 +4,7 @@ import { Bell, Cloud, Globe2, RefreshCw, Save, Sliders, Sparkles } from 'lucide-
 import { api, ApiError } from '../../api/client';
 import type { HuaweiCloudZone, SystemSettings, UpdateSettingsRequest } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { NumericInput } from '../../components/NumericInput';
 import { randomHex } from '../../utils/format';
 import { DnsRulesSection } from './DnsRulesPage';
@@ -50,6 +51,8 @@ export function SettingsPage() {
   const [hwSaving, setHwSaving] = useState(false);
   const [hwTesting, setHwTesting] = useState(false);
   const [hwZones, setHwZones] = useState<HuaweiCloudZone[] | null>(null);
+  const [confirmState, setConfirmState] = useState<'clear_sk' | 'regen_admin_token' | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,6 +105,13 @@ export function SettingsPage() {
       toast.error('节点端 Docker 镜像不能为空且不能包含空格或特殊字符');
       return;
     }
+    const githubProxy = (form.github_proxy || '').trim();
+    if (githubProxy) {
+      if (/[\s'"`;|&$<>\\]/.test(githubProxy) || !/^https?:\/\/[^/\s]+/i.test(githubProxy)) {
+        toast.error('GitHub 下载加速前缀必须是以 http:// 或 https:// 开头的合法 URL');
+        return;
+      }
+    }
     if (
       !Number.isInteger(form.traffic_log_max_entries) ||
       form.traffic_log_max_entries < 100 ||
@@ -123,6 +133,7 @@ export function SettingsPage() {
         default_upstream_dns: form.default_upstream_dns,
         default_local_dns_port: form.default_local_dns_port,
         agent_docker_image: dockerImage,
+        github_proxy: githubProxy,
         traffic_log_max_entries: form.traffic_log_max_entries,
         alert_user_expired: form.alert_user_expired,
         alert_user_quota_exhausted: form.alert_user_quota_exhausted,
@@ -344,17 +355,7 @@ export function SettingsPage() {
                 {form?.huaweicloud_dns_sk_configured && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (!window.confirm('确定清除已保存的华为云 Secret Key 吗？')) return;
-                      try {
-                        const updated = await api.updateSettings({ clear_huaweicloud_dns_sk: true });
-                        setForm(updated);
-                        setHwSK('');
-                        toast.success('已清除 Secret Key');
-                      } catch (err) {
-                        toast.error(err instanceof ApiError ? err.message : '清除失败');
-                      }
-                    }}
+                    onClick={() => setConfirmState('clear_sk')}
                     className="btn-danger text-xs"
                   >
                     清除 SK
@@ -444,12 +445,12 @@ export function SettingsPage() {
                   />
                   <button
                     type="button"
-                    onClick={() => setForm({ ...form, admin_sub_token: `adm_${randomHex(16)}` })}
-                    className="btn-secondary shrink-0 px-3"
-                    title="生成随机 Token"
+                    onClick={() => setConfirmState('regen_admin_token')}
+                    className="btn-secondary shrink-0 px-3 text-xs"
+                    title="随机生成新 Token"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span className="sm:hidden">随机生成</span>
+                    随机生成
                   </button>
                 </div>
               </div>
@@ -531,7 +532,7 @@ export function SettingsPage() {
                   onChange={(e) => setForm({ ...form, alert_user_expired: e.target.checked })}
                   className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                 />
-                用户账号到期时发送通知（<code>alert_user_expired</code>）
+                用户账号到期时发送告警通知
               </label>
               <label className="flex items-center gap-2 text-sm">
                 <input
@@ -542,7 +543,7 @@ export function SettingsPage() {
                   }
                   className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                 />
-                用户流量配额耗尽时发送通知（<code>alert_user_quota_exhausted</code>）
+                用户流量配额耗尽时发送告警通知
               </label>
             </div>
           </div>
@@ -579,6 +580,10 @@ export function SettingsPage() {
                   onChange={(v) => setForm({ ...form, default_local_dns_port: v })}
                   required
                 />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  默认 15353。SS2022 可使用任意端口；若需 Snell 也走本地解锁分流器，需设为{' '}
+                  <code>53</code>（并确保宿主机 53 端口未被占用）。
+                </p>
               </div>
             </div>
           </div>
@@ -586,11 +591,11 @@ export function SettingsPage() {
           {/* Docker Image & Traffic Log Retention */}
           <div className="card space-y-4 p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Docker 镜像与日志存储设置
+              Docker 镜像、内核下载加速与日志存储
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               配置节点管理页“安装命令”生成的默认节点端 Docker 镜像（管理端镜像为{' '}
-              <code className="font-mono">saitomikuya/shadoworbit:latest</code>），以及流量明细日志保存上限。
+              <code className="font-mono">saitomikuya/shadoworbit:latest</code>）、内核更新加速代理，以及流量明细日志保存上限。
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -623,6 +628,21 @@ export function SettingsPage() {
                   按分钟粒度记录节点用户流量消耗，超出上限时自动删除最早记录（默认 10000 条）。
                 </p>
               </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-medium">
+                  GitHub 内核下载加速前缀（可选）
+                </label>
+                <input
+                  type="text"
+                  className="input-field font-mono text-xs"
+                  value={form.github_proxy || ''}
+                  onChange={(e) => setForm({ ...form, github_proxy: e.target.value })}
+                  placeholder="例如：https://ghfast.top/ （留空则直接连接 GitHub）"
+                />
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  节点进行内核 OTA 更新时优先使用该前缀加速下载 GitHub Release，若加速下载或校验失败将自动回退直连并重试。
+                </p>
+              </div>
             </div>
           </div>
 
@@ -634,6 +654,44 @@ export function SettingsPage() {
           </div>
         </form>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        onClose={() => setConfirmState(null)}
+        onConfirm={async () => {
+          if (confirmState === 'clear_sk') {
+            setConfirmBusy(true);
+            try {
+              const updated = await api.updateSettings({ clear_huaweicloud_dns_sk: true });
+              setForm(updated);
+              setHwSK('');
+              toast.success('已清除 Secret Key');
+              setConfirmState(null);
+            } catch (err) {
+              toast.error(err instanceof ApiError ? err.message : '清除失败');
+            } finally {
+              setConfirmBusy(false);
+            }
+          } else if (confirmState === 'regen_admin_token' && form) {
+            setForm({ ...form, admin_sub_token: `adm_${randomHex(16)}` });
+            toast.info('已生成新的管理员订阅 Token，点击页面底部“保存设置”后生效');
+            setConfirmState(null);
+          }
+        }}
+        busy={confirmBusy}
+        danger={confirmState === 'clear_sk'}
+        title={
+          confirmState === 'clear_sk'
+            ? '确认清除华为云 Secret Key'
+            : '确认重新生成管理员订阅 Token'
+        }
+        description={
+          confirmState === 'clear_sk'
+            ? '清除后，负载均衡分组将无法继续自动修改华为云 DNS 解析记录，直到重新配置 SK。'
+            : '生成新 Token 并保存后，原管理员 Surge 订阅链接将立即失效，需在客户端重新导入新订阅地址。'
+        }
+        confirmText={confirmState === 'clear_sk' ? '确认清除' : '确认生成'}
+      />
     </div>
   );
 }

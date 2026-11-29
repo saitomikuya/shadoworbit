@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -290,6 +292,7 @@ exec %q -test.run=^TestHelperProcess$ -- "$@"
 type testController struct {
 	mu            sync.Mutex
 	paths         map[string]string
+	updatePaths   map[string]string
 	listenAddrs   map[string][]string
 	dialOverride  map[string]string
 	procs         map[string]*managedProc
@@ -309,6 +312,7 @@ type managedProc struct {
 func newTestController() *testController {
 	return &testController{
 		paths:        make(map[string]string),
+		updatePaths:  make(map[string]string),
 		listenAddrs:  make(map[string][]string),
 		dialOverride: make(map[string]string),
 		procs:        make(map[string]*managedProc),
@@ -333,6 +337,24 @@ func (c *testController) setRestartHook(fn func(ctx context.Context, kernel stri
 func (c *testController) BinaryPath(kernel string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if up, ok := c.updatePaths[kernel]; ok && up != "" {
+		if info, err := os.Stat(up); err == nil && !info.IsDir() {
+			return up, nil
+		}
+	}
+	p, ok := c.paths[kernel]
+	if !ok {
+		return "", fmt.Errorf("unknown kernel %q", kernel)
+	}
+	return p, nil
+}
+
+func (c *testController) UpdateBinaryPath(kernel string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if up, ok := c.updatePaths[kernel]; ok && up != "" {
+		return up, nil
+	}
 	p, ok := c.paths[kernel]
 	if !ok {
 		return "", fmt.Errorf("unknown kernel %q", kernel)
@@ -365,6 +387,11 @@ func (c *testController) RestartKernel(ctx context.Context, kernel string) error
 
 	c.mu.Lock()
 	binPath := c.paths[kernel]
+	if up, ok := c.updatePaths[kernel]; ok && up != "" {
+		if info, err := os.Stat(up); err == nil && !info.IsDir() {
+			binPath = up
+		}
+	}
 	bindAddr := c.dialOverride[kernel]
 	c.mu.Unlock()
 
@@ -597,6 +624,7 @@ func newTestUpdater(t *testing.T, dataDir string, ctrl updater.KernelController,
 		HealthPollInterval:    50 * time.Millisecond,
 		PortDialTimeout:       500 * time.Millisecond,
 		DownloadTimeout:       15 * time.Second,
+		DownloadRetryDelay:    10 * time.Millisecond,
 		ProbeTimeout:          15 * time.Second,
 		RollbackTimeout:       15 * time.Second,
 	}
@@ -2296,6 +2324,207 @@ func TestUpdater_AcquireApplyLock_SerializationAndCancellation(t *testing.T) {
 		if last.Event != protocol.EventKernelUpdateResult || last.Status != updater.StatusUpdateFailed ||
 			!strings.Contains(last.Message, "cancelled while waiting to apply") {
 			t.Fatalf("expected update_failed cancellation event, got %+v", last)
+		}
+	})
+}
+
+func TestUpdater_PersistentOverrideTargetAndRollback(t *testing.T) {
+	dataDir := t.TempDir()
+	fallbackDir := t.TempDir()
+	fallbackBin := filepath.Join(fallbackDir, protocol.KernelSingBox)
+	if err := os.WriteFile(fallbackBin, makeHelperBinaryPayload(t, "v1.0.0", "healthy", 0), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	overrideBin := filepath.Join(dataDir, "bin", protocol.KernelSingBox)
+
+	listenAddr, _ := reserveTCPPort(t)
+	ctrl := newTestController()
+	t.Cleanup(ctrl.stopAll)
+	ctrl.setKernel(protocol.KernelSingBox, fallbackBin, []string{listenAddr}, listenAddr)
+	ctrl.mu.Lock()
+	ctrl.updatePaths[protocol.KernelSingBox] = overrideBin
+	ctrl.mu.Unlock()
+
+	if err := ctrl.RestartKernel(context.Background(), protocol.KernelSingBox); err != nil {
+		t.Fatalf("initial start failed: %v", err)
+	}
+
+	// 1. Failed first OTA into <DataDir>/bin/sing-box: override file must be removed and fallback v1.0.0 restarted.
+	badV2 := makeHelperBinaryPayload(t, "v2.0.0", "crash_after_ms", 40)
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(badV2)
+	}))
+	defer badSrv.Close()
+
+	ec := &eventCollector{}
+	u := newTestUpdater(t, dataDir, ctrl, ec, nil)
+	if err := u.ApplyUpdate(context.Background(), protocol.ServerKernelUpdate{
+		Kernel:      protocol.KernelSingBox,
+		Version:     "v2.0.0",
+		DownloadURL: badSrv.URL + "/sing-box",
+	}); err == nil {
+		t.Fatal("expected rollback failure on crashing v2.0.0")
+	}
+
+	if _, err := os.Stat(overrideBin); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected failed override %q removed on rollback, got err=%v", overrideBin, err)
+	}
+	resolvedAfterRollback, err := ctrl.BinaryPath(protocol.KernelSingBox)
+	if err != nil || resolvedAfterRollback != fallbackBin {
+		t.Fatalf("expected fallback binary %q after rollback, got %q (err=%v)", fallbackBin, resolvedAfterRollback, err)
+	}
+	if !ctrl.IsKernelHealthy(protocol.KernelSingBox) {
+		t.Fatal("expected fallback kernel restarted and healthy after rollback")
+	}
+
+	// 2. Successful OTA writes into <DataDir>/bin/sing-box while leaving fallback v1.0.0 untouched.
+	goodV2 := makeHelperBinaryPayload(t, "v2.1.0", "healthy", 0)
+	goodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(goodV2)
+	}))
+	defer goodSrv.Close()
+
+	if err := u.ApplyUpdate(context.Background(), protocol.ServerKernelUpdate{
+		Kernel:      protocol.KernelSingBox,
+		Version:     "v2.1.0",
+		DownloadURL: goodSrv.URL + "/sing-box",
+	}); err != nil {
+		t.Fatalf("ApplyUpdate v2.1.0 failed: %v", err)
+	}
+
+	resolvedAfterUpdate, err := ctrl.BinaryPath(protocol.KernelSingBox)
+	if err != nil || resolvedAfterUpdate != overrideBin {
+		t.Fatalf("expected override binary %q active, got %q (err=%v)", overrideBin, resolvedAfterUpdate, err)
+	}
+	probedFallback, err := ctrl.ProbeVersion(context.Background(), protocol.KernelSingBox, fallbackBin)
+	if err != nil || probedFallback != "v1.0.0" {
+		t.Fatalf("expected fallback binary still v1.0.0, got %q (err=%v)", probedFallback, err)
+	}
+	probedOverride, err := ctrl.ProbeVersion(context.Background(), protocol.KernelSingBox, overrideBin)
+	if err != nil || probedOverride != "v2.1.0" {
+		t.Fatalf("expected override binary v2.1.0, got %q (err=%v)", probedOverride, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestUpdater_GitHubProxyFallbackAndRetry(t *testing.T) {
+	t.Run("BuildDownloadCandidates only proxies GitHub download hosts", func(t *testing.T) {
+		ghURL, _ := url.Parse("https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sb.tar.gz")
+		cands := updater.BuildDownloadCandidates(ghURL, "https://ghfast.top/")
+		if len(cands) != 2 || cands[0].String() != "https://ghfast.top/https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sb.tar.gz" || cands[1].String() != ghURL.String() {
+			t.Fatalf("unexpected GitHub candidates: %v", cands)
+		}
+
+		nonGH, _ := url.Parse("https://dl.nssurge.com/snell/snell-server-v5.0.0-linux-amd64.zip")
+		candsNonGH := updater.BuildDownloadCandidates(nonGH, "https://ghfast.top/")
+		if len(candsNonGH) != 1 || candsNonGH[0].String() != nonGH.String() {
+			t.Fatalf("non-GitHub host must not be proxied: %v", candsNonGH)
+		}
+
+		if badCands := updater.BuildDownloadCandidates(ghURL, "ftp://invalid-proxy"); len(badCands) != 1 {
+			t.Fatalf("invalid proxy scheme must fall back to direct: %v", badCands)
+		}
+	})
+
+	payload := makeHelperBinaryPayload(t, "v2.3.0", "healthy", 0)
+	sum := sha256.Sum256(payload)
+	sumHex := hex.EncodeToString(sum[:])
+	const directDownloadURL = "https://github.com/SagerNet/sing-box/releases/download/v2.3.0/sing-box"
+
+	runWithTransport := func(t *testing.T, proxyPrefix string, rt http.RoundTripper) error {
+		t.Helper()
+		dataDir := t.TempDir()
+		listenAddr, _ := reserveTCPPort(t)
+		targetBin := filepath.Join(t.TempDir(), protocol.KernelSingBox)
+		if err := os.WriteFile(targetBin, makeHelperBinaryPayload(t, "v1.0.0", "healthy", 0), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctrl := newTestController()
+		t.Cleanup(ctrl.stopAll)
+		ctrl.setKernel(protocol.KernelSingBox, targetBin, []string{listenAddr}, listenAddr)
+		if err := ctrl.RestartKernel(context.Background(), protocol.KernelSingBox); err != nil {
+			t.Fatal(err)
+		}
+		u := newTestUpdater(t, dataDir, ctrl, &eventCollector{}, func(o *updater.Options) {
+			o.HTTPClient = &http.Client{Transport: rt}
+			o.DownloadRetryDelay = 5 * time.Millisecond
+		})
+		return u.ApplyUpdate(context.Background(), protocol.ServerKernelUpdate{
+			Kernel:      protocol.KernelSingBox,
+			Version:     "v2.3.0",
+			DownloadURL: directDownloadURL,
+			SHA256:      sumHex,
+			GitHubProxy: proxyPrefix,
+		})
+	}
+
+	makeHTTPResp := func(status int, body []byte) *http.Response {
+		return &http.Response{
+			StatusCode:    status,
+			Header:        make(http.Header),
+			ContentLength: int64(len(body)),
+			Body:          io.NopCloser(bytes.NewReader(body)),
+		}
+	}
+
+	t.Run("mirror succeeds without hitting direct", func(t *testing.T) {
+		var calls []string
+		err := runWithTransport(t, "https://mirror.example/", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls = append(calls, r.URL.String())
+			if r.URL.Host == "mirror.example" {
+				return makeHTTPResp(http.StatusOK, payload), nil
+			}
+			return makeHTTPResp(http.StatusInternalServerError, nil), nil
+		}))
+		if err != nil {
+			t.Fatalf("expected mirror success, got %v", err)
+		}
+		if len(calls) != 1 || !strings.HasPrefix(calls[0], "https://mirror.example/https://github.com/") {
+			t.Fatalf("expected single call to mirror, got %v", calls)
+		}
+	})
+
+	t.Run("mirror HTTP 502 falls back to direct and retries direct 503 once", func(t *testing.T) {
+		var mirrorCalls, directCalls atomic.Int32
+		err := runWithTransport(t, "https://mirror.example", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "mirror.example" {
+				mirrorCalls.Add(1)
+				return makeHTTPResp(http.StatusBadGateway, []byte("bad gateway")), nil
+			}
+			n := directCalls.Add(1)
+			if n == 1 {
+				return makeHTTPResp(http.StatusServiceUnavailable, []byte("try again")), nil
+			}
+			return makeHTTPResp(http.StatusOK, payload), nil
+		}))
+		if err != nil {
+			t.Fatalf("expected fallback + direct retry success, got %v", err)
+		}
+		if mirrorCalls.Load() != 1 || directCalls.Load() != 2 {
+			t.Fatalf("expected mirrorCalls=1 directCalls=2, got mirror=%d direct=%d", mirrorCalls.Load(), directCalls.Load())
+		}
+	})
+
+	t.Run("mirror SHA256 mismatch falls back to direct", func(t *testing.T) {
+		var mirrorCalls, directCalls atomic.Int32
+		err := runWithTransport(t, "https://mirror.example", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "mirror.example" {
+				mirrorCalls.Add(1)
+				return makeHTTPResp(http.StatusOK, []byte("corrupted-by-mirror")), nil
+			}
+			directCalls.Add(1)
+			return makeHTTPResp(http.StatusOK, payload), nil
+		}))
+		if err != nil {
+			t.Fatalf("expected fallback on mirror sha256 mismatch, got %v", err)
+		}
+		if mirrorCalls.Load() != 1 || directCalls.Load() != 1 {
+			t.Fatalf("expected mirrorCalls=1 directCalls=1, got mirror=%d direct=%d", mirrorCalls.Load(), directCalls.Load())
 		}
 	})
 }

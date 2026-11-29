@@ -7,13 +7,13 @@ import {
   ArrowRight,
   ArrowUp,
   Bell,
-  RefreshCw,
   Server,
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type { NodeDTO, UserDTO, WebhookChannel } from '../../types/api';
 import { NodeStatusBadge, HealthPill } from '../../components/Badge';
+import { AutoRefreshControl } from '../../components/AutoRefreshControl';
 import { formatBytes, formatSpeed } from '../../utils/format';
 
 export function OverviewPage() {
@@ -21,10 +21,11 @@ export function OverviewPage() {
   const [users, setUsers] = useState<UserDTO[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookChannel[]>([]);
   const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [n, u, w] = await Promise.all([
         api.listNodes(),
@@ -35,10 +36,13 @@ export function OverviewPage() {
       setUsers(u);
       setWebhooks(w);
       setError(null);
+      setLastUpdated(new Date());
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : '加载概览失败');
+      if (!silent) {
+        setError(err instanceof ApiError ? err.message : '加载概览失败');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -63,10 +67,12 @@ export function OverviewPage() {
             实时查看集群节点、用户流量与告警通知运行状态
           </p>
         </div>
-        <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          刷新
-        </button>
+        <AutoRefreshControl
+          onRefresh={load}
+          loading={loading}
+          defaultSeconds={5}
+          lastUpdated={lastUpdated}
+        />
       </div>
 
       {error && (
@@ -216,7 +222,7 @@ export function OverviewPage() {
         {/* Desktop Snapshot Table */}
         <div className="hidden overflow-x-auto md:block">
           <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
-            <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
+            <thead className="bg-slate-50 text-left text-xs font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-3">节点名称</th>
                 <th className="px-4 py-3">IP / 架构</th>

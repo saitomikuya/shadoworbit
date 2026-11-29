@@ -31,6 +31,7 @@ import type {
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { CopyButton } from '../../components/CopyButton';
 import { HealthPill, NodeStatusBadge } from '../../components/Badge';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
@@ -163,6 +164,10 @@ export function LBGroupsPage() {
   const [logsGroup, setLogsGroup] = useState<LBGroupDTO | null>(null);
   const [logs, setLogs] = useState<LBSwitchLog[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+
+  // Confirm Dialog
+  const [deleteTarget, setDeleteTarget] = useState<LBGroupDTO | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const loadZones = useCallback(async () => {
     setZonesLoading(true);
@@ -346,16 +351,18 @@ export function LBGroupsPage() {
     }
   };
 
-  const handleDelete = async (g: LBGroupDTO) => {
-    if (!window.confirm(`确定删除负载均衡分组 "${g.name}" 吗？组内节点不会被删除，将恢复为独立节点。`)) {
-      return;
-    }
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
     try {
-      await api.deleteLBGroup(g.id);
-      toast.success(`已删除分组 "${g.name}"`);
+      await api.deleteLBGroup(deleteTarget.id);
+      toast.success(`已删除分组 "${deleteTarget.name}"`);
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '删除分组失败');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -562,7 +569,7 @@ export function LBGroupsPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleDelete(g)}
+                    onClick={() => setDeleteTarget(g)}
                     className="btn-danger px-2.5 py-1 text-xs"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -654,15 +661,21 @@ export function LBGroupsPage() {
                             type="button"
                             disabled={pinBusyKey === `${g.id}:${isPinned ? 'unpin' : m.node_id}`}
                             onClick={() => void handlePin(g, isPinned ? null : m.node_id)}
+                            title={
+                              isPinned
+                                ? '恢复自动按剩余流量/优先级调度'
+                                : '暂停自动负载均衡，强制将 DNS 解析固定到此节点'
+                            }
                             className="btn-secondary px-2 py-0.5 text-[11px]"
                           >
                             {isPinned ? (
                               <>
-                                <LockOpen className="h-3 w-3" /> 解锁
+                                <LockOpen className="h-3 w-3" /> 解除固定
                               </>
                             ) : (
                               <>
-                                <Lock className="h-3 w-3" /> 锁定至此
+                                <Lock className="h-3 w-3" />{' '}
+                                {isActive ? '固定当前（暂停均衡）' : '固定此节点'}
                               </>
                             )}
                           </button>
@@ -723,6 +736,13 @@ export function LBGroupsPage() {
           </>
         }
       >
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            注意：保存后将使用本弹窗的 Snell / SS2022 端口与密钥配置，统一覆盖组内所有成员节点并触发在线同步。
+          </span>
+        </div>
+
         <div className="mb-5 flex flex-wrap gap-1 border-b border-slate-200 pb-3 dark:border-slate-800">
           {(
             [
@@ -1353,6 +1373,17 @@ export function LBGroupsPage() {
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        busy={deleteBusy}
+        danger
+        title={`确认删除负载均衡分组「${deleteTarget?.name ?? ''}」`}
+        description="删除分组不会删除成员节点本身，所有成员节点将恢复为独立节点并在订阅中单独展示。"
+        confirmText="确认删除"
+      />
     </div>
   );
 }

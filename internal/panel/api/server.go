@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"snell-panel/internal/panel/auth"
@@ -91,7 +93,7 @@ func NewServer(deps Dependencies) http.Handler {
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
-	return s.recoverMiddleware(s.loggingMiddleware(mux))
+	return s.recoverMiddleware(s.loggingMiddleware(s.gzipMiddleware(mux)))
 }
 
 func (s *server) registerRoutes(mux *http.ServeMux) {
@@ -188,6 +190,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	// Admin Daily Traffic & Settings
 	mux.HandleFunc("GET /api/v1/admin/traffic/daily", s.requireAdminJWT(s.handleListDailyTraffic))
 	mux.HandleFunc("GET /api/v1/admin/traffic/logs", s.requireAdminJWT(s.handleListTrafficLogs))
+	mux.HandleFunc("GET /api/v1/admin/traffic/summary", s.requireAdminJWT(s.handleTrafficSummary))
 	mux.HandleFunc("GET /api/v1/admin/settings", s.requireAdminJWT(s.handleGetSettings))
 	mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdminJWT(s.handleUpdateSettings))
 
@@ -267,6 +270,108 @@ func (s *server) loggingMiddleware(next http.Handler) http.Handler {
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
+	})
+}
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		return gzip.NewWriter(io.Discard)
+	},
+}
+
+func isCompressibleContentType(ct string) bool {
+	if ct == "" {
+		return false
+	}
+	lower := strings.ToLower(ct)
+	return strings.HasPrefix(lower, "text/") ||
+		strings.Contains(lower, "application/json") ||
+		strings.Contains(lower, "application/javascript") ||
+		strings.Contains(lower, "image/svg+xml")
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gw          *gzip.Writer
+	wroteHeader bool
+	decided     bool
+	useGzip     bool
+}
+
+func (g *gzipResponseWriter) decide(status int) {
+	if g.decided {
+		return
+	}
+	g.decided = true
+	if status == http.StatusNoContent || status == http.StatusNotModified || (status >= 100 && status < 200) {
+		return
+	}
+	if g.Header().Get("Content-Encoding") != "" {
+		return
+	}
+	if !isCompressibleContentType(g.Header().Get("Content-Type")) {
+		return
+	}
+	g.useGzip = true
+	g.Header().Del("Content-Length")
+	g.Header().Set("Content-Encoding", "gzip")
+	gw := gzipWriterPool.Get().(*gzip.Writer)
+	gw.Reset(g.ResponseWriter)
+	g.gw = gw
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	g.decide(code)
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	if !g.wroteHeader {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.useGzip && g.gw != nil {
+		return g.gw.Write(b)
+	}
+	return g.ResponseWriter.Write(b)
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if g.useGzip && g.gw != nil {
+		_ = g.gw.Flush()
+	}
+	if f, ok := g.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
+func (s *server) gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead ||
+			r.Header.Get("Upgrade") != "" ||
+			r.URL.Path == "/api/v1/public/ws" ||
+			r.URL.Path == "/api/v1/agent/ws" ||
+			!strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Accept-Encoding")
+		grw := &gzipResponseWriter{ResponseWriter: w}
+		defer func() {
+			if grw.gw != nil {
+				_ = grw.gw.Close()
+				grw.gw.Reset(io.Discard)
+				gzipWriterPool.Put(grw.gw)
+			}
+		}()
+		next.ServeHTTP(grw, r)
 	})
 }
 

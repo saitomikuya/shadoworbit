@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, Edit3, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Bell, Edit3, Eye, EyeOff, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import {
   CANONICAL_WEBHOOK_EVENTS,
@@ -8,6 +8,43 @@ import {
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+
+function maskTokenPart(token: string): string {
+  if (!token) return '';
+  if (token.length <= 8) return '****';
+  return `${token.slice(0, 4)}****${token.slice(-4)}`;
+}
+
+function maskWebhookUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    // Mask sensitive query params (access_token, key, token, secret)
+    const sensitiveParams = ['access_token', 'key', 'token', 'secret', 'sendkey'];
+    for (const p of sensitiveParams) {
+      const v = u.searchParams.get(p);
+      if (v) {
+        u.searchParams.set(p, maskTokenPart(v));
+      }
+    }
+    // Mask ServerChan SendKey in path (/SCTxxxx.send or /send/SCTxxxx)
+    const parts = u.pathname.split('/').map((seg) => {
+      if (!seg) return seg;
+      if (seg.endsWith('.send')) {
+        const keyPart = seg.slice(0, -5);
+        return `${maskTokenPart(keyPart)}.send`;
+      }
+      if (/^[A-Za-z0-9_-]{16,}$/.test(seg)) {
+        return maskTokenPart(seg);
+      }
+      return seg;
+    });
+    u.pathname = parts.join('/');
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
 
 interface HeaderRow {
   key: string;
@@ -90,6 +127,9 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
   const [events, setEvents] = useState<string[]>(['*']);
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<WebhookChannel | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -204,14 +244,18 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  const handleDelete = async (w: WebhookChannel) => {
-    if (!window.confirm(`确定删除通知通道 "${w.name}" 吗？`)) return;
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
     try {
-      await api.deleteWebhook(w.id);
+      await api.deleteWebhook(deleteTarget.id);
       toast.success('已删除通知通道');
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '删除通知通道失败');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -284,9 +328,26 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                         {w.enabled ? '已启用' : '已停用'}
                       </span>
                     </div>
-                    <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
-                      {w.url}
-                    </p>
+                    <div className="mt-1 flex items-start gap-2">
+                      <p className="min-w-0 flex-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {revealedIds[w.id] ? w.url : maskWebhookUrl(w.url)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedIds((prev) => ({ ...prev, [w.id]: !prev[w.id] }))
+                        }
+                        className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                        title={revealedIds[w.id] ? '隐藏完整地址' : '显示完整地址'}
+                        aria-label={revealedIds[w.id] ? '隐藏完整地址' : '显示完整地址'}
+                      >
+                        {revealedIds[w.id] ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -322,7 +383,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleDelete(w)}
+                  onClick={() => setDeleteTarget(w)}
                   className="btn-danger px-2.5 py-1 text-xs"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -544,6 +605,17 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
           </label>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        busy={deleteBusy}
+        danger
+        title={`确认删除通知通道「${deleteTarget?.name ?? ''}」`}
+        description="删除后系统将不再向该 Webhook 推送告警消息。"
+        confirmText="确认删除"
+      />
     </div>
   );
 }

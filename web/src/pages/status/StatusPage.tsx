@@ -61,7 +61,7 @@ function TrafficBar({
             <span className="text-slate-400">({node.traffic_percent.toFixed(1)}%)</span>
           </span>
         ) : (
-          <span className="truncate font-mono text-slate-700 dark:text-slate-300">
+          <span className="shrink-0 font-mono text-slate-700 dark:text-slate-300">
             {formatBytes(node.traffic_used_bytes)} / {formatBytes(node.traffic_limit_bytes)}{' '}
             <span className="text-slate-400">({pct.toFixed(1)}%)</span>
           </span>
@@ -90,6 +90,9 @@ export function StatusPage() {
   const [wsState, setWsState] = useState<WsState>('connecting');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
+  const [regionFilter, setRegionFilter] = useState<string>('__ALL__');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'traffic_paused' | 'offline'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const retryAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
 
@@ -227,6 +230,37 @@ export function StatusPage() {
   const nodes = snapshot?.nodes ?? [];
   const pctOnly = Boolean(snapshot?.percentage_only);
 
+  const { regionTags, hasUntagged, filteredNodes } = useMemo(() => {
+    const tagSet = new Set<string>();
+    let untagged = false;
+    for (const n of nodes) {
+      const tag = (n.region_tag || '').trim();
+      if (tag) tagSet.add(tag);
+      else untagged = true;
+    }
+    const sortedTags = Array.from(tagSet).sort((a, b) => a.localeCompare(b));
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = nodes.filter((n) => {
+      const tag = (n.region_tag || '').trim();
+      if (regionFilter === '__UNTAGGED__' && tag !== '') return false;
+      if (regionFilter !== '__ALL__' && regionFilter !== '__UNTAGGED__' && tag !== regionFilter) return false;
+      if (statusFilter !== 'all' && n.status !== statusFilter) return false;
+      if (q && !n.name.toLowerCase().includes(q) && !tag.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    return { regionTags: sortedTags, hasUntagged: untagged, filteredNodes: filtered };
+  }, [nodes, regionFilter, statusFilter, searchQuery]);
+
+  useEffect(() => {
+    if (
+      regionFilter !== '__ALL__' &&
+      regionFilter !== '__UNTAGGED__' &&
+      !regionTags.includes(regionFilter)
+    ) {
+      setRegionFilter('__ALL__');
+    }
+  }, [regionFilter, regionTags]);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur dark:border-slate-800/80 dark:bg-slate-900/85">
@@ -356,38 +390,128 @@ export function StatusPage() {
           </div>
         </section>
 
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold tracking-wider text-slate-500 dark:text-slate-400">
-            <Server className="h-4 w-4" />
-            服务节点 ({nodes.length})
-          </h2>
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
-            <button
-              type="button"
-              onClick={() => setViewMode('cards')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
-                viewMode === 'cards'
-                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              卡片视图
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
-                viewMode === 'table'
-                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-              表格视图
-            </button>
+        {/* Toolbar & Filters */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold tracking-wider text-slate-500 dark:text-slate-400">
+              <Server className="h-4 w-4" />
+              服务节点 ({filteredNodes.length}
+              {filteredNodes.length !== nodes.length ? ` / ${nodes.length}` : ''})
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              {nodes.length > 0 && (
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索节点或地区..."
+                  className="input-field w-40 py-1 text-xs sm:w-48"
+                />
+              )}
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                    viewMode === 'cards'
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  卡片视图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                    viewMode === 'table'
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <List className="h-3.5 w-3.5" />
+                  表格视图
+                </button>
+              </div>
+            </div>
           </div>
+
+          {nodes.length > 0 && (regionTags.length > 0 || stats.paused > 0 || stats.offline > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {regionTags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRegionFilter('__ALL__')}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                      regionFilter === '__ALL__'
+                        ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                        : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                    }`}
+                  >
+                    全部地区 ({nodes.length})
+                  </button>
+                  {regionTags.map((tag) => {
+                    const count = nodes.filter((n) => (n.region_tag || '').trim() === tag).length;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setRegionFilter(tag)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                          regionFilter === tag
+                            ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                            : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                        }`}
+                      >
+                        {tag} ({count})
+                      </button>
+                    );
+                  })}
+                  {hasUntagged && (
+                    <button
+                      type="button"
+                      onClick={() => setRegionFilter('__UNTAGGED__')}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                        regionFilter === '__UNTAGGED__'
+                          ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                      }`}
+                    >
+                      其他 ({nodes.filter((n) => !(n.region_tag || '').trim()).length})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ['all', `全部状态 (${nodes.length})`],
+                    ['online', `在线 (${stats.online})`],
+                    ['traffic_paused', `暂停 (${stats.paused})`],
+                    ['offline', `离线 (${stats.offline})`],
+                  ] as const
+                )
+                  .filter(([key]) => key === 'all' || (key === 'online' ? stats.online > 0 : key === 'traffic_paused' ? stats.paused > 0 : stats.offline > 0))
+                  .map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setStatusFilter(key)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                        statusFilter === key
+                          ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Empty State */}
@@ -401,9 +525,26 @@ export function StatusPage() {
               请登录管理后台添加并启用节点。
             </p>
           </div>
+        ) : filteredNodes.length === 0 ? (
+          <div className="card flex flex-col items-center justify-center py-12 text-center">
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+              当前筛选条件下没有匹配的节点
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setRegionFilter('__ALL__');
+                setStatusFilter('all');
+                setSearchQuery('');
+              }}
+              className="btn-secondary mt-3 text-xs"
+            >
+              重置筛选条件
+            </button>
+          </div>
         ) : viewMode === 'cards' ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {nodes.map((node) => {
+            {filteredNodes.map((node) => {
               const memPct =
                 node.mem_total_bytes > 0
                   ? Math.min(100, (node.mem_used_bytes / node.mem_total_bytes) * 100)
@@ -535,24 +676,24 @@ export function StatusPage() {
           <div className="card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
-                <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
+                <thead className="bg-slate-50 text-left text-xs font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
                   <tr>
-                    <th className="px-4 py-3">节点</th>
-                    <th className="px-4 py-3">状态</th>
-                    <th className="px-4 py-3">CPU / 内存</th>
-                    <th className="px-4 py-3">实时带宽</th>
-                    <th className="px-4 py-3">周期流量</th>
-                    <th className="px-4 py-3">累计已下载 / 已上传</th>
-                    <th className="px-4 py-3">代理核心</th>
-                    <th className="px-4 py-3">运行时长</th>
+                    <th className="px-3 py-3">节点</th>
+                    <th className="px-3 py-3">状态</th>
+                    <th className="px-3 py-3">CPU / 内存</th>
+                    <th className="px-3 py-3">实时带宽</th>
+                    <th className="px-3 py-3">周期流量</th>
+                    <th className="px-3 py-3">累计流量</th>
+                    <th className="px-3 py-3">代理核心</th>
+                    <th className="px-3 py-3">运行时长</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {nodes.map((node) => {
+                  {filteredNodes.map((node) => {
                     const nodePctOnly = pctOnly || node.percentage_only;
                     return (
                       <tr key={node.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                        <td className="px-4 py-3 font-medium">
+                        <td className="px-3 py-3 font-medium whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <span>{node.name}</span>
                             {node.region_tag && (
@@ -562,7 +703,7 @@ export function StatusPage() {
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <NodeStatusBadge status={node.status} />
                           {node.status === 'traffic_paused' && (
                             <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
@@ -571,13 +712,13 @@ export function StatusPage() {
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs">
+                        <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
                           <div>CPU: {node.cpu_percent.toFixed(1)}%</div>
                           <div className="text-slate-500 dark:text-slate-400">
                             {formatBytes(node.mem_used_bytes)} / {formatBytes(node.mem_total_bytes)}
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs">
+                        <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
                           <div className="text-emerald-600 dark:text-emerald-400">
                             ↓ {formatSpeed(node.rx_bps)}
                           </div>
@@ -585,10 +726,10 @@ export function StatusPage() {
                             ↑ {formatSpeed(node.tx_bps)}
                           </div>
                         </td>
-                        <td className="min-w-[200px] px-4 py-3">
+                        <td className="min-w-[195px] px-3 py-3 whitespace-nowrap">
                           <TrafficBar node={node} globalPercentageOnly={pctOnly} />
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs">
+                        <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
                           {nodePctOnly ? (
                             <span className="text-slate-400">仅百分比模式</span>
                           ) : (
@@ -602,13 +743,13 @@ export function StatusPage() {
                             </>
                           )}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <div className="flex flex-col gap-1">
                             <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />
                             <HealthPill label="sing-box" healthy={node.core_b_healthy} />
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300">
+                        <td className="px-3 py-3 font-mono text-xs whitespace-nowrap text-slate-600 dark:text-slate-300">
                           {formatUptime(node.uptime_seconds)}
                         </td>
                       </tr>

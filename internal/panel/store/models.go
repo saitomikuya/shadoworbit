@@ -154,9 +154,39 @@ type TrafficUsageLogFilter struct {
 	UserID          *int64
 	From            string
 	To              string
+	Before          string
 	Limit           int
 	Merge           bool
 	MergeGapMinutes int
+}
+
+// TrafficUsageChartBucket represents one time-bucketed traffic total (hourly or daily).
+type TrafficUsageChartBucket struct {
+	Bucket     string `json:"bucket"`
+	RxBytes    int64  `json:"rx_bytes"`
+	TxBytes    int64  `json:"tx_bytes"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+// TrafficUsageBreakdownItem represents aggregated traffic for one node or user in a range.
+type TrafficUsageBreakdownItem struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	RegionTag  string `json:"region_tag,omitempty"`
+	RxBytes    int64  `json:"rx_bytes"`
+	TxBytes    int64  `json:"tx_bytes"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+// TrafficUsageSummary holds aggregated time-series buckets and top contributors for a traffic query.
+type TrafficUsageSummary struct {
+	Granularity  string                      `json:"granularity"`
+	TotalRxBytes int64                       `json:"total_rx_bytes"`
+	TotalTxBytes int64                       `json:"total_tx_bytes"`
+	TotalBytes   int64                       `json:"total_bytes"`
+	Buckets      []TrafficUsageChartBucket   `json:"buckets"`
+	TopNodes     []TrafficUsageBreakdownItem `json:"top_nodes"`
+	TopUsers     []TrafficUsageBreakdownItem `json:"top_users"`
 }
 
 // UserNodeTrafficEntry represents cumulative traffic recorded for a user on one node.

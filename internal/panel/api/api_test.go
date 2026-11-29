@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -405,12 +406,12 @@ func TestNodesCRUDValidationActionsAndSync(t *testing.T) {
 		t.Fatalf("GET node leaked token or failed: st=%d body=%s", st, string(raw))
 	}
 
-	// install-cmd returns token, docker_run, docker_compose
+	// install-cmd returns token, one_click_cmd, docker_run, docker_compose with default /home/node-agent
 	st, _, raw = env.do(http.MethodGet, "/api/v1/admin/nodes/1/install-cmd", env.jwt, nil)
 	if st != http.StatusOK {
 		t.Fatalf("install-cmd failed: %d %s", st, string(raw))
 	}
-	for _, want := range []string{created1.NodeToken, "PANEL_URL", "NODE_TOKEN", "TZ=Asia/Shanghai", "network_mode: host", "node-agent", "/opt/node-agent:/var/lib/node-agent"} {
+	for _, want := range []string{created1.NodeToken, "PANEL_URL", "NODE_TOKEN", "TZ=Asia/Shanghai", "network_mode: host", "node-agent", "/home/node-agent:/var/lib/node-agent", "one_click_cmd", "/home/node-agent/docker-compose.yml", "max-size", "max-file", "json-file"} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("install-cmd missing %q: %s", want, string(raw))
 		}
@@ -419,6 +420,18 @@ func TestNodesCRUDValidationActionsAndSync(t *testing.T) {
 		if strings.Contains(string(raw), banned) {
 			t.Fatalf("install-cmd must not contain %q: %s", banned, string(raw))
 		}
+	}
+
+	// Custom install_dir support and validation
+	st, _, raw = env.do(http.MethodGet, "/api/v1/admin/nodes/1/install-cmd?install_dir=/opt/custom-agent", env.jwt, nil)
+	if st != http.StatusOK || !strings.Contains(string(raw), "/opt/custom-agent:/var/lib/node-agent") || !strings.Contains(string(raw), "/opt/custom-agent/docker-compose.yml") {
+		t.Fatalf("custom install_dir unexpected: st=%d body=%s", st, string(raw))
+	}
+	if st, _, _ = env.do(http.MethodGet, "/api/v1/admin/nodes/1/install-cmd?install_dir=relative/path", env.jwt, nil); st != http.StatusBadRequest {
+		t.Fatalf("expected 400 for relative install_dir, got %d", st)
+	}
+	if st, _, _ = env.do(http.MethodGet, "/api/v1/admin/nodes/1/install-cmd?install_dir=/home/a%20b", env.jwt, nil); st != http.StatusBadRequest {
+		t.Fatalf("expected 400 for install_dir with space, got %d", st)
 	}
 
 	// Offline sync returns 200 offline (not 5xx)
@@ -1935,19 +1948,28 @@ func TestTrafficLogsAndDockerImageSettingsAPI(t *testing.T) {
 	}
 	var setDTO struct {
 		AgentDockerImage     string `json:"agent_docker_image"`
+		GitHubProxy          string `json:"github_proxy"`
 		TrafficLogMaxEntries int    `json:"traffic_log_max_entries"`
 	}
 	if err := json.Unmarshal(rawSet, &setDTO); err != nil {
 		t.Fatal(err)
 	}
-	if setDTO.AgentDockerImage != "saitomikuya/shadoworbit-agent:latest" || setDTO.TrafficLogMaxEntries != 10000 {
+	if setDTO.AgentDockerImage != "saitomikuya/shadoworbit-agent:latest" || setDTO.GitHubProxy != "" || setDTO.TrafficLogMaxEntries != 10000 {
 		t.Fatalf("unexpected default docker/log settings: %+v", setDTO)
 	}
 
-	// Reject invalid docker image / log cap
+	// Reject invalid docker image / github_proxy / log cap
 	st, _, _ = env.do(http.MethodPut, "/api/v1/admin/settings", env.jwt, map[string]any{"agent_docker_image": "bad image; rm -rf /"})
 	if st != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid agent_docker_image, got %d", st)
+	}
+	st, _, _ = env.do(http.MethodPut, "/api/v1/admin/settings", env.jwt, map[string]any{"github_proxy": "ftp://bad-proxy.example.com"})
+	if st != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid github_proxy, got %d", st)
+	}
+	st, _, rawProxyUpd := env.do(http.MethodPut, "/api/v1/admin/settings", env.jwt, map[string]any{"github_proxy": "https://ghfast.top/"})
+	if st != http.StatusOK || !strings.Contains(string(rawProxyUpd), `"github_proxy":"https://ghfast.top/"`) {
+		t.Fatalf("expected valid github_proxy update, got st=%d body=%s", st, string(rawProxyUpd))
 	}
 	st, _, _ = env.do(http.MethodPut, "/api/v1/admin/settings", env.jwt, map[string]any{"traffic_log_max_entries": 50})
 	if st != http.StatusBadRequest {
@@ -2680,5 +2702,128 @@ func TestConcurrentSameNodeDisjointPartialPuts(t *testing.T) {
 	if lastSync.ConfigRevision != prevRev || lastSync.Snell.STLSSNI != wantFinalSnell || lastSync.SS.STLSSNI != wantFinalSS {
 		t.Fatalf("agent final config_sync mismatch: rev=%d (want %d) snell=%q (want %q) ss=%q (want %q)",
 			lastSync.ConfigRevision, prevRev, lastSync.Snell.STLSSNI, wantFinalSnell, lastSync.SS.STLSSNI, wantFinalSS)
+	}
+}
+
+func TestTrafficLogsPaginationSummaryAndGzip(t *testing.T) {
+	env := newTestEnv(t, nil, "")
+	ctx := context.Background()
+
+	st, _, rawN := env.do(http.MethodPost, "/api/v1/admin/nodes", env.jwt, map[string]any{
+		"name":       "SumNode",
+		"region_tag": "HK",
+		"enabled":    true,
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("create node: %d %s", st, string(rawN))
+	}
+	var node struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rawN, &node)
+
+	u := &store.User{
+		Username:        "sum_user",
+		Enabled:         true,
+		SubToken:        "sub_sum_1",
+		SSUPSK16:        "AAAAAAAAAAAAAAAAAAAAAA==",
+		SSUPSK32:        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		STLSPassword:    "pw",
+		BillingResetDay: 1,
+	}
+	if err := env.store.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 6; i++ {
+		// 6 separate sessions spaced 20m apart so merge=true yields 6 items.
+		ts := base.Add(time.Duration(i*20) * time.Minute)
+		if _, err := env.store.ApplyTrafficDeltasAt(ctx, node.ID, 100, 50, []protocol.UserTrafficDelta{
+			{UserID: u.ID, UpBytes: 100, DownBytes: 200},
+		}, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := env.store.RecordAdminSnellTraffic(ctx, node.ID, 1000, base.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Page 1 (limit=4, merge=true) -> has_more=true, next_before set
+	st, _, rawP1 := env.do(http.MethodGet, "/api/v1/admin/traffic/logs?limit=4&merge=true", env.jwt, nil)
+	if st != http.StatusOK {
+		t.Fatalf("page 1 failed: %d %s", st, string(rawP1))
+	}
+	var page1 struct {
+		Items      []store.TrafficUsageLog `json:"items"`
+		HasMore    bool                    `json:"has_more"`
+		NextBefore string                  `json:"next_before"`
+	}
+	if err := json.Unmarshal(rawP1, &page1); err != nil {
+		t.Fatal(err)
+	}
+	if len(page1.Items) != 4 || !page1.HasMore || page1.NextBefore == "" {
+		t.Fatalf("unexpected page1: len=%d hasMore=%v nextBefore=%q", len(page1.Items), page1.HasMore, page1.NextBefore)
+	}
+
+	// Page 2 with before=next_before -> remaining 3 items, has_more=false
+	st, _, rawP2 := env.do(http.MethodGet, "/api/v1/admin/traffic/logs?limit=4&merge=true&before="+url.QueryEscape(page1.NextBefore), env.jwt, nil)
+	if st != http.StatusOK {
+		t.Fatalf("page 2 failed: %d %s", st, string(rawP2))
+	}
+	var page2 struct {
+		Items   []store.TrafficUsageLog `json:"items"`
+		HasMore bool                    `json:"has_more"`
+	}
+	if err := json.Unmarshal(rawP2, &page2); err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Items) != 3 || page2.HasMore {
+		t.Fatalf("unexpected page2: len=%d hasMore=%v", len(page2.Items), page2.HasMore)
+	}
+
+	// Summary endpoint (<= 48h -> granularity=hour)
+	fromQ := url.QueryEscape(base.Add(-1 * time.Hour).Format(time.RFC3339))
+	toQ := url.QueryEscape(base.Add(4 * time.Hour).Format(time.RFC3339))
+	st, _, rawSum := env.do(http.MethodGet, fmt.Sprintf("/api/v1/admin/traffic/summary?from=%s&to=%s", fromQ, toQ), env.jwt, nil)
+	if st != http.StatusOK {
+		t.Fatalf("summary failed: %d %s", st, string(rawSum))
+	}
+	var sumResp store.TrafficUsageSummary
+	if err := json.Unmarshal(rawSum, &sumResp); err != nil {
+		t.Fatal(err)
+	}
+	if sumResp.Granularity != "hour" || sumResp.TotalRxBytes != 6*200+1000 || sumResp.TotalTxBytes != 6*100 || len(sumResp.TopNodes) != 1 || len(sumResp.TopUsers) != 2 {
+		t.Fatalf("unexpected summary: %+v", sumResp)
+	}
+
+	// Gzip compression check using explicit Accept-Encoding header (Transport disables auto-decompress when set manually)
+	req, err := http.NewRequest(http.MethodGet, env.srv.URL+"/api/v1/admin/traffic/summary?from="+fromQ+"&to="+toQ, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+env.jwt)
+	req.Header.Set("Accept-Encoding", "gzip")
+	gzClient := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	resp, err := gzClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected Content-Encoding: gzip, got %q", resp.Header.Get("Content-Encoding"))
+	}
+	gr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gr.Close()
+	decoded, err := io.ReadAll(gr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gzSum store.TrafficUsageSummary
+	if err := json.Unmarshal(decoded, &gzSum); err != nil || gzSum.TotalBytes != sumResp.TotalBytes {
+		t.Fatalf("gzipped body mismatch: err=%v total=%d", err, gzSum.TotalBytes)
 	}
 }

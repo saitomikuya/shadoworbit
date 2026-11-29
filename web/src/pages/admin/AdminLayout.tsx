@@ -276,7 +276,7 @@ export function AdminLayout() {
               className="input-field"
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
-              placeholder="请输入新密码（不超过 72 字节）"
+              placeholder="请输入新密码（建议不少于 8 位）"
               required
             />
           </div>
