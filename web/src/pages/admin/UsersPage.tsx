@@ -4,6 +4,7 @@ import {
   CheckSquare,
   Edit3,
   ExternalLink,
+  GitFork,
   KeyRound,
   Link2,
   Plus,
@@ -17,6 +18,7 @@ import {
 import { api, ApiError, buildAdminSubUrl, buildUserSubUrl } from '../../api/client';
 import type {
   AdminTrafficResponse,
+  LBGroupDTO,
   NodeDTO,
   SubMode,
   SubTarget,
@@ -49,10 +51,223 @@ function toBase64Utf8(str: string): string {
   return btoa(binary);
 }
 
+interface AuthClusterChoice {
+  group: LBGroupDTO;
+  members: NodeDTO[];
+  memberIds: number[];
+}
+
+function ClusterNodeAccessPicker({
+  clusters,
+  standaloneNodes,
+  selectedIds,
+  onChange,
+  compact = false,
+}: {
+  clusters: AuthClusterChoice[];
+  standaloneNodes: NodeDTO[];
+  selectedIds: number[];
+  onChange: (next: number[]) => void;
+  compact?: boolean;
+}) {
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allValidIds = useMemo(
+    () => [
+      ...clusters.flatMap((c) => c.memberIds),
+      ...standaloneNodes.map((n) => n.id),
+    ],
+    [clusters, standaloneNodes]
+  );
+
+  const selectedClusterCount = clusters.filter((c) =>
+    c.memberIds.some((id) => selectedSet.has(id))
+  ).length;
+  const selectedStandaloneCount = standaloneNodes.filter((n) =>
+    selectedSet.has(n.id)
+  ).length;
+
+  const toggleCluster = (memberIds: number[]) => {
+    const anyChecked = memberIds.some((id) => selectedSet.has(id));
+    if (anyChecked) {
+      const removeSet = new Set(memberIds);
+      onChange(selectedIds.filter((id) => !removeSet.has(id)));
+    } else {
+      onChange(Array.from(new Set([...selectedIds, ...memberIds])));
+    }
+  };
+
+  const toggleStandalone = (nodeId: number) => {
+    if (selectedSet.has(nodeId)) {
+      onChange(selectedIds.filter((id) => id !== nodeId));
+    } else {
+      onChange([...selectedIds, nodeId]);
+    }
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-slate-600 dark:text-slate-300">
+          {clusters.length > 0
+            ? `已选 ${selectedClusterCount} 个集群、${selectedStandaloneCount} 个独立节点（共 ${selectedIds.length} / ${allValidIds.length} 台底层节点）`
+            : `已选 ${selectedIds.length} / ${allValidIds.length} 个可用节点`}
+        </span>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={() => onChange(allValidIds)}
+            className="text-indigo-600 hover:underline dark:text-indigo-400"
+          >
+            全选
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            className="text-slate-500 hover:underline"
+          >
+            清空
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`space-y-3 overflow-y-auto rounded-xl border border-slate-200 p-3 dark:border-slate-800 ${
+          compact ? 'max-h-60' : 'max-h-96'
+        }`}
+      >
+        {allValidIds.length === 0 ? (
+          <div className="py-4 text-center text-xs text-slate-400">
+            暂无已启用 sing-box 用户通道的可用节点
+          </div>
+        ) : (
+          <>
+            {clusters.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  <GitFork className="h-3.5 w-3.5" />
+                  <span>负载均衡集群（同集群共享入口，仅支持整组勾选）</span>
+                </div>
+                <div className="space-y-2">
+                  {clusters.map((cluster) => {
+                    const checked = cluster.memberIds.some((id) => selectedSet.has(id));
+                    return (
+                      <label
+                        key={cluster.group.id}
+                        className={`block cursor-pointer rounded-xl border p-2.5 transition-colors ${
+                          checked
+                            ? 'border-indigo-400 bg-indigo-50/60 dark:border-indigo-700 dark:bg-indigo-950/30'
+                            : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleCluster(cluster.memberIds)}
+                              className="h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
+                            />
+                            <span className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                              {cluster.group.name}
+                            </span>
+                            <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300">
+                              整组联动 · {cluster.members.length} 台
+                            </span>
+                            {cluster.group.region_tag && (
+                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                {cluster.group.region_tag}
+                              </span>
+                            )}
+                            {!cluster.group.enabled && (
+                              <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                                分组已禁用
+                              </span>
+                            )}
+                          </div>
+                          <span className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            统一入口: {cluster.group.dns_domain}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap gap-1.5 pl-6">
+                          {cluster.members.map((m) => {
+                            const dotClass =
+                              m.status === 'online'
+                                ? 'bg-emerald-500'
+                                : m.status === 'traffic_paused'
+                                  ? 'bg-amber-500'
+                                  : 'bg-slate-400';
+                            return (
+                              <span
+                                key={m.id}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 bg-white/90 px-2 py-0.5 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                                <span className="font-medium">{m.name}</span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  {m.public_ip || `#${m.id}`}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {standaloneNodes.length > 0 && (
+              <div className="space-y-2">
+                {clusters.length > 0 && (
+                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    独立节点
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {standaloneNodes.map((n) => (
+                    <label
+                      key={n.id}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                        selectedSet.has(n.id)
+                          ? 'border-indigo-300 bg-indigo-50/40 dark:border-indigo-800 dark:bg-indigo-950/20'
+                          : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={selectedSet.has(n.id)}
+                          onChange={() => toggleStandalone(n.id)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                        />
+                        <span className="truncate font-medium">{n.name}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {n.region_tag && (
+                          <span className="font-mono text-[10px] uppercase text-slate-400">
+                            {n.region_tag}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function UsersPage() {
   const toast = useToast();
   const [users, setUsers] = useState<UserDTO[]>([]);
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
+  const [lbGroups, setLbGroups] = useState<LBGroupDTO[]>([]);
   const ssEnabledNodes = useMemo(
     () => nodes.filter((n) => Boolean(n.ss_config?.enabled)),
     [nodes]
@@ -60,6 +275,54 @@ export function UsersPage() {
   const ssEnabledNodeIdSet = useMemo(
     () => new Set(ssEnabledNodes.map((n) => n.id)),
     [ssEnabledNodes]
+  );
+  const authAccessChoices = useMemo(() => {
+    const ssMap = new Map(ssEnabledNodes.map((n) => [n.id, n]));
+    const clusteredNodeIds = new Set<number>();
+    const clusters: AuthClusterChoice[] = [];
+
+    for (const g of lbGroups) {
+      const members: NodeDTO[] = [];
+      for (const nid of g.member_node_ids || []) {
+        const node = ssMap.get(nid);
+        if (node) {
+          members.push(node);
+          clusteredNodeIds.add(nid);
+        }
+      }
+      if (members.length > 0) {
+        clusters.push({
+          group: g,
+          members,
+          memberIds: members.map((m) => m.id),
+        });
+      }
+    }
+
+    const standaloneNodes = ssEnabledNodes.filter((n) => !clusteredNodeIds.has(n.id));
+    return { clusters, standaloneNodes };
+  }, [ssEnabledNodes, lbGroups]);
+
+  const summarizeUserAccess = useCallback(
+    (authorizedIds: number[]) => {
+      const set = new Set(authorizedIds);
+      const { clusters, standaloneNodes } = authAccessChoices;
+      if (clusters.length === 0) {
+        return {
+          badgeText: `${authorizedIds.length} / ${ssEnabledNodes.length}`,
+          tooltip: `已授权 ${authorizedIds.length} / ${ssEnabledNodes.length} 个节点`,
+        };
+      }
+      const selectedClusters = clusters.filter((c) => c.memberIds.some((id) => set.has(id))).length;
+      const selectedStandalone = standaloneNodes.filter((n) => set.has(n.id)).length;
+      const totalEntries = clusters.length + standaloneNodes.length;
+      const selectedEntries = selectedClusters + selectedStandalone;
+      return {
+        badgeText: `${selectedEntries} / ${totalEntries} 入口`,
+        tooltip: `已选 ${selectedClusters} 个集群、${selectedStandalone} 个独立节点（共 ${authorizedIds.length} / ${ssEnabledNodes.length} 台底层节点）`,
+      };
+    },
+    [authAccessChoices, ssEnabledNodes.length]
   );
   const [templates, setTemplates] = useState<SubTemplate[]>([]);
   const [adminTraffic, setAdminTraffic] = useState<AdminTrafficResponse | null>(null);
@@ -121,15 +384,17 @@ export function UsersPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [uList, nList, tList, settings, adminTraf] = await Promise.all([
+      const [uList, nList, gList, tList, settings, adminTraf] = await Promise.all([
         api.listUsers(),
         api.listNodes(),
+        api.listLBGroups(),
         api.listTemplates(),
         api.getSettings(),
         api.getAdminTraffic(),
       ]);
       setUsers(uList);
       setNodes(nList);
+      setLbGroups(gList);
       setTemplates(tList);
       setAdminSubToken(settings.admin_sub_token);
       setAdminTraffic(adminTraf);
@@ -333,24 +598,6 @@ export function UsersPage() {
     }
   };
 
-  const toggleInArray = (arr: number[], id: number): number[] => {
-    const clicked = nodes.find((n) => n.id === id);
-    if (clicked?.lb_group_id) {
-      const groupSSIds = ssEnabledNodes
-        .filter((n) => n.lb_group_id === clicked.lb_group_id)
-        .map((n) => n.id);
-      if (groupSSIds.length > 0) {
-        const removing = arr.includes(id);
-        if (removing) {
-          const groupSet = new Set(groupSSIds);
-          return arr.filter((x) => !groupSet.has(x));
-        }
-        return Array.from(new Set([...arr, ...groupSSIds]));
-      }
-    }
-    return arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
-  };
-
   const adminSurgeTemplates = templates.filter((t) => t.client_type === 'surge_admin');
   const adminSubUrl = adminSubToken
     ? buildAdminSubUrl(adminSubToken, adminMode, adminTplId ? Number(adminTplId) : null)
@@ -492,6 +739,7 @@ export function UsersPage() {
                 : 0;
             const expired = u.expire_at ? new Date(u.expire_at).getTime() <= Date.now() : false;
             const authorizedSSNodeIds = (u.node_ids || []).filter((id) => ssEnabledNodeIdSet.has(id));
+            const accessSummary = summarizeUserAccess(authorizedSSNodeIds);
             return (
               <div key={u.id} className="card space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -539,10 +787,11 @@ export function UsersPage() {
                         setMatrixUser(u);
                         setMatrixNodeIds(authorizedSSNodeIds);
                       }}
+                      title={accessSummary.tooltip}
                       className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
                     >
                       <CheckSquare className="h-3 w-3 text-indigo-500" />
-                      {authorizedSSNodeIds.length} / {ssEnabledNodes.length}
+                      {accessSummary.badgeText}
                     </button>
                   </div>
                   {u.traffic_quota_bytes > 0 && (
@@ -761,6 +1010,7 @@ export function UsersPage() {
                           const tableAuthorizedSSIds = (u.node_ids || []).filter((id) =>
                             ssEnabledNodeIdSet.has(id)
                           );
+                          const accessSummary = summarizeUserAccess(tableAuthorizedSSIds);
                           return (
                             <button
                               type="button"
@@ -768,10 +1018,11 @@ export function UsersPage() {
                                 setMatrixUser(u);
                                 setMatrixNodeIds(tableAuthorizedSSIds);
                               }}
+                              title={accessSummary.tooltip}
                               className="inline-flex whitespace-nowrap items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                             >
                               <CheckSquare className="h-3.5 w-3.5 text-indigo-500" />
-                              {tableAuthorizedSSIds.length} / {ssEnabledNodes.length}
+                              {accessSummary.badgeText}
                             </button>
                           );
                         })()}
@@ -1261,51 +1512,14 @@ export function UsersPage() {
           </label>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-xs font-medium">已授权节点（{selectedNodeIds.length}）</label>
-              <div className="flex gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setSelectedNodeIds(ssEnabledNodes.map((n) => n.id))}
-                  className="text-indigo-600 hover:underline dark:text-indigo-400"
-                >
-                  全选
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedNodeIds([])}
-                  className="text-slate-500 hover:underline"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
-            <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-2.5 dark:border-slate-800 sm:grid-cols-2">
-              {ssEnabledNodes.length === 0 ? (
-                <div className="col-span-full py-2 text-center text-xs text-slate-400">
-                  暂无已启用 sing-box 用户通道的可用节点
-                </div>
-              ) : (
-                ssEnabledNodes.map((n) => (
-                  <label key={n.id} className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-xs hover:bg-slate-50 dark:hover:bg-slate-800">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={selectedNodeIds.includes(n.id)}
-                        onChange={() => setSelectedNodeIds((prev) => toggleInArray(prev, n.id))}
-                        className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
-                      />
-                      <span className="truncate">{n.name}</span>
-                    </span>
-                    {n.lb_group_name && (
-                      <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
-                        {n.lb_group_name}
-                      </span>
-                    )}
-                  </label>
-                ))
-              )}
-            </div>
+            <label className="mb-1.5 block text-xs font-medium">节点与集群访问授权</label>
+            <ClusterNodeAccessPicker
+              clusters={authAccessChoices.clusters}
+              standaloneNodes={authAccessChoices.standaloneNodes}
+              selectedIds={selectedNodeIds}
+              onChange={setSelectedNodeIds}
+              compact
+            />
           </div>
         </form>
       </Modal>
@@ -1316,6 +1530,7 @@ export function UsersPage() {
         onClose={() => setMatrixUser(null)}
         title={`节点访问权限 — ${matrixUser?.username ?? ''}`}
         subtitle="保存后将立即向授权节点的 sing-box 同步最新用户列表。"
+        maxWidthClass="max-w-2xl"
         footer={
           <>
             <button type="button" onClick={() => setMatrixUser(null)} className="btn-secondary">
@@ -1327,61 +1542,12 @@ export function UsersPage() {
           </>
         }
       >
-        <div className="space-y-3">
-          <div className="flex justify-between text-xs">
-            <span className="text-slate-500">已选择 {matrixNodeIds.length} / {ssEnabledNodes.length} 个可用节点</span>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setMatrixNodeIds(ssEnabledNodes.map((n) => n.id))}
-                className="text-indigo-600 hover:underline dark:text-indigo-400"
-              >
-                全选
-              </button>
-              <button
-                type="button"
-                onClick={() => setMatrixNodeIds([])}
-                className="text-slate-500 hover:underline"
-              >
-                全部取消
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {ssEnabledNodes.length === 0 ? (
-              <div className="col-span-full rounded-lg border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400 dark:border-slate-700">
-                暂无已启用 sing-box 用户通道的可用节点
-              </div>
-            ) : (
-              ssEnabledNodes.map((n) => (
-                <label
-                  key={n.id}
-                  className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={matrixNodeIds.includes(n.id)}
-                      onChange={() => setMatrixNodeIds((prev) => toggleInArray(prev, n.id))}
-                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                    />
-                    <span className="truncate">{n.name}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {n.lb_group_name && (
-                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
-                        {n.lb_group_name}
-                      </span>
-                    )}
-                    {n.region_tag && (
-                      <span className="text-[11px] font-mono uppercase text-slate-400">{n.region_tag}</span>
-                    )}
-                  </span>
-                </label>
-              ))
-            )}
-          </div>
-        </div>
+        <ClusterNodeAccessPicker
+          clusters={authAccessChoices.clusters}
+          standaloneNodes={authAccessChoices.standaloneNodes}
+          selectedIds={matrixNodeIds}
+          onChange={setMatrixNodeIds}
+        />
       </Modal>
 
       {/* Reset Keys Modal */}

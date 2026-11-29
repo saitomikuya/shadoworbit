@@ -302,6 +302,16 @@ CREATE INDEX IF NOT EXISTS idx_traffic_usage_logs_minute_cover
     ON traffic_usage_logs(log_minute DESC, node_id, user_id, rx_bytes, tx_bytes);
 `,
 	},
+	{
+		version: 6,
+		name:    "006_lb_group_dns_unlock",
+		ddl: `
+ALTER TABLE lb_groups ADD COLUMN dns_unlock_enabled INTEGER NOT NULL DEFAULT 0 CHECK (dns_unlock_enabled IN (0, 1));
+ALTER TABLE lb_groups ADD COLUMN dns_unlock_server TEXT NOT NULL DEFAULT '';
+ALTER TABLE lb_groups ADD COLUMN dns_rule_group_id INTEGER REFERENCES dns_rule_groups(id) ON DELETE SET NULL;
+ALTER TABLE lb_groups ADD COLUMN dns_extra_rules TEXT NOT NULL DEFAULT '[]';
+`,
+	},
 }
 
 // Migrate applies all pending schema migrations idempotently.

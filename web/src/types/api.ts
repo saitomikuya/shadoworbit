@@ -157,6 +157,11 @@ export interface NodeDTO {
   core_b_healthy: boolean;
   lb_group_id?: number | null;
   lb_group_name?: string;
+  lb_group_enabled?: boolean;
+  lb_group_domain?: string;
+  synced_lb_group_id?: number | null;
+  synced_lb_group_name?: string;
+  synced_node_ids?: number[];
   created_at: string;
   updated_at: string;
 }
@@ -553,6 +558,10 @@ export interface LBGroupDTO {
   failover_threshold_percent: number;
   snell_config: SnellConfig;
   ss_config: SSConfig;
+  dns_unlock_enabled: boolean;
+  dns_unlock_server: string;
+  dns_rule_group_id: number | null;
+  dns_extra_rules: string[];
   pinned_node_id: number | null;
   active_node_id: number | null;
   active_node_name: string;
@@ -582,6 +591,10 @@ export interface LBGroupUpsertRequest {
   failover_threshold_percent: number;
   snell_config: SnellConfig;
   ss_config: SSConfig;
+  dns_unlock_enabled: boolean;
+  dns_unlock_server: string;
+  dns_rule_group_id: number | null;
+  dns_extra_rules: string[];
   member_node_ids: number[];
 }
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudDownload, Cpu, Plus, RefreshCw, Rocket, Trash2 } from 'lucide-react';
+import { CloudDownload, Cpu, GitFork, Plus, RefreshCw, Rocket, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type {
   KernelCatalog,
@@ -239,10 +239,41 @@ export function KernelsPage() {
     }
   };
 
+  const lbClusters = useMemo(() => {
+    const map = new Map<number, { id: number; name: string; memberIds: number[] }>();
+    for (const n of nodes) {
+      if (n.lb_group_id && n.lb_group_id > 0) {
+        const existing = map.get(n.lb_group_id);
+        if (existing) {
+          existing.memberIds.push(n.id);
+        } else {
+          map.set(n.lb_group_id, {
+            id: n.lb_group_id,
+            name: n.lb_group_name || `集群 #${n.lb_group_id}`,
+            memberIds: [n.id],
+          });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [nodes]);
+
   const toggleNode = (id: number) => {
     setSelectedNodeIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+  };
+
+  const toggleCluster = (memberIds: number[]) => {
+    setSelectedNodeIds((prev) => {
+      const prevSet = new Set(prev);
+      const allSelected = memberIds.every((id) => prevSet.has(id));
+      if (allSelected) {
+        const removeSet = new Set(memberIds);
+        return prev.filter((id) => !removeSet.has(id));
+      }
+      return Array.from(new Set([...prev, ...memberIds]));
+    });
   };
 
   const availableVersions =
@@ -311,6 +342,38 @@ export function KernelsPage() {
             </button>
           </div>
         </div>
+
+        {lbClusters.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/50">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400">
+              <GitFork className="h-3.5 w-3.5 text-indigo-500" />
+              集群快捷勾选：
+            </span>
+            {lbClusters.map((c) => {
+              const selectedCount = c.memberIds.filter((id) => selectedNodeIds.includes(id)).length;
+              const allSelected = selectedCount === c.memberIds.length && c.memberIds.length > 0;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => toggleCluster(c.memberIds)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    allSelected
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : selectedCount > 0
+                        ? 'bg-indigo-100 text-indigo-800 ring-1 ring-indigo-300 dark:bg-indigo-950/70 dark:text-indigo-200 dark:ring-indigo-700'
+                        : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
+                  }`}
+                >
+                  <span>{c.name}</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    ({selectedCount}/{c.memberIds.length})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
           <div>
@@ -387,6 +450,11 @@ export function KernelsPage() {
                       className="h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
                     />
                     <span className="truncate font-semibold text-slate-900 dark:text-white">{n.name}</span>
+                    {n.lb_group_id && (
+                      <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+                        {n.lb_group_name || `集群 #${n.lb_group_id}`}
+                      </span>
+                    )}
                     {n.agent_arch && (
                       <span className="shrink-0 font-mono text-[11px] text-slate-400">{n.agent_arch}</span>
                     )}
@@ -448,7 +516,16 @@ export function KernelsPage() {
                         className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                       />
                     </td>
-                    <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white">{n.name}</td>
+                    <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{n.name}</span>
+                        {n.lb_group_id && (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+                            {n.lb_group_name || `集群 #${n.lb_group_id}`}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-3 py-2.5">
                       <NodeStatusBadge status={n.status} />
                     </td>

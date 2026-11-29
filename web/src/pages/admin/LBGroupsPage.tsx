@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type {
+  DNSIPPreference,
+  DNSRuleGroup,
   HuaweiCloudZone,
   LBGroupDTO,
   LBGroupUpsertRequest,
@@ -83,7 +85,7 @@ function makeDefaultGroupForm(sortOrder = 0): LBGroupUpsertRequest {
       psk: randomAlnum(24),
       obfs: 'off',
       tfo: true,
-      dns_ip_preference: '',
+      dns_ip_preference: 'prefer-ipv4',
       stls_password: randomAlnum(20),
       stls_sni: 'gateway.icloud.com',
     },
@@ -96,6 +98,10 @@ function makeDefaultGroupForm(sortOrder = 0): LBGroupUpsertRequest {
       stls_sni: 'swdist.apple.com',
       tfo: true,
     },
+    dns_unlock_enabled: false,
+    dns_unlock_server: '',
+    dns_rule_group_id: null,
+    dns_extra_rules: [],
     member_node_ids: [],
   };
 }
@@ -122,7 +128,7 @@ function groupToForm(g: LBGroupDTO): LBGroupUpsertRequest {
       psk: g.snell_config.psk || '',
       obfs: g.snell_config.obfs || 'off',
       tfo: Boolean(g.snell_config.tfo),
-      dns_ip_preference: '',
+      dns_ip_preference: g.snell_config.dns_ip_preference || 'prefer-ipv4',
       stls_password: g.snell_config.stls_password || '',
       stls_sni: g.snell_config.stls_sni || '',
     },
@@ -135,6 +141,10 @@ function groupToForm(g: LBGroupDTO): LBGroupUpsertRequest {
       stls_sni: g.ss_config.stls_sni || '',
       tfo: Boolean(g.ss_config.tfo),
     },
+    dns_unlock_enabled: Boolean(g.dns_unlock_enabled),
+    dns_unlock_server: g.dns_unlock_server || '',
+    dns_rule_group_id: g.dns_rule_group_id ?? null,
+    dns_extra_rules: [...(g.dns_extra_rules || [])],
     member_node_ids: [...(g.member_node_ids || [])],
   };
 }
@@ -143,6 +153,7 @@ export function LBGroupsPage() {
   const toast = useToast();
   const [groups, setGroups] = useState<LBGroupDTO[]>([]);
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
+  const [dnsGroups, setDnsGroups] = useState<DNSRuleGroup[]>([]);
   const [zones, setZones] = useState<HuaweiCloudZone[]>([]);
   const [zonesError, setZonesError] = useState('');
   const [zonesLoading, setZonesLoading] = useState(false);
@@ -154,8 +165,9 @@ export function LBGroupsPage() {
   // Create / Edit Modal
   const [editOpen, setEditOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<'basic' | 'members' | 'snell' | 'ss'>('basic');
+  const [activeTab, setActiveTab] = useState<'basic' | 'members' | 'snell' | 'ss' | 'dns'>('basic');
   const [form, setForm] = useState<LBGroupUpsertRequest>(() => makeDefaultGroupForm(0));
+  const [extraRulesText, setExtraRulesText] = useState('');
   const [subdomainPrefix, setSubdomainPrefix] = useState('');
   const [templateNodeId, setTemplateNodeId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -186,9 +198,14 @@ export function LBGroupsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [gList, nList] = await Promise.all([api.listLBGroups(), api.listNodes()]);
+      const [gList, nList, dList] = await Promise.all([
+        api.listLBGroups(),
+        api.listNodes(),
+        api.listDnsRules(),
+      ]);
       setGroups(gList);
       setNodes(nList);
+      setDnsGroups(dList);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '加载负载均衡分组失败');
     } finally {
@@ -217,6 +234,7 @@ export function LBGroupsPage() {
       def.dns_zone_name = zones[0].name;
     }
     setForm(def);
+    setExtraRulesText('');
     setSubdomainPrefix('');
     setTemplateNodeId('');
     setEditOpen(true);
@@ -227,6 +245,7 @@ export function LBGroupsPage() {
     setActiveTab('basic');
     const f = groupToForm(g);
     setForm(f);
+    setExtraRulesText((g.dns_extra_rules || []).join('\n'));
     if (f.dns_zone_name && f.dns_domain.endsWith('.' + f.dns_zone_name)) {
       setSubdomainPrefix(f.dns_domain.slice(0, f.dns_domain.length - f.dns_zone_name.length - 1));
     } else if (f.dns_zone_name && f.dns_domain === f.dns_zone_name) {
@@ -278,7 +297,7 @@ export function LBGroupsPage() {
         psk: n.snell_config.psk || '',
         obfs: n.snell_config.obfs || 'off',
         tfo: Boolean(n.snell_config.tfo),
-        dns_ip_preference: '',
+        dns_ip_preference: n.snell_config.dns_ip_preference || 'prefer-ipv4',
         stls_password: n.snell_config.stls_password || '',
         stls_sni: n.snell_config.stls_sni || '',
       },
@@ -291,8 +310,13 @@ export function LBGroupsPage() {
         stls_sni: n.ss_config.stls_sni || '',
         tfo: Boolean(n.ss_config.tfo),
       },
+      dns_unlock_enabled: Boolean(n.dns_unlock_enabled),
+      dns_unlock_server: n.dns_unlock_server || '',
+      dns_rule_group_id: n.dns_rule_group_id ?? null,
+      dns_extra_rules: [...(n.dns_extra_rules || [])],
     }));
-    toast.success(`已从节点 "${n.name}" 导入协议配置`);
+    setExtraRulesText((n.dns_extra_rules || []).join('\n'));
+    toast.success(`已从节点 "${n.name}" 导入协议与 DNS 解锁配置`);
   };
 
   const toggleMember = (nodeId: number) => {
@@ -334,6 +358,12 @@ export function LBGroupsPage() {
         name: form.name.trim(),
         region_tag: form.region_tag.trim(),
         dns_domain: form.dns_domain.trim().toLowerCase(),
+        dns_unlock_server: form.dns_unlock_server.trim(),
+        dns_rule_group_id: form.dns_rule_group_id ?? null,
+        dns_extra_rules: extraRulesText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
       };
       if (editingId === null) {
         await api.createLBGroup(payload);
@@ -525,6 +555,11 @@ export function LBGroupsPage() {
                     {g.ss_config.enabled && (
                       <span className="font-mono text-[11px] text-slate-500">
                         SS2022 :{g.ss_config.tcp_port}
+                      </span>
+                    )}
+                    {g.dns_unlock_enabled && (
+                      <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                        DNS 解锁已启用
                       </span>
                     )}
                   </div>
@@ -739,7 +774,7 @@ export function LBGroupsPage() {
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            注意：保存后将使用本弹窗的 Snell / SS2022 端口与密钥配置，统一覆盖组内所有成员节点并触发在线同步。
+            注意：保存后将使用本弹窗的 Snell / SS2022 / DNS 解锁配置，统一覆盖组内所有成员节点并触发在线同步（各节点内部回环端口保持独立）。
           </span>
         </div>
 
@@ -750,6 +785,7 @@ export function LBGroupsPage() {
               ['members', '成员与均衡策略'],
               ['snell', 'Snell + ShadowTLS'],
               ['ss', 'sing-box (SS2022)'],
+              ['dns', 'DNS 解锁'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -1171,6 +1207,27 @@ export function LBGroupsPage() {
                     <option value="tls">tls</option>
                   </select>
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
+                  <select
+                    className="input-field"
+                    value={form.snell_config.dns_ip_preference || 'prefer-ipv4'}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        snell_config: {
+                          ...form.snell_config,
+                          dns_ip_preference: e.target.value as DNSIPPreference,
+                        },
+                      })
+                    }
+                  >
+                    <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
+                    <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
+                    <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
+                    <option value="auto">auto（自动）</option>
+                  </select>
+                </div>
               </div>
 
               <label className="flex items-center gap-2 text-xs font-medium">
@@ -1318,6 +1375,77 @@ export function LBGroupsPage() {
                 />
                 开启 sing-box TCP Fast Open (TFO)
               </label>
+            </div>
+          )}
+
+          {activeTab === 'dns' && (
+            <div className="space-y-4">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={form.dns_unlock_enabled}
+                  onChange={(e) => setForm({ ...form, dns_unlock_enabled: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                />
+                启用内置本地回环 DNS 流媒体解锁分流器（自动同步至组内所有成员）
+              </label>
+              {form.dns_unlock_enabled && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                  提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
+                  <code className="font-mono">53</code> 端口（写入{' '}
+                  <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
+                  53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
+                  <code className="font-mono">53</code>。
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
+                  <input
+                    type="text"
+                    className="input-field font-mono text-xs"
+                    value={form.dns_unlock_server}
+                    onChange={(e) => setForm({ ...form, dns_unlock_server: e.target.value })}
+                    placeholder="例如：1.2.3.4:53 或 1.2.3.4:5353"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
+                  <select
+                    className="input-field"
+                    value={form.dns_rule_group_id === null ? '' : String(form.dns_rule_group_id)}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        dns_rule_group_id: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                  >
+                    <option value="">（不绑定规则组）</option>
+                    {dnsGroups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}（{g.rules.length} 条规则）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium">集群共享额外解锁规则（每行一条）</label>
+                <textarea
+                  rows={5}
+                  className="input-field font-mono text-xs"
+                  value={extraRulesText}
+                  onChange={(e) => setExtraRulesText(e.target.value)}
+                  placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
+                  <code>*.abc.com</code>（仅子域）。
+                </p>
+              </div>
             </div>
           )}
         </form>

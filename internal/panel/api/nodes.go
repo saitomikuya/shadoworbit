@@ -22,9 +22,14 @@ import (
 
 type nodeDTO struct {
 	store.Node
-	NodeToken   string `json:"node_token,omitempty"`
-	LBGroupID   *int64 `json:"lb_group_id"`
-	LBGroupName string `json:"lb_group_name,omitempty"`
+	NodeToken         string  `json:"node_token,omitempty"`
+	LBGroupID         *int64  `json:"lb_group_id"`
+	LBGroupName       string  `json:"lb_group_name,omitempty"`
+	LBGroupEnabled    *bool   `json:"lb_group_enabled,omitempty"`
+	LBGroupDomain     string  `json:"lb_group_domain,omitempty"`
+	SyncedLBGroupID   *int64  `json:"synced_lb_group_id,omitempty"`
+	SyncedLBGroupName string  `json:"synced_lb_group_name,omitempty"`
+	SyncedNodeIDs     []int64 `json:"synced_node_ids,omitempty"`
 }
 
 type createSnellConfigRequest struct {
@@ -199,8 +204,11 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 	}
 	if len(group) > 0 && group[0].ID > 0 {
 		gid := group[0].ID
+		genabled := group[0].Enabled
 		dto.LBGroupID = &gid
 		dto.LBGroupName = group[0].Name
+		dto.LBGroupEnabled = &genabled
+		dto.LBGroupDomain = group[0].DNSDomain
 	}
 	return dto
 }
@@ -208,9 +216,10 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 func (s *server) toSingleNodeDTO(ctx context.Context, n store.Node, rawToken string) nodeDTO {
 	if grp, err := s.store.GetLBGroupByNodeID(ctx, n.ID); err == nil && grp != nil {
 		return s.toNodeDTO(n, rawToken, store.LBGroupSummary{
-			ID:      grp.ID,
-			Name:    grp.Name,
-			Enabled: grp.Enabled,
+			ID:        grp.ID,
+			Name:      grp.Name,
+			Enabled:   grp.Enabled,
+			DNSDomain: grp.DNSDomain,
 		})
 	}
 	return s.toNodeDTO(n, rawToken)
@@ -509,7 +518,7 @@ func (s *server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *aut
 	}
 
 	var valErr error
-	committed, err := s.store.UpdateNodeTx(r.Context(), id, func(existing *store.Node) (*store.Node, error) {
+	updateRes, err := s.store.UpdateNodeTxWithLBSync(r.Context(), id, func(existing *store.Node) (*store.Node, error) {
 		updated := *existing
 		if req.Name != nil {
 			updated.Name = strings.TrimSpace(*req.Name)
@@ -658,20 +667,29 @@ func (s *server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *aut
 	if err := s.sched.EvaluateLBGroupForNode(r.Context(), id); err != nil {
 		s.logger.Warn("evaluate lb group after node update failed", "node_id", id, "err", err)
 	}
-	if err := s.hub.SyncNode(r.Context(), id); err != nil && !errors.Is(err, hub.ErrNodeOffline) && !errors.Is(err, hub.ErrHubClosed) {
+	if len(updateRes.SyncedNodeIDs) > 0 {
+		s.syncNodeIDs(r.Context(), updateRes.SyncedNodeIDs)
+	} else if err := s.hub.SyncNode(r.Context(), id); err != nil && !errors.Is(err, hub.ErrNodeOffline) && !errors.Is(err, hub.ErrHubClosed) {
 		s.logger.Warn("sync node after update failed", "node_id", id, "err", err)
 	}
 	if s.hub != nil {
 		s.hub.BroadcastPublicStatus()
 	}
 
+	committed := updateRes.Node
 	respNode := *committed
 	if latest, err := s.store.GetNodeByID(r.Context(), id); err == nil {
 		if latest.ConfigRevision == committed.ConfigRevision || latest.IsTrafficPaused != committed.IsTrafficPaused {
 			respNode = *latest
 		}
 	}
-	writeJSON(w, http.StatusOK, s.toSingleNodeDTO(r.Context(), respNode, ""))
+	dto := s.toSingleNodeDTO(r.Context(), respNode, "")
+	if len(updateRes.SyncedNodeIDs) > 0 {
+		dto.SyncedLBGroupID = updateRes.SyncedLBGroupID
+		dto.SyncedLBGroupName = updateRes.SyncedLBGroupName
+		dto.SyncedNodeIDs = updateRes.SyncedNodeIDs
+	}
+	writeJSON(w, http.StatusOK, dto)
 }
 
 func (s *server) handleDeleteNode(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {

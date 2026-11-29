@@ -17,7 +17,8 @@ const lbGroupColumns = `
 id, name, region_tag, enabled, sort_order,
 dns_zone_id, dns_zone_name, dns_domain, dns_ttl,
 strategy, switch_diff_bytes, switch_cooldown_minutes, failover_threshold_percent,
-snell_config, ss_config, pinned_node_id, active_node_id, active_records_json,
+snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
+pinned_node_id, active_node_id, active_records_json,
 last_switch_at, last_sync_at, last_sync_error, is_exhausted, created_at, updated_at`
 
 func normalizeLBDomain(raw string) string {
@@ -41,9 +42,12 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 	var (
 		g                 LBGroup
 		enabledInt        int
+		dnsUnlockInt      int
 		isExhaustedInt    int
 		snellJSON         string
 		ssJSON            string
+		dnsRuleGroupID    sql.NullInt64
+		dnsExtraRulesJSON string
 		pinnedNodeID      sql.NullInt64
 		activeNodeID      sql.NullInt64
 		activeRecordsJSON string
@@ -57,7 +61,8 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 		&g.ID, &g.Name, &g.RegionTag, &enabledInt, &g.SortOrder,
 		&g.DNSZoneID, &g.DNSZoneName, &g.DNSDomain, &g.DNSTTL,
 		&g.Strategy, &g.SwitchDiffBytes, &g.SwitchCooldownMinutes, &g.FailoverThresholdPercent,
-		&snellJSON, &ssJSON, &pinnedNodeID, &activeNodeID, &activeRecordsJSON,
+		&snellJSON, &ssJSON, &dnsUnlockInt, &g.DNSUnlockServer, &dnsRuleGroupID, &dnsExtraRulesJSON,
+		&pinnedNodeID, &activeNodeID, &activeRecordsJSON,
 		&lastSwitchStr, &lastSyncStr, &g.LastSyncError, &isExhaustedInt, &createdAtStr, &updatedAtStr,
 	)
 	if err != nil {
@@ -65,8 +70,13 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 	}
 
 	g.Enabled = enabledInt == 1
+	g.DNSUnlockEnabled = dnsUnlockInt == 1
 	g.IsExhausted = isExhaustedInt == 1
 
+	if dnsRuleGroupID.Valid {
+		v := dnsRuleGroupID.Int64
+		g.DNSRuleGroupID = &v
+	}
 	if pinnedNodeID.Valid {
 		v := pinnedNodeID.Int64
 		g.PinnedNodeID = &v
@@ -87,6 +97,15 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 		}
 	}
 	g.SSConfig.Users = nil
+
+	if dnsExtraRulesJSON != "" && dnsExtraRulesJSON != "null" {
+		if err := json.Unmarshal([]byte(dnsExtraRulesJSON), &g.DNSExtraRules); err != nil {
+			return nil, fmt.Errorf("store: decode lb_group %d dns_extra_rules: %w", g.ID, err)
+		}
+	}
+	if g.DNSExtraRules == nil {
+		g.DNSExtraRules = []string{}
+	}
 
 	if activeRecordsJSON != "" {
 		if err := json.Unmarshal([]byte(activeRecordsJSON), &g.ActiveRecords); err != nil {
@@ -201,12 +220,101 @@ ORDER BY priority ASC, node_id ASC`, groupID)
 	return out, nil
 }
 
+func syncNodeWithSharedConfigTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	nid int64,
+	shared LBGroupSharedConfig,
+	nowStr string,
+) error {
+	var (
+		nodeName  string
+		snellJSON string
+		ssJSON    string
+	)
+	err := tx.QueryRowContext(ctx, `SELECT name, snell_config, ss_config FROM nodes WHERE id = ?`, nid).
+		Scan(&nodeName, &snellJSON, &ssJSON)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: node %d does not exist", ErrInvalidArgument, nid)
+		}
+		return mapSQLiteErr(err)
+	}
+
+	var curSnell protocol.SnellConfig
+	if snellJSON != "" && snellJSON != "{}" {
+		if err := json.Unmarshal([]byte(snellJSON), &curSnell); err != nil {
+			return fmt.Errorf("store: decode node %d snell_config: %w", nid, err)
+		}
+	}
+
+	// Check port collisions against the node's preserved InnerPort.
+	if shared.SnellConfig.Enabled && shared.SnellConfig.PublicPort > 0 && curSnell.InnerPort > 0 && shared.SnellConfig.PublicPort == curSnell.InnerPort {
+		return fmt.Errorf("%w: snell_config.public_port (%d) collides with node %q (#%d) inner_port (%d)", ErrInvalidArgument, shared.SnellConfig.PublicPort, nodeName, nid, curSnell.InnerPort)
+	}
+	if shared.SnellConfig.Enabled && shared.SSConfig.Enabled && shared.SSConfig.TCPPort > 0 && curSnell.InnerPort > 0 && shared.SSConfig.TCPPort == curSnell.InnerPort {
+		return fmt.Errorf("%w: ss_config.tcp_port (%d) collides with node %q (#%d) inner_port (%d)", ErrInvalidArgument, shared.SSConfig.TCPPort, nodeName, nid, curSnell.InnerPort)
+	}
+
+	mergedSnell := curSnell
+	mergedSnell.Enabled = shared.SnellConfig.Enabled
+	mergedSnell.Version = shared.SnellConfig.Version
+	mergedSnell.PublicPort = shared.SnellConfig.PublicPort
+	mergedSnell.PSK = shared.SnellConfig.PSK
+	mergedSnell.Obfs = shared.SnellConfig.Obfs
+	mergedSnell.TFO = shared.SnellConfig.TFO
+	mergedSnell.STLSPassword = shared.SnellConfig.STLSPassword
+	mergedSnell.STLSSNI = shared.SnellConfig.STLSSNI
+	if shared.SnellConfig.DNSIPPreference != "" {
+		mergedSnell.DNSIPPreference = shared.SnellConfig.DNSIPPreference
+	}
+
+	mergedSS := shared.SSConfig
+	mergedSS.Users = nil
+
+	extraRules := shared.DNSExtraRules
+	if extraRules == nil {
+		extraRules = []string{}
+	}
+
+	snellBytes, err := json.Marshal(mergedSnell)
+	if err != nil {
+		return fmt.Errorf("store: marshal merged snell_config: %w", err)
+	}
+	ssBytes, err := json.Marshal(mergedSS)
+	if err != nil {
+		return fmt.Errorf("store: marshal merged ss_config: %w", err)
+	}
+	extraRulesBytes, err := json.Marshal(extraRules)
+	if err != nil {
+		return fmt.Errorf("store: marshal merged dns_extra_rules: %w", err)
+	}
+
+	var dnsGroupArg sql.NullInt64
+	if shared.DNSRuleGroupID != nil {
+		dnsGroupArg = sql.NullInt64{Int64: *shared.DNSRuleGroupID, Valid: true}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+UPDATE nodes
+SET snell_config = ?, ss_config = ?,
+    dns_unlock_enabled = ?, dns_unlock_server = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
+    config_revision = config_revision + 1, updated_at = ?
+WHERE id = ?`,
+		string(snellBytes), string(ssBytes),
+		boolToInt(shared.DNSUnlockEnabled), shared.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
+		nowStr, nid,
+	); err != nil {
+		return mapSQLiteErr(err)
+	}
+	return nil
+}
+
 func applyLBGroupMembersAndSyncTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	groupID int64,
-	snellCfg protocol.SnellConfig,
-	ssCfg protocol.SSConfig,
+	shared LBGroupSharedConfig,
 	memberNodeIDs []int64,
 	nowStr string,
 ) ([]int64, error) {
@@ -223,71 +331,15 @@ func applyLBGroupMembersAndSyncTx(
 		return []int64{}, nil
 	}
 
-	// Verify nodes exist and sync unified Snell/SS configurations while preserving per-node fields.
+	// Verify nodes exist and sync unified Snell/SS/DNS configurations while preserving per-node fields.
 	for idx, nid := range cleanIDs {
-		var (
-			nodeName  string
-			snellJSON string
-			ssJSON    string
-		)
-		err := tx.QueryRowContext(ctx, `SELECT name, snell_config, ss_config FROM nodes WHERE id = ?`, nid).
-			Scan(&nodeName, &snellJSON, &ssJSON)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, fmt.Errorf("%w: node %d does not exist", ErrInvalidArgument, nid)
-			}
-			return nil, mapSQLiteErr(err)
+		if err := syncNodeWithSharedConfigTx(ctx, tx, nid, shared, nowStr); err != nil {
+			return nil, err
 		}
 
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO lb_group_members(group_id, node_id, priority, created_at) VALUES (?, ?, ?, ?)`,
 			groupID, nid, idx, nowStr,
-		); err != nil {
-			return nil, mapSQLiteErr(err)
-		}
-
-		var curSnell protocol.SnellConfig
-		if snellJSON != "" && snellJSON != "{}" {
-			if err := json.Unmarshal([]byte(snellJSON), &curSnell); err != nil {
-				return nil, fmt.Errorf("store: decode node %d snell_config: %w", nid, err)
-			}
-		}
-
-		// Check port collisions against the node's preserved InnerPort.
-		if snellCfg.Enabled && snellCfg.PublicPort > 0 && curSnell.InnerPort > 0 && snellCfg.PublicPort == curSnell.InnerPort {
-			return nil, fmt.Errorf("%w: snell_config.public_port (%d) collides with node %q (#%d) inner_port (%d)", ErrInvalidArgument, snellCfg.PublicPort, nodeName, nid, curSnell.InnerPort)
-		}
-		if snellCfg.Enabled && ssCfg.Enabled && ssCfg.TCPPort > 0 && curSnell.InnerPort > 0 && ssCfg.TCPPort == curSnell.InnerPort {
-			return nil, fmt.Errorf("%w: ss_config.tcp_port (%d) collides with node %q (#%d) inner_port (%d)", ErrInvalidArgument, ssCfg.TCPPort, nodeName, nid, curSnell.InnerPort)
-		}
-
-		mergedSnell := curSnell
-		mergedSnell.Enabled = snellCfg.Enabled
-		mergedSnell.Version = snellCfg.Version
-		mergedSnell.PublicPort = snellCfg.PublicPort
-		mergedSnell.PSK = snellCfg.PSK
-		mergedSnell.Obfs = snellCfg.Obfs
-		mergedSnell.TFO = snellCfg.TFO
-		mergedSnell.STLSPassword = snellCfg.STLSPassword
-		mergedSnell.STLSSNI = snellCfg.STLSSNI
-
-		mergedSS := ssCfg
-		mergedSS.Users = nil
-
-		snellBytes, err := json.Marshal(mergedSnell)
-		if err != nil {
-			return nil, fmt.Errorf("store: marshal merged snell_config: %w", err)
-		}
-		ssBytes, err := json.Marshal(mergedSS)
-		if err != nil {
-			return nil, fmt.Errorf("store: marshal merged ss_config: %w", err)
-		}
-
-		if _, err := tx.ExecContext(ctx, `
-UPDATE nodes
-SET snell_config = ?, ss_config = ?, config_revision = config_revision + 1, updated_at = ?
-WHERE id = ?`,
-			string(snellBytes), string(ssBytes), nowStr, nid,
 		); err != nil {
 			return nil, mapSQLiteErr(err)
 		}
@@ -348,6 +400,9 @@ func (s *Store) CreateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	if err := validateLBGroupForStore(grp); err != nil {
 		return nil, err
 	}
+	if grp.DNSExtraRules == nil {
+		grp.DNSExtraRules = []string{}
+	}
 	snellBytes, err := json.Marshal(grp.SnellConfig)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group snell_config: %w", err)
@@ -358,12 +413,30 @@ func (s *Store) CreateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group ss_config: %w", err)
 	}
+	dnsExtraBytes, err := json.Marshal(grp.DNSExtraRules)
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal lb_group dns_extra_rules: %w", err)
+	}
 	if grp.ActiveRecords == nil {
 		grp.ActiveRecords = []LBActiveRecord{}
 	}
 	activeBytes, err := json.Marshal(grp.ActiveRecords)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group active_records: %w", err)
+	}
+
+	var dnsRuleGroupArg sql.NullInt64
+	if grp.DNSRuleGroupID != nil {
+		dnsRuleGroupArg = sql.NullInt64{Int64: *grp.DNSRuleGroupID, Valid: true}
+	}
+
+	shared := LBGroupSharedConfig{
+		SnellConfig:      grp.SnellConfig,
+		SSConfig:         ssToStore,
+		DNSUnlockEnabled: grp.DNSUnlockEnabled,
+		DNSUnlockServer:  grp.DNSUnlockServer,
+		DNSRuleGroupID:   grp.DNSRuleGroupID,
+		DNSExtraRules:    grp.DNSExtraRules,
 	}
 
 	now := time.Now().UTC()
@@ -376,19 +449,22 @@ INSERT INTO lb_groups (
     name, region_tag, enabled, sort_order,
     dns_zone_id, dns_zone_name, dns_domain, dns_ttl,
     strategy, switch_diff_bytes, switch_cooldown_minutes, failover_threshold_percent,
-    snell_config, ss_config, pinned_node_id, active_node_id, active_records_json,
+    snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
+    pinned_node_id, active_node_id, active_records_json,
     last_switch_at, last_sync_at, last_sync_error, is_exhausted, created_at, updated_at
 ) VALUES (
     ?, ?, ?, ?,
     ?, ?, ?, ?,
     ?, ?, ?, ?,
-    ?, ?, NULL, NULL, ?,
+    ?, ?, ?, ?, ?, ?,
+    NULL, NULL, ?,
     NULL, NULL, '', 0, ?, ?
 )`,
 			grp.Name, grp.RegionTag, boolToInt(grp.Enabled), grp.SortOrder,
 			grp.DNSZoneID, grp.DNSZoneName, grp.DNSDomain, grp.DNSTTL,
 			grp.Strategy, grp.SwitchDiffBytes, grp.SwitchCooldownMinutes, grp.FailoverThresholdPercent,
-			string(snellBytes), string(ssBytes), string(activeBytes),
+			string(snellBytes), string(ssBytes), boolToInt(grp.DNSUnlockEnabled), grp.DNSUnlockServer, dnsRuleGroupArg, string(dnsExtraBytes),
+			string(activeBytes),
 			nowStr, nowStr,
 		)
 		if err != nil {
@@ -402,7 +478,7 @@ INSERT INTO lb_groups (
 		grp.CreatedAt = now
 		grp.UpdatedAt = now
 
-		affected, err = applyLBGroupMembersAndSyncTx(ctx, tx, id, grp.SnellConfig, ssToStore, memberNodeIDs, nowStr)
+		affected, err = applyLBGroupMembersAndSyncTx(ctx, tx, id, shared, memberNodeIDs, nowStr)
 		if err != nil {
 			return err
 		}
@@ -428,6 +504,9 @@ func (s *Store) UpdateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	if err := validateLBGroupForStore(grp); err != nil {
 		return nil, err
 	}
+	if grp.DNSExtraRules == nil {
+		grp.DNSExtraRules = []string{}
+	}
 	snellBytes, err := json.Marshal(grp.SnellConfig)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group snell_config: %w", err)
@@ -437,6 +516,24 @@ func (s *Store) UpdateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	ssBytes, err := json.Marshal(ssToStore)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group ss_config: %w", err)
+	}
+	dnsExtraBytes, err := json.Marshal(grp.DNSExtraRules)
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal lb_group dns_extra_rules: %w", err)
+	}
+
+	var dnsRuleGroupArg sql.NullInt64
+	if grp.DNSRuleGroupID != nil {
+		dnsRuleGroupArg = sql.NullInt64{Int64: *grp.DNSRuleGroupID, Valid: true}
+	}
+
+	shared := LBGroupSharedConfig{
+		SnellConfig:      grp.SnellConfig,
+		SSConfig:         ssToStore,
+		DNSUnlockEnabled: grp.DNSUnlockEnabled,
+		DNSUnlockServer:  grp.DNSUnlockServer,
+		DNSRuleGroupID:   grp.DNSRuleGroupID,
+		DNSExtraRules:    grp.DNSExtraRules,
 	}
 
 	now := time.Now().UTC()
@@ -476,12 +573,14 @@ UPDATE lb_groups SET
     name = ?, region_tag = ?, enabled = ?, sort_order = ?,
     dns_zone_id = ?, dns_zone_name = ?, dns_domain = ?, dns_ttl = ?,
     strategy = ?, switch_diff_bytes = ?, switch_cooldown_minutes = ?, failover_threshold_percent = ?,
-    snell_config = ?, ss_config = ?, pinned_node_id = ?, active_node_id = ?, updated_at = ?
+    snell_config = ?, ss_config = ?, dns_unlock_enabled = ?, dns_unlock_server = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
+    pinned_node_id = ?, active_node_id = ?, updated_at = ?
 WHERE id = ?`,
 			grp.Name, grp.RegionTag, boolToInt(grp.Enabled), grp.SortOrder,
 			grp.DNSZoneID, grp.DNSZoneName, grp.DNSDomain, grp.DNSTTL,
 			grp.Strategy, grp.SwitchDiffBytes, grp.SwitchCooldownMinutes, grp.FailoverThresholdPercent,
-			string(snellBytes), string(ssBytes), nextPinned, nextActive, nowStr,
+			string(snellBytes), string(ssBytes), boolToInt(grp.DNSUnlockEnabled), grp.DNSUnlockServer, dnsRuleGroupArg, string(dnsExtraBytes),
+			nextPinned, nextActive, nowStr,
 			grp.ID,
 		)
 		if err != nil {
@@ -491,7 +590,7 @@ WHERE id = ?`,
 			return err
 		}
 
-		affected, err = applyLBGroupMembersAndSyncTx(ctx, tx, grp.ID, grp.SnellConfig, ssToStore, cleanIDs, nowStr)
+		affected, err = applyLBGroupMembersAndSyncTx(ctx, tx, grp.ID, shared, cleanIDs, nowStr)
 		if err != nil {
 			return err
 		}
@@ -628,7 +727,7 @@ ORDER BY group_id ASC, priority ASC, node_id ASC`)
 // ListNodeLBGroupMembership returns a map of node_id -> LBGroupSummary for quick lookup.
 func (s *Store) ListNodeLBGroupMembership(ctx context.Context) (map[int64]LBGroupSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT m.node_id, g.id, g.name, g.enabled
+SELECT m.node_id, g.id, g.name, g.enabled, g.dns_domain
 FROM lb_group_members m
 INNER JOIN lb_groups g ON g.id = m.group_id`)
 	if err != nil {
@@ -641,7 +740,7 @@ INNER JOIN lb_groups g ON g.id = m.group_id`)
 		var nodeID int64
 		var sum LBGroupSummary
 		var enabledInt int
-		if err := rows.Scan(&nodeID, &sum.ID, &sum.Name, &enabledInt); err != nil {
+		if err := rows.Scan(&nodeID, &sum.ID, &sum.Name, &enabledInt, &sum.DNSDomain); err != nil {
 			return nil, mapSQLiteErr(err)
 		}
 		sum.Enabled = enabledInt == 1
@@ -920,4 +1019,211 @@ func (s *Store) ExpandUserNodeIDsForLBGroups(ctx context.Context, oldNodeIDs, re
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
+}
+
+func equalNullableInt64(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func nodeSharedConfigChanged(a, b *Node) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	sa, sb := a.SnellConfig, b.SnellConfig
+	if sa.Enabled != sb.Enabled ||
+		sa.Version != sb.Version ||
+		sa.PublicPort != sb.PublicPort ||
+		sa.PSK != sb.PSK ||
+		sa.Obfs != sb.Obfs ||
+		sa.TFO != sb.TFO ||
+		sa.DNSIPPreference != sb.DNSIPPreference ||
+		sa.STLSPassword != sb.STLSPassword ||
+		sa.STLSSNI != sb.STLSSNI {
+		return true
+	}
+
+	xa, xb := a.SSConfig, b.SSConfig
+	if xa.Enabled != xb.Enabled ||
+		xa.TCPPort != xb.TCPPort ||
+		xa.UDPPort != xb.UDPPort ||
+		xa.Cipher != xb.Cipher ||
+		xa.IPSK != xb.IPSK ||
+		xa.STLSSNI != xb.STLSSNI ||
+		xa.TFO != xb.TFO {
+		return true
+	}
+
+	if a.DNSUnlockEnabled != b.DNSUnlockEnabled ||
+		a.DNSUnlockServer != b.DNSUnlockServer ||
+		!equalNullableInt64(a.DNSRuleGroupID, b.DNSRuleGroupID) ||
+		!equalStringSlices(a.DNSExtraRules, b.DNSExtraRules) {
+		return true
+	}
+
+	return false
+}
+
+// UpdateNodeTxWithLBSync atomically updates a node and, if it belongs to an LB group
+// and any cluster-shared configuration changed, updates the LB group and syncs all sibling members.
+func (s *Store) UpdateNodeTxWithLBSync(
+	ctx context.Context,
+	id int64,
+	fn func(existing *Node) (*Node, error),
+) (*NodeUpdateResult, error) {
+	if id <= 0 {
+		return nil, fmt.Errorf("%w: invalid node id", ErrInvalidArgument)
+	}
+	if fn == nil {
+		return nil, fmt.Errorf("%w: nil update callback", ErrInvalidArgument)
+	}
+
+	result := &NodeUpdateResult{}
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		existing, err := scanNode(tx.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+
+		updated, err := fn(existing)
+		if err != nil {
+			return err
+		}
+		if updated == nil {
+			return fmt.Errorf("%w: invalid node", ErrInvalidArgument)
+		}
+		updated.ID = id
+		if err := updateNodeWithQuerier(ctx, tx, updated); err != nil {
+			return err
+		}
+
+		var groupID int64
+		var groupName string
+		err = tx.QueryRowContext(ctx, `
+SELECT g.id, g.name
+FROM lb_group_members m
+INNER JOIN lb_groups g ON g.id = m.group_id
+WHERE m.node_id = ?`, id).Scan(&groupID, &groupName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return mapSQLiteErr(err)
+		}
+
+		if err == nil && groupID > 0 && nodeSharedConfigChanged(existing, updated) {
+			sharedSnell := updated.SnellConfig
+			sharedSnell.InnerPort = 0
+
+			sharedSS := updated.SSConfig
+			sharedSS.Users = nil
+
+			extraRules := updated.DNSExtraRules
+			if extraRules == nil {
+				extraRules = []string{}
+			}
+
+			snellBytes, err := json.Marshal(sharedSnell)
+			if err != nil {
+				return fmt.Errorf("store: marshal shared snell_config: %w", err)
+			}
+			ssBytes, err := json.Marshal(sharedSS)
+			if err != nil {
+				return fmt.Errorf("store: marshal shared ss_config: %w", err)
+			}
+			extraRulesBytes, err := json.Marshal(extraRules)
+			if err != nil {
+				return fmt.Errorf("store: marshal shared dns_extra_rules: %w", err)
+			}
+
+			var dnsRuleGroupArg sql.NullInt64
+			if updated.DNSRuleGroupID != nil {
+				dnsRuleGroupArg = sql.NullInt64{Int64: *updated.DNSRuleGroupID, Valid: true}
+			}
+
+			nowStr := FormatSQLiteTime(time.Now().UTC())
+			if _, err := tx.ExecContext(ctx, `
+UPDATE lb_groups
+SET snell_config = ?, ss_config = ?,
+    dns_unlock_enabled = ?, dns_unlock_server = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
+    updated_at = ?
+WHERE id = ?`,
+				string(snellBytes), string(ssBytes),
+				boolToInt(updated.DNSUnlockEnabled), updated.DNSUnlockServer, dnsRuleGroupArg, string(extraRulesBytes),
+				nowStr, groupID,
+			); err != nil {
+				return mapSQLiteErr(err)
+			}
+
+			rows, err := tx.QueryContext(ctx, `
+SELECT node_id
+FROM lb_group_members
+WHERE group_id = ?
+ORDER BY priority ASC, node_id ASC`, groupID)
+			if err != nil {
+				return mapSQLiteErr(err)
+			}
+			var memberIDs []int64
+			for rows.Next() {
+				var nid int64
+				if err := rows.Scan(&nid); err != nil {
+					_ = rows.Close()
+					return mapSQLiteErr(err)
+				}
+				memberIDs = append(memberIDs, nid)
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return mapSQLiteErr(err)
+			}
+			_ = rows.Close()
+
+			shared := LBGroupSharedConfig{
+				SnellConfig:      sharedSnell,
+				SSConfig:         sharedSS,
+				DNSUnlockEnabled: updated.DNSUnlockEnabled,
+				DNSUnlockServer:  updated.DNSUnlockServer,
+				DNSRuleGroupID:   updated.DNSRuleGroupID,
+				DNSExtraRules:    extraRules,
+			}
+			for _, nid := range memberIDs {
+				if nid == id {
+					continue
+				}
+				if err := syncNodeWithSharedConfigTx(ctx, tx, nid, shared, nowStr); err != nil {
+					return err
+				}
+			}
+
+			gid := groupID
+			result.SyncedLBGroupID = &gid
+			result.SyncedLBGroupName = groupName
+			result.SyncedNodeIDs = memberIDs
+		}
+
+		committed, err := scanNode(tx.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		result.Node = committed
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }

@@ -54,6 +54,10 @@ type lbGroupDTO struct {
 	FailoverThresholdPercent int                    `json:"failover_threshold_percent"`
 	SnellConfig              protocol.SnellConfig   `json:"snell_config"`
 	SSConfig                 protocol.SSConfig      `json:"ss_config"`
+	DNSUnlockEnabled         bool                   `json:"dns_unlock_enabled"`
+	DNSUnlockServer          string                 `json:"dns_unlock_server"`
+	DNSRuleGroupID           *int64                 `json:"dns_rule_group_id"`
+	DNSExtraRules            []string               `json:"dns_extra_rules"`
 	PinnedNodeID             *int64                 `json:"pinned_node_id"`
 	ActiveNodeID             *int64                 `json:"active_node_id"`
 	ActiveNodeName           string                 `json:"active_node_name"`
@@ -83,6 +87,10 @@ type lbGroupUpsertRequest struct {
 	FailoverThresholdPercent *int                 `json:"failover_threshold_percent"`
 	SnellConfig              protocol.SnellConfig `json:"snell_config"`
 	SSConfig                 protocol.SSConfig    `json:"ss_config"`
+	DNSUnlockEnabled         bool                 `json:"dns_unlock_enabled"`
+	DNSUnlockServer          string               `json:"dns_unlock_server"`
+	DNSRuleGroupID           *int64               `json:"dns_rule_group_id"`
+	DNSExtraRules            []string             `json:"dns_extra_rules"`
 	MemberNodeIDs            []int64              `json:"member_node_ids"`
 }
 
@@ -399,6 +407,8 @@ func writeLBGroupStoreErr(w http.ResponseWriter, err error, action string) {
 		writeError(w, http.StatusNotFound, "lb group not found")
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, "分组名称、绑定域名或成员节点已被其他分组占用")
+	case errors.Is(err, store.ErrForeignKey):
+		writeError(w, http.StatusBadRequest, "指定的 DNS 规则组不存在")
 	case errors.Is(err, store.ErrInvalidArgument):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
@@ -464,7 +474,6 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 
 	snell := req.SnellConfig
 	snell.InnerPort = 0 // never overwritten by LB group
-	snell.DNSIPPreference = ""
 	if snell.Enabled {
 		if snell.Version == "" {
 			snell.Version = protocol.SnellVersionV5
@@ -510,6 +519,13 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 		return nil, nil, err
 	}
 
+	extraRules := make([]string, 0, len(req.DNSExtraRules))
+	for _, rule := range req.DNSExtraRules {
+		if trimmed := strings.TrimSpace(rule); trimmed != "" {
+			extraRules = append(extraRules, trimmed)
+		}
+	}
+
 	return &store.LBGroup{
 		Name:                     name,
 		RegionTag:                strings.TrimSpace(req.RegionTag),
@@ -525,6 +541,10 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 		FailoverThresholdPercent: failoverPct,
 		SnellConfig:              snell,
 		SSConfig:                 ss,
+		DNSUnlockEnabled:         req.DNSUnlockEnabled,
+		DNSUnlockServer:          strings.TrimSpace(req.DNSUnlockServer),
+		DNSRuleGroupID:           req.DNSRuleGroupID,
+		DNSExtraRules:            extraRules,
 	}, req.MemberNodeIDs, nil
 }
 
@@ -608,6 +628,11 @@ func (s *server) buildLBGroupDTO(g store.LBGroup, nodeByID map[int64]store.Node)
 		}
 	}
 
+	extraRules := g.DNSExtraRules
+	if extraRules == nil {
+		extraRules = []string{}
+	}
+
 	return lbGroupDTO{
 		ID:                       g.ID,
 		Name:                     g.Name,
@@ -624,6 +649,10 @@ func (s *server) buildLBGroupDTO(g store.LBGroup, nodeByID map[int64]store.Node)
 		FailoverThresholdPercent: g.FailoverThresholdPercent,
 		SnellConfig:              g.SnellConfig,
 		SSConfig:                 g.SSConfig,
+		DNSUnlockEnabled:         g.DNSUnlockEnabled,
+		DNSUnlockServer:          g.DNSUnlockServer,
+		DNSRuleGroupID:           g.DNSRuleGroupID,
+		DNSExtraRules:            extraRules,
 		PinnedNodeID:             g.PinnedNodeID,
 		ActiveNodeID:             g.ActiveNodeID,
 		ActiveNodeName:           activeName,

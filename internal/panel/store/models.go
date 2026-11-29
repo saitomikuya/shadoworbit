@@ -250,9 +250,28 @@ type LBGroupMember struct {
 
 // LBGroupSummary holds lightweight group metadata for node/user views.
 type LBGroupSummary struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Enabled   bool   `json:"enabled"`
+	DNSDomain string `json:"dns_domain"`
+}
+
+// LBGroupSharedConfig captures the protocol and DNS unlock settings synchronized across all members of an LB group.
+type LBGroupSharedConfig struct {
+	SnellConfig      protocol.SnellConfig
+	SSConfig         protocol.SSConfig
+	DNSUnlockEnabled bool
+	DNSUnlockServer  string
+	DNSRuleGroupID   *int64
+	DNSExtraRules    []string
+}
+
+// NodeUpdateResult holds the updated node along with optional LB cluster sync metadata.
+type NodeUpdateResult struct {
+	Node              *Node
+	SyncedLBGroupID   *int64
+	SyncedLBGroupName string
+	SyncedNodeIDs     []int64
 }
 
 // LBGroup represents a DNS load-balancing group sharing one unified domain entry.
@@ -272,6 +291,10 @@ type LBGroup struct {
 	FailoverThresholdPercent int                  `json:"failover_threshold_percent"`
 	SnellConfig              protocol.SnellConfig `json:"snell_config"`
 	SSConfig                 protocol.SSConfig    `json:"ss_config"`
+	DNSUnlockEnabled         bool                 `json:"dns_unlock_enabled"`
+	DNSUnlockServer          string               `json:"dns_unlock_server"`
+	DNSRuleGroupID           *int64               `json:"dns_rule_group_id"`
+	DNSExtraRules            []string             `json:"dns_extra_rules"`
 	PinnedNodeID             *int64               `json:"pinned_node_id"`
 	ActiveNodeID             *int64               `json:"active_node_id"`
 	ActiveRecords            []LBActiveRecord     `json:"active_records"`

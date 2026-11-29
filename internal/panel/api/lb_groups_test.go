@@ -236,3 +236,111 @@ func TestHuaweiCloudSettingsTestZonesAndLBGroupsAPI(t *testing.T) {
 		t.Fatalf("delete lb group failed (%d): %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestLBGroupSharedConfigAndNodeUpdateSyncAPI(t *testing.T) {
+	ctx := context.Background()
+	handler, token, st, _ := newLBAPITestEnv(t)
+
+	rg := &store.DNSRuleGroup{Name: "Global", Description: "unlock", Rules: []string{"netflix.com"}}
+	if err := st.CreateDNSRuleGroup(ctx, rg); err != nil {
+		t.Fatal(err)
+	}
+
+	n1 := &store.Node{
+		Name: "JP-1", TokenHash: "tok-jp1", Enabled: true, PublicIP: "10.0.0.1",
+		SnellConfig: protocol.SnellConfig{Enabled: true, Version: protocol.SnellVersionV5, PublicPort: 18443, InnerPort: 18444, PSK: "p1", DNSIPPreference: protocol.DNSIPPrefPreferIPv4, STLSPassword: "s1", STLSSNI: "gateway.icloud.com"},
+		SSConfig:    protocol.SSConfig{Enabled: true, TCPPort: 28443, UDPPort: 28444, Cipher: protocol.CipherAES128GCM, IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "swdist.apple.com"},
+	}
+	n2 := &store.Node{
+		Name: "JP-2", TokenHash: "tok-jp2", Enabled: true, PublicIP: "10.0.0.2",
+		SnellConfig: protocol.SnellConfig{Enabled: true, Version: protocol.SnellVersionV5, PublicPort: 18443, InnerPort: 18445, PSK: "p1", DNSIPPreference: protocol.DNSIPPrefPreferIPv4, STLSPassword: "s1", STLSSNI: "gateway.icloud.com"},
+		SSConfig:    protocol.SSConfig{Enabled: true, TCPPort: 28443, UDPPort: 28444, Cipher: protocol.CipherAES128GCM, IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "swdist.apple.com"},
+	}
+	if err := st.CreateNode(ctx, n1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateNode(ctx, n2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create LB group with DNS unlock and dns_ip_preference.
+	rec := doAPIReq(t, handler, http.MethodPost, "/api/v1/admin/lb-groups", token, map[string]any{
+		"name":        "JP-Cluster",
+		"enabled":     true,
+		"dns_domain":  "jp.example.com",
+		"dns_ttl":     60,
+		"strategy":    protocol.LBStrategyRemainingBalance,
+		"snell_config": map[string]any{
+			"enabled": true, "version": "v5", "public_port": 38443, "psk": "jp-psk",
+			"obfs": "off", "tfo": true, "dns_ip_preference": protocol.DNSIPPrefIPv4Only,
+			"stls_password": "jp-stls", "stls_sni": "gateway.icloud.com",
+		},
+		"ss_config": map[string]any{
+			"enabled": true, "tcp_port": 48443, "udp_port": 48444, "cipher": protocol.CipherAES128GCM,
+			"ipsk": "DDDDDDDDDDDDDDDDDDDDDD==", "stls_sni": "swdist.apple.com", "tfo": true,
+		},
+		"dns_unlock_enabled": true,
+		"dns_unlock_server":  "1.2.3.4:53",
+		"dns_rule_group_id":  rg.ID,
+		"dns_extra_rules":    []string{"abema.tv"},
+		"member_node_ids":    []int64{n1.ID, n2.ID},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create lb group failed (%d): %s", rec.Code, rec.Body.String())
+	}
+	var created lbGroupDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if !created.DNSUnlockEnabled || created.DNSUnlockServer != "1.2.3.4:53" || created.SnellConfig.DNSIPPreference != protocol.DNSIPPrefIPv4Only {
+		t.Fatalf("unexpected created lb group DNS unlock / pref: %+v", created)
+	}
+
+	// Nodes endpoint exposes lb_group_enabled and lb_group_domain.
+	rec = doAPIReq(t, handler, http.MethodGet, "/api/v1/admin/nodes", token, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"lb_group_domain":"jp.example.com"`) || !strings.Contains(rec.Body.String(), `"lb_group_enabled":true`) {
+		t.Fatalf("expected lb_group_domain and lb_group_enabled in nodes list: %s", rec.Body.String())
+	}
+
+	// Updating one member node's shared config syncs the group and sibling node.
+	rec = doAPIReq(t, handler, http.MethodPut, "/api/v1/admin/nodes/1", token, map[string]any{
+		"snell_config": map[string]any{
+			"psk":               "jp-psk-v2",
+			"dns_ip_preference": protocol.DNSIPPrefAuto,
+		},
+		"dns_unlock_server": "5.6.7.8:5353",
+		"dns_extra_rules":   []string{"dmm.co.jp", "tver.jp"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update member node failed (%d): %s", rec.Code, rec.Body.String())
+	}
+	var updatedNode nodeDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &updatedNode); err != nil {
+		t.Fatal(err)
+	}
+	if updatedNode.SyncedLBGroupID == nil || *updatedNode.SyncedLBGroupID != created.ID || len(updatedNode.SyncedNodeIDs) != 2 {
+		t.Fatalf("expected synced_lb_group_id and synced_node_ids in response, got %+v", updatedNode)
+	}
+
+	// Verify sibling node and group both reflect the updated shared config.
+	gotN2, err := st.GetNodeByID(ctx, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotN2.SnellConfig.PSK != "jp-psk-v2" || gotN2.SnellConfig.DNSIPPreference != protocol.DNSIPPrefAuto ||
+		gotN2.DNSUnlockServer != "5.6.7.8:5353" || len(gotN2.DNSExtraRules) != 2 || gotN2.SnellConfig.InnerPort != 18445 {
+		t.Fatalf("expected sibling node synced with preserved inner_port, got %+v", gotN2)
+	}
+
+	rec = doAPIReq(t, handler, http.MethodGet, "/api/v1/admin/lb-groups/1", token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get lb group failed (%d): %s", rec.Code, rec.Body.String())
+	}
+	var reloadedGrp lbGroupDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &reloadedGrp); err != nil {
+		t.Fatal(err)
+	}
+	if reloadedGrp.SnellConfig.PSK != "jp-psk-v2" || reloadedGrp.DNSUnlockServer != "5.6.7.8:5353" || len(reloadedGrp.DNSExtraRules) != 2 {
+		t.Fatalf("expected lb group updated via member edit, got %+v", reloadedGrp)
+	}
+}

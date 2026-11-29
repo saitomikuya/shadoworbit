@@ -226,3 +226,172 @@ func TestLBGroupCRUDConfigSyncAndAccessUnion(t *testing.T) {
 		t.Fatalf("expected member node to remain after deleting group: %v", err)
 	}
 }
+
+func TestLBGroupDNSUnlockSyncAndMemberNodeBidirectionalSync(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	rg := &DNSRuleGroup{Name: "Streaming", Description: "unlock", Rules: []string{"netflix.com"}}
+	if err := s.CreateDNSRuleGroup(ctx, rg); err != nil {
+		t.Fatal(err)
+	}
+
+	n1 := mustCreateTestNode(t, s, "HK-1", "tok-hk1", 19101)
+	n2 := mustCreateTestNode(t, s, "HK-2", "tok-hk2", 19102)
+	n1.TrafficLimitBytes = 100 << 30
+	n2.TrafficLimitBytes = 200 << 30
+	if err := s.UpdateNode(ctx, n1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateNode(ctx, n2); err != nil {
+		t.Fatal(err)
+	}
+
+	grp := &LBGroup{
+		Name:                     "HK-Cluster",
+		Enabled:                  true,
+		DNSDomain:                "hk.example.com",
+		DNSTTL:                   60,
+		Strategy:                 protocol.LBStrategyRemainingBalance,
+		SwitchDiffBytes:          10 << 30,
+		SwitchCooldownMinutes:    10,
+		FailoverThresholdPercent: 90,
+		SnellConfig: protocol.SnellConfig{
+			Enabled:         true,
+			Version:         protocol.SnellVersionV5,
+			PublicPort:      38443,
+			PSK:             "grp-psk",
+			Obfs:            protocol.SnellObfsOff,
+			TFO:             true,
+			DNSIPPreference: protocol.DNSIPPrefIPv4Only,
+			STLSPassword:    "grp-stls",
+			STLSSNI:         "gateway.icloud.com",
+		},
+		SSConfig: protocol.SSConfig{
+			Enabled: true,
+			TCPPort: 48443,
+			UDPPort: 48444,
+			Cipher:  protocol.CipherAES128GCM,
+			IPSK:    "DDDDDDDDDDDDDDDDDDDDDD==",
+			STLSSNI: "swdist.apple.com",
+			TFO:     true,
+		},
+		DNSUnlockEnabled: true,
+		DNSUnlockServer:  "8.8.8.8:53",
+		DNSRuleGroupID:   &rg.ID,
+		DNSExtraRules:    []string{"openai.com", "^claude.ai"},
+	}
+	if _, err := s.CreateLBGroup(ctx, grp, []int64{n1.ID, n2.ID}); err != nil {
+		t.Fatalf("CreateLBGroup failed: %v", err)
+	}
+
+	// Both members received DNS unlock + DNSIPPreference while keeping inner_port.
+	for _, want := range []struct {
+		id        int64
+		innerPort int
+	}{
+		{n1.ID, 19101},
+		{n2.ID, 19102},
+	} {
+		got, err := s.GetNodeByID(ctx, want.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.DNSUnlockEnabled || got.DNSUnlockServer != "8.8.8.8:53" ||
+			got.DNSRuleGroupID == nil || *got.DNSRuleGroupID != rg.ID ||
+			len(got.DNSExtraRules) != 2 || got.SnellConfig.DNSIPPreference != protocol.DNSIPPrefIPv4Only ||
+			got.SnellConfig.InnerPort != want.innerPort {
+			t.Fatalf("unexpected synced node %d: %+v", want.id, got)
+		}
+	}
+
+	// Updating only node-local fields on n1 should NOT trigger cluster sync.
+	n2Before, err := s.GetNodeByID(ctx, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	localRes, err := s.UpdateNodeTxWithLBSync(ctx, n1.ID, func(existing *Node) (*Node, error) {
+		upd := *existing
+		upd.Name = "HK-1-Renamed"
+		upd.TrafficLimitBytes = 150 << 30
+		upd.SnellConfig.InnerPort = 19111
+		upd.ConfigRevision = existing.ConfigRevision + 1
+		return &upd, nil
+	})
+	if err != nil {
+		t.Fatalf("local-only UpdateNodeTxWithLBSync failed: %v", err)
+	}
+	if localRes.SyncedLBGroupID != nil || len(localRes.SyncedNodeIDs) != 0 {
+		t.Fatalf("expected no LB sync on local-only edit, got %+v", localRes)
+	}
+	n2AfterLocal, err := s.GetNodeByID(ctx, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n2AfterLocal.ConfigRevision != n2Before.ConfigRevision {
+		t.Fatalf("expected sibling revision unchanged on local edit, got %d -> %d", n2Before.ConfigRevision, n2AfterLocal.ConfigRevision)
+	}
+
+	// Updating shared fields on n1 updates lb_groups and sibling n2, preserving n2's local fields.
+	sharedRes, err := s.UpdateNodeTxWithLBSync(ctx, n1.ID, func(existing *Node) (*Node, error) {
+		upd := *existing
+		upd.SnellConfig.PSK = "updated-shared-psk"
+		upd.SnellConfig.DNSIPPreference = protocol.DNSIPPrefAuto
+		upd.SSConfig.TCPPort = 58443
+		upd.DNSUnlockServer = "9.9.9.9:53"
+		upd.DNSExtraRules = []string{"disneyplus.com"}
+		upd.ConfigRevision = existing.ConfigRevision + 1
+		return &upd, nil
+	})
+	if err != nil {
+		t.Fatalf("shared UpdateNodeTxWithLBSync failed: %v", err)
+	}
+	if sharedRes.SyncedLBGroupID == nil || *sharedRes.SyncedLBGroupID != grp.ID || len(sharedRes.SyncedNodeIDs) != 2 {
+		t.Fatalf("expected LB sync metadata for group %d with 2 nodes, got %+v", grp.ID, sharedRes)
+	}
+
+	reloadedGroup, err := s.GetLBGroupByID(ctx, grp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloadedGroup.SnellConfig.PSK != "updated-shared-psk" ||
+		reloadedGroup.SnellConfig.DNSIPPreference != protocol.DNSIPPrefAuto ||
+		reloadedGroup.SSConfig.TCPPort != 58443 ||
+		reloadedGroup.DNSUnlockServer != "9.9.9.9:53" ||
+		len(reloadedGroup.DNSExtraRules) != 1 || reloadedGroup.DNSExtraRules[0] != "disneyplus.com" {
+		t.Fatalf("expected lb_group updated with shared config, got %+v", reloadedGroup)
+	}
+
+	n2AfterShared, err := s.GetNodeByID(ctx, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n2AfterShared.SnellConfig.PSK != "updated-shared-psk" ||
+		n2AfterShared.SnellConfig.DNSIPPreference != protocol.DNSIPPrefAuto ||
+		n2AfterShared.SSConfig.TCPPort != 58443 ||
+		n2AfterShared.DNSUnlockServer != "9.9.9.9:53" ||
+		n2AfterShared.ConfigRevision != n2Before.ConfigRevision+1 {
+		t.Fatalf("expected sibling n2 synced, got %+v", n2AfterShared)
+	}
+	if n2AfterShared.Name != "HK-2" || n2AfterShared.SnellConfig.InnerPort != 19102 || n2AfterShared.TrafficLimitBytes != 200<<30 {
+		t.Fatalf("expected sibling local fields preserved, got name=%q inner=%d limit=%d", n2AfterShared.Name, n2AfterShared.SnellConfig.InnerPort, n2AfterShared.TrafficLimitBytes)
+	}
+
+	// Updating shared port to collide with sibling n2's inner_port rolls back atomically.
+	_, err = s.UpdateNodeTxWithLBSync(ctx, n1.ID, func(existing *Node) (*Node, error) {
+		upd := *existing
+		upd.SnellConfig.PublicPort = 19102
+		upd.ConfigRevision = existing.ConfigRevision + 1
+		return &upd, nil
+	})
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument on sibling inner_port collision, got %v", err)
+	}
+	n1AfterRollback, err := s.GetNodeByID(ctx, n1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n1AfterRollback.SnellConfig.PublicPort != 38443 {
+		t.Fatalf("expected rollback on collision, got public_port=%d", n1AfterRollback.SnellConfig.PublicPort)
+	}
+}

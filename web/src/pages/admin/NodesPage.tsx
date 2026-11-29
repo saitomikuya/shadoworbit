@@ -7,6 +7,7 @@ import {
   Copy,
   Cpu,
   Edit3,
+  GitFork,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -24,11 +25,15 @@ import type {
   DNSIPPreference,
   DNSRuleGroup,
   InstallCmdResponse,
+  LBGroupDTO,
+  LBStrategy,
   NodeDTO,
   NodeUpsertRequest,
   ServiceCtlAction,
+  SnellConfig,
   SnellObfs,
   SnellVersion,
+  SSConfig,
   SSCipher,
   ThresholdAction,
   TrafficCountMode,
@@ -50,6 +55,12 @@ import {
   randomAlnum,
   randomBase64,
 } from '../../utils/format';
+
+const STRATEGY_SHORT_LABELS: Record<LBStrategy, string> = {
+  remaining_balance: '动态均衡',
+  failover: '主备切换',
+  weighted_multi: '多 IP 权重',
+};
 
 function makeDefaultForm(sortOrder = 0): NodeUpsertRequest {
   return {
@@ -143,6 +154,7 @@ export function NodesPage() {
   const syncNodeIdParam = Number(searchParams.get('syncNodeId') || 0);
 
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
+  const [lbGroups, setLbGroups] = useState<LBGroupDTO[]>([]);
   const [dnsGroups, setDnsGroups] = useState<DNSRuleGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -158,6 +170,17 @@ export function NodesPage() {
   const [form, setForm] = useState<NodeUpsertRequest>(() => makeDefaultForm());
   const [extraRulesText, setExtraRulesText] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Cluster Shared Config Modal
+  const [clusterEditGroup, setClusterEditGroup] = useState<LBGroupDTO | null>(null);
+  const [clusterEditTab, setClusterEditTab] = useState<'snell' | 'ss' | 'dns'>('snell');
+  const [clusterSnell, setClusterSnell] = useState<SnellConfig>(() => makeDefaultForm().snell_config);
+  const [clusterSS, setClusterSS] = useState<SSConfig>(() => makeDefaultForm().ss_config);
+  const [clusterDnsUnlockEnabled, setClusterDnsUnlockEnabled] = useState(false);
+  const [clusterDnsUnlockServer, setClusterDnsUnlockServer] = useState('');
+  const [clusterDnsRuleGroupId, setClusterDnsRuleGroupId] = useState<number | null>(null);
+  const [clusterDnsExtraRulesText, setClusterDnsExtraRulesText] = useState('');
+  const [clusterSaving, setClusterSaving] = useState(false);
 
   // Install Command Modal
   const [installOpen, setInstallOpen] = useState(false);
@@ -188,9 +211,14 @@ export function NodesPage() {
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const [nList, gList] = await Promise.all([api.listNodes(), api.listDnsRules()]);
+        const [nList, gList, lbList] = await Promise.all([
+          api.listNodes(),
+          api.listDnsRules(),
+          api.listLBGroups(),
+        ]);
         setNodes(nList);
         setDnsGroups(gList);
+        setLbGroups(lbList);
         setLastUpdated(new Date());
       } catch (err) {
         if (!silent) {
@@ -291,6 +319,58 @@ export function NodesPage() {
     () => (syncNodeIdParam > 0 ? nodes.find((n) => n.id === syncNodeIdParam) ?? null : null),
     [nodes, syncNodeIdParam]
   );
+
+  const lbGroupById = useMemo(() => {
+    const map = new Map<number, LBGroupDTO>();
+    for (const g of lbGroups) {
+      map.set(g.id, g);
+    }
+    return map;
+  }, [lbGroups]);
+
+  const editingNode = useMemo(
+    () => (editingId !== null ? nodes.find((n) => n.id === editingId) ?? null : null),
+    [nodes, editingId]
+  );
+  const editingLBGroup = useMemo(
+    () => (editingNode?.lb_group_id ? lbGroupById.get(editingNode.lb_group_id) ?? null : null),
+    [editingNode, lbGroupById]
+  );
+
+  type DisplayEntry =
+    | { type: 'cluster'; group: LBGroupDTO; members: NodeDTO[] }
+    | { type: 'node'; node: NodeDTO };
+
+  const { displayEntries, standaloneNodesList } = useMemo(() => {
+    const entries: DisplayEntry[] = [];
+    const emittedGroups = new Set<number>();
+    const standalone: NodeDTO[] = [];
+
+    for (const n of filteredNodes) {
+      const gid = n.lb_group_id;
+      const group = gid ? lbGroupById.get(gid) : undefined;
+      if (group) {
+        if (emittedGroups.has(group.id)) {
+          continue;
+        }
+        emittedGroups.add(group.id);
+        const priorityMap = new Map<number, number>();
+        (group.member_node_ids || []).forEach((mid, idx) => priorityMap.set(mid, idx));
+        const members = filteredNodes
+          .filter((item) => item.lb_group_id === group.id)
+          .sort(
+            (a, b) =>
+              (priorityMap.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+              (priorityMap.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+          );
+        entries.push({ type: 'cluster', group, members });
+      } else {
+        standalone.push(n);
+        entries.push({ type: 'node', node: n });
+      }
+    }
+    return { displayEntries: entries, standaloneNodesList: standalone };
+  }, [filteredNodes, lbGroupById]);
 
   const openCreate = () => {
     const nextSort = nodes.length > 0 ? Math.max(...nodes.map((n) => n.sort_order)) + 1 : 0;
@@ -455,7 +535,13 @@ export function NodesPage() {
         void openInstallCmd(created.id);
       } else {
         const updated = await api.updateNode(editingId, payload);
-        toast.success(`已更新节点 "${updated.name}"`);
+        if (updated.synced_node_ids && updated.synced_node_ids.length > 1) {
+          toast.success(
+            `已更新节点 "${updated.name}"，并自动同步共享配置至集群「${updated.synced_lb_group_name || editingLBGroup?.name || `#${updated.synced_lb_group_id}`}」全部 ${updated.synced_node_ids.length} 台节点`
+          );
+        } else {
+          toast.success(`已更新节点 "${updated.name}"`);
+        }
         setEditOpen(false);
         await load();
       }
@@ -463,6 +549,110 @@ export function NodesPage() {
       toast.error(err instanceof ApiError ? err.message : '保存节点失败');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openClusterEdit = (g: LBGroupDTO) => {
+    const firstMember = (g.member_node_ids || []).map((id) => nodes.find((n) => n.id === id)).find(Boolean);
+    setClusterEditGroup(g);
+    setClusterEditTab('snell');
+    setClusterSnell({
+      enabled: g.snell_config.enabled,
+      version: g.snell_config.version || 'v5',
+      public_port: g.snell_config.public_port || 18443,
+      inner_port: 0,
+      psk: g.snell_config.psk || '',
+      obfs: g.snell_config.obfs || 'off',
+      tfo: Boolean(g.snell_config.tfo),
+      dns_ip_preference:
+        g.snell_config.dns_ip_preference ||
+        firstMember?.snell_config?.dns_ip_preference ||
+        'prefer-ipv4',
+      stls_password: g.snell_config.stls_password || '',
+      stls_sni: g.snell_config.stls_sni || '',
+    });
+    setClusterSS({
+      enabled: g.ss_config.enabled,
+      tcp_port: g.ss_config.tcp_port || 28443,
+      udp_port: g.ss_config.udp_port || 28444,
+      cipher: g.ss_config.cipher || '2022-blake3-aes-128-gcm',
+      ipsk: g.ss_config.ipsk || '',
+      stls_sni: g.ss_config.stls_sni || '',
+      tfo: Boolean(g.ss_config.tfo),
+    });
+    setClusterDnsUnlockEnabled(Boolean(g.dns_unlock_enabled));
+    setClusterDnsUnlockServer(g.dns_unlock_server || '');
+    setClusterDnsRuleGroupId(g.dns_rule_group_id ?? null);
+    setClusterDnsExtraRulesText((g.dns_extra_rules || []).join('\n'));
+  };
+
+  const handleSaveClusterEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!clusterEditGroup) return;
+    const snellPubPort = Number.isNaN(clusterSnell.public_port) ? 0 : clusterSnell.public_port;
+    if (!Number.isInteger(snellPubPort) || snellPubPort < 0 || snellPubPort > 65535) {
+      toast.error('Snell 端口必须为 0 到 65535 之间的整数');
+      setClusterEditTab('snell');
+      return;
+    }
+    const ssTcpPort = Number.isNaN(clusterSS.tcp_port) ? 0 : clusterSS.tcp_port;
+    const ssUdpPort = Number.isNaN(clusterSS.udp_port) ? 0 : clusterSS.udp_port;
+    if (
+      !Number.isInteger(ssTcpPort) ||
+      ssTcpPort < 0 ||
+      ssTcpPort > 65535 ||
+      !Number.isInteger(ssUdpPort) ||
+      ssUdpPort < 0 ||
+      ssUdpPort > 65535
+    ) {
+      toast.error('SS2022 端口必须为 0 到 65535 之间的整数');
+      setClusterEditTab('ss');
+      return;
+    }
+    setClusterSaving(true);
+    try {
+      const g = clusterEditGroup;
+      await api.updateLBGroup(g.id, {
+        name: g.name,
+        region_tag: g.region_tag,
+        enabled: g.enabled,
+        sort_order: g.sort_order,
+        dns_zone_id: g.dns_zone_id,
+        dns_zone_name: g.dns_zone_name,
+        dns_domain: g.dns_domain,
+        dns_ttl: g.dns_ttl || 60,
+        strategy: g.strategy,
+        switch_diff_bytes: g.switch_diff_bytes,
+        switch_cooldown_minutes: g.switch_cooldown_minutes,
+        failover_threshold_percent: g.failover_threshold_percent || 90,
+        snell_config: {
+          ...clusterSnell,
+          public_port: snellPubPort,
+          inner_port: 0,
+        },
+        ss_config: {
+          ...clusterSS,
+          tcp_port: ssTcpPort,
+          udp_port: ssUdpPort,
+        },
+        dns_unlock_enabled: clusterDnsUnlockEnabled,
+        dns_unlock_server: clusterDnsUnlockServer.trim(),
+        dns_rule_group_id: clusterDnsRuleGroupId ?? null,
+        dns_extra_rules: clusterDnsExtraRulesText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        member_node_ids: g.member_node_ids || [],
+      });
+      toast.success(
+        `已更新集群「${g.name}」共享配置并同步至 ${(g.member_node_ids || []).length} 台成员节点`
+      );
+      setClusterEditGroup(null);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : '保存集群共享配置失败');
+    } finally {
+      setClusterSaving(false);
     }
   };
 
@@ -492,13 +682,19 @@ export function NodesPage() {
     }
   };
 
-  const handleMove = async (index: number, delta: -1 | 1) => {
+  const handleMoveStandalone = async (nodeId: number, delta: -1 | 1) => {
     if (!canReorder) return;
-    const targetIdx = index + delta;
-    if (targetIdx < 0 || targetIdx >= nodes.length) return;
+    const standaloneIdx = standaloneNodesList.findIndex((n) => n.id === nodeId);
+    if (standaloneIdx < 0) return;
+    const targetStandalone = standaloneNodesList[standaloneIdx + delta];
+    if (!targetStandalone) return;
+    const fromIdx = nodes.findIndex((n) => n.id === nodeId);
+    const toIdx = nodes.findIndex((n) => n.id === targetStandalone.id);
+    if (fromIdx < 0 || toIdx < 0) return;
+
     const reordered = [...nodes];
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(targetIdx, 0, moved);
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
     const ids = reordered.map((n) => n.id);
     setNodes(reordered);
     try {
@@ -564,6 +760,324 @@ export function NodesPage() {
     }
   };
 
+  const renderSnellFields = (
+    cfg: SnellConfig,
+    onChange: (next: SnellConfig) => void,
+    opts: { showInnerPort: boolean; showClusterScopeHint?: boolean }
+  ) => (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={cfg.enabled}
+            onChange={(e) => onChange({ ...cfg, enabled: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+          />
+          启用 Snell + ShadowTLS v3 管理员通道
+        </label>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">Snell 协议版本</label>
+        <select
+          className="input-field"
+          value={cfg.version || 'v5'}
+          onChange={(e) => onChange({ ...cfg, version: e.target.value as SnellVersion })}
+        >
+          <option value="v5">v5</option>
+          <option value="v4">v4</option>
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">混淆模式 (Obfs)</label>
+        <select
+          className="input-field"
+          value={cfg.obfs || 'off'}
+          onChange={(e) => onChange({ ...cfg, obfs: e.target.value as SnellObfs })}
+        >
+          <option value="off">off（关闭）</option>
+          <option value="http">http</option>
+          <option value="tls">tls</option>
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">公网监听端口（ShadowTLS 入口）</label>
+        <NumericInput
+          min={0}
+          max={65535}
+          className="input-field"
+          value={cfg.public_port}
+          onChange={(v) => onChange({ ...cfg, public_port: v })}
+        />
+      </div>
+      {opts.showInnerPort && (
+        <div>
+          <label className="mb-1 flex items-center gap-1.5 text-xs font-medium">
+            <span>内部监听端口（Snell 回环端口）</span>
+            {opts.showClusterScopeHint && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                仅本节点
+              </span>
+            )}
+          </label>
+          <NumericInput
+            min={0}
+            max={65535}
+            className="input-field"
+            value={cfg.inner_port}
+            onChange={(v) => onChange({ ...cfg, inner_port: v })}
+          />
+        </div>
+      )}
+      <div>
+        <label className="mb-1 block text-xs font-medium">Snell PSK 密钥</label>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            className="input-field font-mono text-xs"
+            value={cfg.psk}
+            onChange={(e) => onChange({ ...cfg, psk: e.target.value })}
+          />
+          <button
+            type="button"
+            onClick={() => onChange({ ...cfg, psk: randomAlnum(24) })}
+            className="btn-secondary shrink-0 px-2.5"
+            title="随机生成 PSK"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            className="input-field font-mono text-xs"
+            value={cfg.stls_password}
+            onChange={(e) => onChange({ ...cfg, stls_password: e.target.value })}
+          />
+          <button
+            type="button"
+            onClick={() => onChange({ ...cfg, stls_password: randomAlnum(20) })}
+            className="btn-secondary shrink-0 px-2.5"
+            title="随机生成密码"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
+        <input
+          type="text"
+          className="input-field"
+          value={cfg.stls_sni}
+          onChange={(e) => onChange({ ...cfg, stls_sni: e.target.value })}
+          placeholder="gateway.icloud.com"
+        />
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
+        <select
+          className="input-field"
+          value={cfg.dns_ip_preference || 'prefer-ipv4'}
+          onChange={(e) => onChange({ ...cfg, dns_ip_preference: e.target.value as DNSIPPreference })}
+        >
+          <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
+          <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
+          <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
+          <option value="auto">auto（自动）</option>
+        </select>
+      </div>
+      <div className="sm:col-span-2">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={cfg.tfo}
+            onChange={(e) => onChange({ ...cfg, tfo: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+          />
+          启用 TCP Fast Open (TFO)
+        </label>
+      </div>
+    </div>
+  );
+
+  const renderSSFields = (cfg: SSConfig, onChange: (next: SSConfig) => void) => (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={cfg.enabled}
+            onChange={(e) => onChange({ ...cfg, enabled: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+          />
+          启用 sing-box SS2022 EIH + ShadowTLS v3 用户通道
+        </label>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">TCP 端口（ShadowTLS v3 监听）</label>
+        <NumericInput
+          min={0}
+          max={65535}
+          className="input-field"
+          value={cfg.tcp_port}
+          onChange={(v) => onChange({ ...cfg, tcp_port: v })}
+        />
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">UDP 端口（原生 SS2022 UDP）</label>
+        <NumericInput
+          min={0}
+          max={65535}
+          className="input-field"
+          value={cfg.udp_port}
+          onChange={(v) => onChange({ ...cfg, udp_port: v })}
+        />
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">加密方式</label>
+        <select
+          className="input-field"
+          value={cfg.cipher || '2022-blake3-aes-128-gcm'}
+          onChange={(e) => {
+            const cipher = e.target.value as SSCipher;
+            const byteLen = cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
+            onChange({ ...cfg, cipher, ipsk: randomBase64(byteLen) });
+          }}
+        >
+          <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (16B iPSK)</option>
+          <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm (32B iPSK)</option>
+        </select>
+      </div>
+      <div>
+        <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
+        <input
+          type="text"
+          className="input-field"
+          value={cfg.stls_sni}
+          onChange={(e) => onChange({ ...cfg, stls_sni: e.target.value })}
+          placeholder="swdist.apple.com"
+        />
+      </div>
+      <div className="sm:col-span-2">
+        <label className="mb-1 block text-xs font-medium">服务端 iPSK (Base64)</label>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            className="input-field font-mono text-xs"
+            value={cfg.ipsk}
+            onChange={(e) => onChange({ ...cfg, ipsk: e.target.value })}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const byteLen = cfg.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
+              onChange({ ...cfg, ipsk: randomBase64(byteLen) });
+            }}
+            className="btn-secondary shrink-0 px-3"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            重新生成
+          </button>
+        </div>
+      </div>
+      <div className="sm:col-span-2">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={Boolean(cfg.tfo)}
+            onChange={(e) => onChange({ ...cfg, tfo: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+          />
+          启用 TCP Fast Open (TFO)
+        </label>
+      </div>
+    </div>
+  );
+
+  const renderDnsFields = (vals: {
+    enabled: boolean;
+    server: string;
+    ruleGroupId: number | null;
+    extraRulesText: string;
+    onEnabledChange: (v: boolean) => void;
+    onServerChange: (v: string) => void;
+    onRuleGroupChange: (v: number | null) => void;
+    onExtraRulesChange: (v: string) => void;
+    isCluster?: boolean;
+  }) => (
+    <div className="space-y-4">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          checked={vals.enabled}
+          onChange={(e) => vals.onEnabledChange(e.target.checked)}
+          className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+        />
+        启用内置本地回环 DNS 流媒体解锁分流器
+      </label>
+      {vals.enabled && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+          提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
+          <code className="font-mono">53</code> 端口（写入{' '}
+          <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
+          53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
+          <code className="font-mono">53</code>。
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
+          <input
+            type="text"
+            className="input-field font-mono text-xs"
+            value={vals.server}
+            onChange={(e) => vals.onServerChange(e.target.value)}
+            placeholder="例如：1.2.3.4:53 或 1.2.3.4:5353"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
+          <select
+            className="input-field"
+            value={vals.ruleGroupId === null ? '' : String(vals.ruleGroupId)}
+            onChange={(e) =>
+              vals.onRuleGroupChange(e.target.value === '' ? null : Number(e.target.value))
+            }
+          >
+            <option value="">（不绑定规则组）</option>
+            {dnsGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}（{g.rules.length} 条规则）
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs font-medium">
+          {vals.isCluster ? '集群共享额外解锁规则（每行一条）' : '节点专属额外解锁规则（每行一条）'}
+        </label>
+        <textarea
+          rows={5}
+          className="input-field font-mono text-xs"
+          value={vals.extraRulesText}
+          onChange={(e) => vals.onExtraRulesChange(e.target.value)}
+          placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
+        />
+        <p className="mt-1 text-[11px] text-slate-500">
+          支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
+          <code>*.abc.com</code>（仅子域）。
+        </p>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <div className="admin-sticky-header space-y-3">
@@ -581,6 +1095,7 @@ export function NodesPage() {
               defaultSeconds={10}
               paused={
                 editOpen ||
+                Boolean(clusterEditGroup) ||
                 installOpen ||
                 Boolean(calNode) ||
                 Boolean(ctlNode) ||
@@ -741,147 +1256,182 @@ export function NodesPage() {
             重置筛选条件
           </button>
         </div>
-      ) : (
-        <div className="space-y-3">
-          {filteredNodes.map((node, idx) => {
-            const isSyncHighlighted = syncNodeIdParam > 0 && node.id === syncNodeIdParam;
-            const isSynced =
-              node.config_revision > 0 && node.reported_config_revision === node.config_revision;
-            return (
-              <div
-                key={node.id}
-                className={`card p-4 sm:p-5 ${
-                  isSyncHighlighted
-                    ? 'ring-2 ring-amber-400 dark:ring-amber-500'
-                    : ''
-                }`}
-              >
-                <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                  {/* Left Info */}
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs text-slate-400">#{node.id}</span>
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">{node.name}</h3>
-                      {node.region_tag && (
-                        <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {node.region_tag}
-                        </span>
-                      )}
-                      {node.lb_group_id && (
-                        <Link
-                          to="/admin/lb-groups"
-                          className="shrink-0 whitespace-nowrap rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800/70"
-                          title="该节点已加入 DNS 负载均衡分组，对外订阅统一使用分组域名"
-                        >
-                          分组: {node.lb_group_name || `#${node.lb_group_id}`}
-                        </Link>
-                      )}
-                      <NodeStatusBadge status={node.status} />
+      ) : (() => {
+        const renderNodeCard = (
+          node: NodeDTO,
+          clusterCtx?: { group: LBGroupDTO; priorityIndex: number }
+        ) => {
+          const isSyncHighlighted = syncNodeIdParam > 0 && node.id === syncNodeIdParam;
+          const isSynced =
+            node.config_revision > 0 && node.reported_config_revision === node.config_revision;
+          const isActiveInCluster = clusterCtx
+            ? clusterCtx.group.active_records.some((r) => r.node_id === node.id)
+            : false;
+          const isPinnedInCluster = clusterCtx
+            ? clusterCtx.group.pinned_node_id === node.id
+            : false;
+          const standaloneIdx = clusterCtx
+            ? -1
+            : standaloneNodesList.findIndex((item) => item.id === node.id);
+
+          return (
+            <div
+              key={node.id}
+              className={`${
+                clusterCtx
+                  ? `rounded-xl border p-4 transition-colors ${
+                      isActiveInCluster
+                        ? 'border-indigo-300 bg-white dark:border-indigo-700/80 dark:bg-slate-900/80'
+                        : 'border-slate-200/90 bg-white/95 dark:border-slate-800 dark:bg-slate-900/60'
+                    }`
+                  : 'card p-4 sm:p-5'
+              } ${isSyncHighlighted ? 'ring-2 ring-amber-400 dark:ring-amber-500' : ''}`}
+            >
+              <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                {/* Left Info */}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {clusterCtx && clusterCtx.priorityIndex >= 0 && (
                       <span
-                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          isSynced
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
-                        }`}
+                        className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300"
+                        title="集群成员优先级"
                       >
-                        {isSynced ? '配置已同步' : '配置待同步'}
+                        成员 #{clusterCtx.priorityIndex + 1}
                       </span>
-                      {!node.enabled && (
-                        <span className="shrink-0 whitespace-nowrap rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                          已禁用
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-mono">
-                        入口：{node.custom_entry_host || node.public_ip || '等待节点上报'}
-                        {node.custom_entry_port > 0 ? `:${node.custom_entry_port}` : ''}
+                    )}
+                    <span className="font-mono text-xs text-slate-400">#{node.id}</span>
+                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">{node.name}</h3>
+                    {node.region_tag && (
+                      <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {node.region_tag}
                       </span>
-                      {node.public_ip && (
-                        <span className="font-mono">IPv4：{node.public_ip}</span>
-                      )}
-                      {node.public_ipv6 && (
-                        <span className="font-mono break-all">IPv6：{node.public_ipv6}</span>
-                      )}
-                      <span>
-                        系统架构：<strong className="font-mono">{node.agent_os || '—'}/{node.agent_arch || '—'}</strong>
+                    )}
+                    {isActiveInCluster && (
+                      <span className="shrink-0 whitespace-nowrap rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                        当前解析生效
                       </span>
-                      <span>最后在线：{formatDateTime(node.last_seen_at)}</span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />
-                      <HealthPill label="sing-box" healthy={node.core_b_healthy} />
-                      <span className="inline-flex max-w-full items-start gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] break-words text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
-                        <span className="min-w-0 leading-snug">
-                          Agent: {node.reported_versions?.agent || '旧版'} · Snell:{' '}
-                          {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS:{' '}
-                          {formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box:{' '}
-                          {formatKernelVersion(node.reported_versions?.sing_box)}
-                        </span>
+                    )}
+                    {isPinnedInCluster && (
+                      <span className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                        已手动锁定
                       </span>
-                    </div>
+                    )}
+                    {!clusterCtx && node.lb_group_id && (
+                      <Link
+                        to="/admin/lb-groups"
+                        className="shrink-0 whitespace-nowrap rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800/70"
+                        title="该节点已加入 DNS 负载均衡分组，对外订阅统一使用分组域名"
+                      >
+                        分组: {node.lb_group_name || `#${node.lb_group_id}`}
+                      </Link>
+                    )}
+                    <NodeStatusBadge status={node.status} />
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        isSynced
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                      }`}
+                    >
+                      {isSynced ? '配置已同步' : '配置待同步'}
+                    </span>
+                    {!node.enabled && (
+                      <span className="shrink-0 whitespace-nowrap rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                        已禁用
+                      </span>
+                    )}
                   </div>
 
-                  {/* Telemetry */}
-                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60 sm:grid-cols-3 xl:w-[600px] xl:shrink-0 xl:grid-cols-6">
-                    <div>
-                      <div className="text-slate-400">CPU / 磁盘</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        {node.cpu_percent.toFixed(1)}% / {node.disk_used_percent.toFixed(0)}%
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-400">内存</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        {formatBytes(node.mem_used_bytes)}
-                      </div>
-                      {node.mem_total_bytes > 0 && (
-                        <div className="whitespace-nowrap text-[10px] font-mono text-slate-400">
-                          / {formatBytes(node.mem_total_bytes)}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-slate-400">运行时长</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
-                        {formatUptime(node.uptime_seconds)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-400">实时速率</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px]">
-                        <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(node.rx_bps)}</span>
-                        <br />
-                        <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(node.tx_bps)}</span>
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-400">周期流量</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                        ↓{formatBytes(node.cycle_rx_bytes)}
-                        <br />↑{formatBytes(node.cycle_tx_bytes)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-400">累计流量</div>
-                      <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                        ↓{formatBytes(node.total_rx_bytes)}
-                        <br />↑{formatBytes(node.total_tx_bytes)}
-                      </div>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono">
+                      入口：{node.custom_entry_host || node.public_ip || '等待节点上报'}
+                      {node.custom_entry_port > 0 ? `:${node.custom_entry_port}` : ''}
+                    </span>
+                    {node.public_ip && <span className="font-mono">IPv4：{node.public_ip}</span>}
+                    {node.public_ipv6 && <span className="font-mono break-all">IPv6：{node.public_ipv6}</span>}
+                    <span>
+                      系统架构：<strong className="font-mono">{node.agent_os || '—'}/{node.agent_arch || '—'}</strong>
+                    </span>
+                    <span>最后在线：{formatDateTime(node.last_seen_at)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />
+                    <HealthPill label="sing-box" healthy={node.core_b_healthy} />
+                    <span className="inline-flex max-w-full items-start gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] break-words text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="min-w-0 leading-snug">
+                        Agent: {node.reported_versions?.agent || '旧版'} · Snell:{' '}
+                        {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS:{' '}
+                        {formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box:{' '}
+                        {formatKernelVersion(node.reported_versions?.sing_box)}
+                      </span>
+                    </span>
                   </div>
                 </div>
 
-                {/* Actions Bar */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                {/* Telemetry */}
+                <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60 sm:grid-cols-3 xl:w-[600px] xl:shrink-0 xl:grid-cols-6">
+                  <div>
+                    <div className="text-slate-400">CPU / 磁盘</div>
+                    <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {node.cpu_percent.toFixed(1)}% / {node.disk_used_percent.toFixed(0)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">内存</div>
+                    <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {formatBytes(node.mem_used_bytes)}
+                    </div>
+                    {node.mem_total_bytes > 0 && (
+                      <div className="whitespace-nowrap text-[10px] font-mono text-slate-400">
+                        / {formatBytes(node.mem_total_bytes)}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-slate-400">运行时长</div>
+                    <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {formatUptime(node.uptime_seconds)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">实时速率</div>
+                    <div className="mt-0.5 whitespace-nowrap font-mono text-[11px]">
+                      <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(node.rx_bps)}</span>
+                      <br />
+                      <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(node.tx_bps)}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">周期流量</div>
+                    <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      ↓{formatBytes(node.cycle_rx_bytes)}
+                      <br />↑{formatBytes(node.cycle_tx_bytes)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">累计流量</div>
+                    <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      ↓{formatBytes(node.total_rx_bytes)}
+                      <br />↑{formatBytes(node.total_tx_bytes)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Actions Bar */}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                {clusterCtx ? (
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    集群内成员优先级可在「负载均衡」页面调整
+                  </span>
+                ) : (
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      disabled={!canReorder || idx === 0}
-                      onClick={() => void handleMove(idx, -1)}
+                      disabled={!canReorder || standaloneIdx <= 0}
+                      onClick={() => void handleMoveStandalone(node.id, -1)}
                       className="btn-secondary px-2 py-1 text-xs"
                       title={canReorder ? '上移' : '请先清空搜索并切回“全部”再调整排序'}
                     >
@@ -889,130 +1439,253 @@ export function NodesPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={!canReorder || idx === filteredNodes.length - 1}
-                      onClick={() => void handleMove(idx, 1)}
+                      disabled={!canReorder || standaloneIdx >= standaloneNodesList.length - 1}
+                      onClick={() => void handleMoveStandalone(node.id, 1)}
                       className="btn-secondary px-2 py-1 text-xs"
                       title={canReorder ? '下移' : '请先清空搜索并切回“全部”再调整排序'}
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
+                )}
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void openInstallCmd(node.id)}
+                    className="btn-secondary px-2.5 py-1 text-xs"
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    安装命令
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSync(node)}
+                    className={`px-2.5 py-1 text-xs ${isSynced ? 'btn-secondary' : 'btn-primary'}`}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    同步配置
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEdit(node)}
+                    className="btn-secondary px-2.5 py-1 text-xs"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    编辑
+                  </button>
+
+                  <div className="relative" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
-                      onClick={() => void openInstallCmd(node.id)}
+                      onClick={() => setOpenMenuId((prev) => (prev === node.id ? null : node.id))}
                       className="btn-secondary px-2.5 py-1 text-xs"
+                      aria-expanded={openMenuId === node.id}
                     >
-                      <Terminal className="h-3.5 w-3.5" />
-                      安装命令
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleSync(node)}
-                      className={`px-2.5 py-1 text-xs ${isSynced ? 'btn-secondary' : 'btn-primary'}`}
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                      同步配置
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(node)}
-                      className="btn-secondary px-2.5 py-1 text-xs"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      编辑
+                      <MoreHorizontal className="h-3.5 w-3.5" />
+                      更多
+                      <ChevronDown className="h-3 w-3 opacity-70" />
                     </button>
 
-                    <div className="relative" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => setOpenMenuId((prev) => (prev === node.id ? null : node.id))}
-                        className="btn-secondary px-2.5 py-1 text-xs"
-                        aria-expanded={openMenuId === node.id}
-                      >
-                        <MoreHorizontal className="h-3.5 w-3.5" />
-                        更多
-                        <ChevronDown className="h-3 w-3 opacity-70" />
-                      </button>
-
-                      {openMenuId === node.id && (
-                        <div className="absolute right-0 bottom-full z-20 mb-1.5 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              openClone(node);
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
-                          >
-                            <Copy className="h-3.5 w-3.5 text-slate-400" />
-                            克隆节点配置
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              setCtlNode(node);
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
-                            服务控制
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              setCalNode(node);
-                              setCalRx(String(node.cycle_rx_bytes));
-                              setCalTx(String(node.cycle_tx_bytes));
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
-                          >
-                            <Scale className="h-3.5 w-3.5 text-slate-400" />
-                            流量校准
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              setConfirmState({ type: 'reset_traffic', node });
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            重置周期流量
-                          </button>
-                          <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              setConfirmState({ type: 'delete', node });
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            删除节点
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {openMenuId === node.id && (
+                      <div className="absolute right-0 bottom-full z-20 mb-1.5 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            openClone(node);
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
+                        >
+                          <Copy className="h-3.5 w-3.5 text-slate-400" />
+                          克隆节点配置
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setCtlNode(node);
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+                          服务控制
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setCalNode(node);
+                            setCalRx(String(node.cycle_rx_bytes));
+                            setCalTx(String(node.cycle_tx_bytes));
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700/60"
+                        >
+                          <Scale className="h-3.5 w-3.5 text-slate-400" />
+                          流量校准
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setConfirmState({ type: 'reset_traffic', node });
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          重置周期流量
+                        </button>
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setConfirmState({ type: 'delete', node });
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          删除节点
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
+          );
+        };
+
+        return (
+          <div className="space-y-4">
+            {displayEntries.map((entry) => {
+              if (entry.type === 'node') {
+                return renderNodeCard(entry.node);
+              }
+
+              const { group, members } = entry;
+              const totalCount = group.member_node_ids?.length ?? members.length;
+              const onlineCount = group.members.filter((m) => m.status === 'online').length;
+              const activeNames = group.active_records
+                .map((r) => r.node_name || `#${r.node_id}`)
+                .join(', ');
+
+              return (
+                <div
+                  key={`cluster-${group.id}`}
+                  className="overflow-hidden rounded-2xl border-2 border-indigo-200/90 bg-indigo-50/30 shadow-sm dark:border-indigo-900/70 dark:bg-indigo-950/15"
+                >
+                  {/* Cluster Header */}
+                  <div className="flex flex-col gap-3 border-b border-indigo-200/70 bg-white/80 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between dark:border-indigo-900/60 dark:bg-slate-900/80">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-600 text-white dark:bg-indigo-500">
+                          <GitFork className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
+                          负载均衡集群
+                        </span>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                          {group.name}
+                        </h3>
+                        {group.region_tag && (
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {group.region_tag}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            group.enabled
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {group.enabled ? '集群已启用' : '集群已禁用'}
+                        </span>
+                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          {STRATEGY_SHORT_LABELS[group.strategy]}
+                        </span>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {members.length < totalCount
+                            ? `筛选命中 ${members.length} / ${totalCount} 台`
+                            : `共 ${totalCount} 台 · 在线 ${onlineCount}`}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                        <span className="flex items-center gap-1.5">
+                          <span className="text-slate-400">统一出口:</span>
+                          <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-100">
+                            {group.dns_domain}
+                          </code>
+                          <CopyButton text={group.dns_domain} label="复制" />
+                        </span>
+                        {activeNames && (
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                            当前解析: <strong>{activeNames}</strong>
+                          </span>
+                        )}
+                        {group.snell_config.enabled && (
+                          <span className="font-mono text-[11px] text-slate-500">
+                            Snell :{group.snell_config.public_port}
+                          </span>
+                        )}
+                        {group.ss_config.enabled && (
+                          <span className="font-mono text-[11px] text-slate-500">
+                            SS2022 :{group.ss_config.tcp_port}
+                          </span>
+                        )}
+                        {group.dns_unlock_enabled && (
+                          <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                            DNS 解锁已启用
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openClusterEdit(group)}
+                        className="btn-primary px-3 py-1.5 text-xs"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        编辑集群共享配置
+                      </button>
+                      <Link
+                        to="/admin/lb-groups"
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        <GitFork className="h-3.5 w-3.5" />
+                        负载均衡详情
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* Cluster Members */}
+                  <div className="space-y-3 p-3 sm:p-4">
+                    {members.map((member) => {
+                      const priorityIndex = (group.member_node_ids || []).indexOf(member.id);
+                      return renderNodeCard(member, { group, priorityIndex });
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Create / Edit Modal */}
       <Modal
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title={editingId === null ? '添加节点' : `编辑节点 #${editingId}`}
-        subtitle="保存后将递增配置版本号，并自动向在线节点下发同步。"
+        subtitle={
+          editingLBGroup
+            ? `该节点属于集群「${editingLBGroup.name}」，修改集群共享配置将自动同步至全组 ${editingLBGroup.member_node_ids.length} 台成员。`
+            : '保存后将递增配置版本号，并自动向在线节点下发同步。'
+        }
         maxWidthClass="max-w-3xl"
         footer={
           <>
@@ -1020,32 +1693,68 @@ export function NodesPage() {
               取消
             </button>
             <button type="submit" form="node-upsert-form" disabled={saving} className="btn-primary">
-              {saving ? '保存中...' : editingId === null ? '创建节点' : '保存更改'}
+              {saving
+                ? '保存中...'
+                : editingId === null
+                  ? '创建节点'
+                  : editingLBGroup
+                    ? '保存并同步集群'
+                    : '保存更改'}
             </button>
           </>
         }
       >
-        <div className="mb-5 flex flex-wrap gap-1 border-b border-slate-200 pb-3 dark:border-slate-800">
+        {editingLBGroup && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs text-indigo-950 dark:border-indigo-900/70 dark:bg-indigo-950/40 dark:text-indigo-100">
+            <GitFork className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <div className="space-y-0.5">
+              <div className="font-semibold">
+                集群联动模式：属于负载均衡集群「{editingLBGroup.name}」（共{' '}
+                {editingLBGroup.member_node_ids.length} 台，统一出口{' '}
+                <code className="font-mono">{editingLBGroup.dns_domain}</code>）
+              </div>
+              <div className="text-[11px] text-indigo-800/90 dark:text-indigo-200/90">
+                标注 <strong>「集群共享」</strong> 的配置修改后将自动同步至同集群所有成员（Snell 内部回环端口除外）；标注{' '}
+                <strong>「仅本节点」</strong> 的信息仅作用于当前节点。
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="mb-5 flex flex-wrap gap-1.5 border-b border-slate-200 pb-3 dark:border-slate-800">
           {(
             [
-              ['basic', '基础与入口'],
-              ['snell', 'Snell + ShadowTLS'],
-              ['ss', 'sing-box (SS2022)'],
-              ['dns', 'DNS 解锁'],
-              ['traffic', '流量与计费'],
+              ['basic', '基础与入口', '仅本节点'],
+              ['snell', 'Snell + ShadowTLS', '集群共享'],
+              ['ss', 'sing-box (SS2022)', '集群共享'],
+              ['dns', 'DNS 解锁', '集群共享'],
+              ['traffic', '流量与计费', '仅本节点'],
             ] as const
-          ).map(([key, label]) => (
+          ).map(([key, label, scope]) => (
             <button
               key={key}
               type="button"
               onClick={() => setActiveTab(key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === key
                   ? 'bg-indigo-600 text-white dark:bg-indigo-500'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
               }`}
             >
-              {label}
+              <span>{label}</span>
+              {editingLBGroup && (
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    activeTab === key
+                      ? 'bg-white/20 text-white'
+                      : scope === '集群共享'
+                        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {scope}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -1108,6 +1817,11 @@ export function NodesPage() {
                     onChange={(e) => setForm({ ...form, custom_entry_host: e.target.value })}
                     placeholder="可选：中转域名或入口 IP"
                   />
+                  {editingLBGroup?.enabled && (
+                    <p className="mt-1 text-[11px] text-indigo-600 dark:text-indigo-400">
+                      当前集群已启用，对外订阅统一使用集群域名 <code className="font-mono">{editingLBGroup.dns_domain}</code>
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium">自定义入口端口（0 = 使用内核端口）</label>
@@ -1182,405 +1896,28 @@ export function NodesPage() {
             </div>
           )}
 
-          {activeTab === 'snell' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <input
-                    type="checkbox"
-                    checked={form.snell_config.enabled}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, enabled: e.target.checked },
-                      })
-                    }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                  />
-                  启用 Snell + ShadowTLS v3 管理员通道
-                </label>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Snell 协议版本</label>
-                <select
-                  className="input-field"
-                  value={form.snell_config.version || 'v5'}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      snell_config: { ...form.snell_config, version: e.target.value as SnellVersion },
-                    })
-                  }
-                >
-                  <option value="v5">v5</option>
-                  <option value="v4">v4</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">混淆模式 (Obfs)</label>
-                <select
-                  className="input-field"
-                  value={form.snell_config.obfs || 'off'}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      snell_config: { ...form.snell_config, obfs: e.target.value as SnellObfs },
-                    })
-                  }
-                >
-                  <option value="off">off（关闭）</option>
-                  <option value="http">http</option>
-                  <option value="tls">tls</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">公网监听端口（ShadowTLS 入口）</label>
-                <NumericInput
-                  min={0}
-                  max={65535}
-                  className="input-field"
-                  value={form.snell_config.public_port}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      snell_config: { ...form.snell_config, public_port: v },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">内部监听端口（Snell 回环端口）</label>
-                <NumericInput
-                  min={0}
-                  max={65535}
-                  className="input-field"
-                  value={form.snell_config.inner_port}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      snell_config: { ...form.snell_config, inner_port: v },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Snell PSK 密钥</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.snell_config.psk}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, psk: e.target.value },
-                      })
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, psk: randomAlnum(24) },
-                      })
-                    }
-                    className="btn-secondary shrink-0 px-2.5"
-                    title="随机生成 PSK"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.snell_config.stls_password}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, stls_password: e.target.value },
-                      })
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, stls_password: randomAlnum(20) },
-                      })
-                    }
-                    className="btn-secondary shrink-0 px-2.5"
-                    title="随机生成密码"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
-                <input
-                  type="text"
-                  className="input-field"
-                  value={form.snell_config.stls_sni}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      snell_config: { ...form.snell_config, stls_sni: e.target.value },
-                    })
-                  }
-                  placeholder="gateway.icloud.com"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
-                <select
-                  className="input-field"
-                  value={form.snell_config.dns_ip_preference || 'prefer-ipv4'}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      snell_config: {
-                        ...form.snell_config,
-                        dns_ip_preference: e.target.value as DNSIPPreference,
-                      },
-                    })
-                  }
-                >
-                  <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
-                  <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
-                  <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
-                  <option value="auto">auto（自动）</option>
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={form.snell_config.tfo}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, tfo: e.target.checked },
-                      })
-                    }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                  />
-                  启用 TCP Fast Open (TFO)
-                </label>
-              </div>
-            </div>
-          )}
+          {activeTab === 'snell' &&
+            renderSnellFields(
+              form.snell_config,
+              (next) => setForm({ ...form, snell_config: next }),
+              { showInnerPort: true, showClusterScopeHint: Boolean(editingLBGroup) }
+            )}
 
-          {activeTab === 'ss' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <input
-                    type="checkbox"
-                    checked={form.ss_config.enabled}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, enabled: e.target.checked },
-                      })
-                    }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                  />
-                  启用 sing-box SS2022 EIH + ShadowTLS v3 用户通道
-                </label>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">TCP 端口（ShadowTLS v3 监听）</label>
-                <NumericInput
-                  min={0}
-                  max={65535}
-                  className="input-field"
-                  value={form.ss_config.tcp_port}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      ss_config: { ...form.ss_config, tcp_port: v },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">UDP 端口（原生 SS2022 UDP）</label>
-                <NumericInput
-                  min={0}
-                  max={65535}
-                  className="input-field"
-                  value={form.ss_config.udp_port}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      ss_config: { ...form.ss_config, udp_port: v },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">加密方式</label>
-                <select
-                  className="input-field"
-                  value={form.ss_config.cipher || '2022-blake3-aes-128-gcm'}
-                  onChange={(e) => {
-                    const cipher = e.target.value as SSCipher;
-                    const byteLen = cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
-                    setForm({
-                      ...form,
-                      ss_config: {
-                        ...form.ss_config,
-                        cipher,
-                        ipsk: randomBase64(byteLen),
-                      },
-                    });
-                  }}
-                >
-                  <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (16B iPSK)</option>
-                  <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm (32B iPSK)</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
-                <input
-                  type="text"
-                  className="input-field"
-                  value={form.ss_config.stls_sni}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      ss_config: { ...form.ss_config, stls_sni: e.target.value },
-                    })
-                  }
-                  placeholder="swdist.apple.com"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium">服务端 iPSK (Base64)</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.ss_config.ipsk}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, ipsk: e.target.value },
-                      })
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const byteLen =
-                        form.ss_config.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, ipsk: randomBase64(byteLen) },
-                      });
-                    }}
-                    className="btn-secondary shrink-0 px-3"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    重新生成
-                  </button>
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(form.ss_config.tfo)}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, tfo: e.target.checked },
-                      })
-                    }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                  />
-                  启用 TCP Fast Open (TFO)
-                </label>
-              </div>
-            </div>
-          )}
+          {activeTab === 'ss' &&
+            renderSSFields(form.ss_config, (next) => setForm({ ...form, ss_config: next }))}
 
-          {activeTab === 'dns' && (
-            <div className="space-y-4">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input
-                  type="checkbox"
-                  checked={form.dns_unlock_enabled}
-                  onChange={(e) => setForm({ ...form, dns_unlock_enabled: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                />
-                启用内置本地回环 DNS 流媒体解锁分流器
-              </label>
-              {form.dns_unlock_enabled && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-                  提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
-                  <code className="font-mono">53</code> 端口（写入{' '}
-                  <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
-                  53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
-                  <code className="font-mono">53</code>。
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
-                  <input
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.dns_unlock_server}
-                    onChange={(e) => setForm({ ...form, dns_unlock_server: e.target.value })}
-                    placeholder="例如：1.2.3.4:53 或 1.2.3.4:5353"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
-                  <select
-                    className="input-field"
-                    value={form.dns_rule_group_id === null ? '' : String(form.dns_rule_group_id)}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        dns_rule_group_id: e.target.value === '' ? null : Number(e.target.value),
-                      })
-                    }
-                  >
-                    <option value="">（不绑定规则组）</option>
-                    {dnsGroups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}（{g.rules.length} 条规则）
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium">节点专属额外解锁规则（每行一条）</label>
-                <textarea
-                  rows={5}
-                  className="input-field font-mono text-xs"
-                  value={extraRulesText}
-                  onChange={(e) => setExtraRulesText(e.target.value)}
-                  placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
-                />
-                <p className="mt-1 text-[11px] text-slate-500">
-                  支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
-                  <code>*.abc.com</code>（仅子域）。
-                </p>
-              </div>
-            </div>
-          )}
+          {activeTab === 'dns' &&
+            renderDnsFields({
+              enabled: form.dns_unlock_enabled,
+              server: form.dns_unlock_server,
+              ruleGroupId: form.dns_rule_group_id,
+              extraRulesText,
+              onEnabledChange: (v) => setForm({ ...form, dns_unlock_enabled: v }),
+              onServerChange: (v) => setForm({ ...form, dns_unlock_server: v }),
+              onRuleGroupChange: (v) => setForm({ ...form, dns_rule_group_id: v }),
+              onExtraRulesChange: setExtraRulesText,
+              isCluster: Boolean(editingLBGroup),
+            })}
 
           {activeTab === 'traffic' && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1636,6 +1973,66 @@ export function NodesPage() {
               </div>
             </div>
           )}
+        </form>
+      </Modal>
+
+      {/* Cluster Shared Config Modal */}
+      <Modal
+        open={Boolean(clusterEditGroup)}
+        onClose={() => setClusterEditGroup(null)}
+        title={`编辑集群共享配置 — ${clusterEditGroup?.name ?? ''}`}
+        subtitle={`保存后将统一更新集群配置并同步至全部 ${clusterEditGroup?.member_node_ids?.length ?? 0} 台成员节点（各节点内部回环端口、IP、名称和流量套餐保持独立）。`}
+        maxWidthClass="max-w-3xl"
+        footer={
+          <>
+            <button type="button" onClick={() => setClusterEditGroup(null)} className="btn-secondary">
+              取消
+            </button>
+            <button type="submit" form="cluster-shared-form" disabled={clusterSaving} className="btn-primary">
+              {clusterSaving ? '同步保存中...' : '保存并同步全组'}
+            </button>
+          </>
+        }
+      >
+        <div className="mb-5 flex flex-wrap gap-1.5 border-b border-slate-200 pb-3 dark:border-slate-800">
+          {(
+            [
+              ['snell', 'Snell + ShadowTLS'],
+              ['ss', 'sing-box (SS2022)'],
+              ['dns', 'DNS 解锁'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setClusterEditTab(key)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                clusterEditTab === key
+                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <form id="cluster-shared-form" onSubmit={handleSaveClusterEdit} className="space-y-4">
+          {clusterEditTab === 'snell' &&
+            renderSnellFields(clusterSnell, setClusterSnell, { showInnerPort: false })}
+          {clusterEditTab === 'ss' && renderSSFields(clusterSS, setClusterSS)}
+          {clusterEditTab === 'dns' &&
+            renderDnsFields({
+              enabled: clusterDnsUnlockEnabled,
+              server: clusterDnsUnlockServer,
+              ruleGroupId: clusterDnsRuleGroupId,
+              extraRulesText: clusterDnsExtraRulesText,
+              onEnabledChange: setClusterDnsUnlockEnabled,
+              onServerChange: setClusterDnsUnlockServer,
+              onRuleGroupChange: setClusterDnsRuleGroupId,
+              onExtraRulesChange: setClusterDnsExtraRulesText,
+              isCluster: true,
+            })}
         </form>
       </Modal>
 
