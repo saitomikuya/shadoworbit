@@ -22,6 +22,7 @@ type userLifecycleState struct {
 // Scheduler coordinates periodic heartbeat sweeps, traffic threshold enforcement,
 // monthly billing resets, user expiry/quota hot-syncs, and kernel version synchronization.
 type Scheduler struct {
+	dns       *dnsQueue
 	resources resourceMonitor
 	store     *store.Store
 	hub       *hub.Hub
@@ -43,17 +44,8 @@ type Scheduler struct {
 	cancel      context.CancelFunc
 	wg          sync.WaitGroup
 
-	nodeLocksMu sync.Mutex
-	nodeLocks   map[int64]*sync.Mutex
-
-	userLocksMu sync.Mutex
-	userLocks   map[int64]*sync.Mutex
-
-	groupLocksMu sync.Mutex
-	groupLocks   map[int64]*sync.Mutex
-
-	ddnsLocksMu sync.Mutex
-	ddnsLocks   map[int64]*sync.Mutex
+	// Fixed stripes avoid leaking a mutex for every historical identity.
+	nodeLocks, userLocks, groupLocks, ddnsLocks [128]sync.Mutex
 
 	kernelsMu sync.Mutex
 
@@ -65,6 +57,7 @@ type Scheduler struct {
 // NewScheduler constructs a Scheduler with the given dependencies and options.
 func NewScheduler(st *store.Store, h *hub.Hub, notifier AlertNotifier, opts ...Option) *Scheduler {
 	s := &Scheduler{
+		dns:                     newDNSQueue(),
 		store:                   st,
 		hub:                     h,
 		notifier:                sanitizeNotifier(notifier),
@@ -75,10 +68,6 @@ func NewScheduler(st *store.Store, h *hub.Hub, notifier AlertNotifier, opts ...O
 		kernelSyncInterval:      0,
 		githubAPIBaseURL:        defaultGitHubAPIBaseURL,
 		httpClient:              &http.Client{Timeout: defaultHTTPTimeout},
-		nodeLocks:               make(map[int64]*sync.Mutex),
-		userLocks:               make(map[int64]*sync.Mutex),
-		groupLocks:              make(map[int64]*sync.Mutex),
-		ddnsLocks:               make(map[int64]*sync.Mutex),
 		nodeWarned:              make(map[int64]bool),
 		userStates:              make(map[int64]userLifecycleState),
 	}
@@ -148,9 +137,7 @@ func (s *Scheduler) WireHub() {
 				s.logger.Warn("scheduler: evaluate node threshold failed", "node_id", node.ID, "err", err)
 			}
 			s.observeResources(detachedCtx, node)
-			if err := s.EvaluateLBGroupForNode(detachedCtx, node.ID); err != nil {
-				s.logger.Warn("scheduler: evaluate lb group on traffic update failed", "node_id", node.ID, "err", err)
-			}
+			s.queueTrafficDNS(node)
 		}
 		if len(updatedUserIDs) > 0 {
 			if err := s.EvaluateUsers(detachedCtx, updatedUserIDs); err != nil {
@@ -159,7 +146,7 @@ func (s *Scheduler) WireHub() {
 		}
 	})
 
-	s.hub.SetOnNodeStateChanged(func(cbCtx context.Context, nodeID int64) {
+	s.hub.SetOnNodeStateChanged(func(_ context.Context, nodeID int64) {
 		s.lifecycleMu.Lock()
 		stopped := s.stopped
 		schedCtx := s.ctx
@@ -169,26 +156,10 @@ func (s *Scheduler) WireHub() {
 			return
 		}
 
-		base := context.Background()
-		if cbCtx != nil {
-			base = context.WithoutCancel(cbCtx)
-		}
-		detachedCtx, cancel := context.WithTimeout(base, trafficCallbackTimeout)
-		if schedCtx != nil {
-			stopAfter := context.AfterFunc(schedCtx, cancel)
-			defer stopAfter()
-		}
-		defer cancel()
-
 		if !s.hub.IsOnline(nodeID) {
 			s.forgetResources(nodeID)
 		}
-		if err := s.EvaluateLBGroupForNode(detachedCtx, nodeID); err != nil {
-			s.logger.Warn("scheduler: evaluate lb group on node state change failed", "node_id", nodeID, "err", err)
-		}
-		if _, err := s.EvaluateNodeDDNS(detachedCtx, nodeID, DDNSEvalOptions{Trigger: "node_state"}); err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.logger.Warn("scheduler: evaluate node ddns on node state change failed", "node_id", nodeID, "err", err)
-		}
+		s.queueNodeDNS(nodeID)
 	})
 }
 
@@ -207,11 +178,14 @@ func (s *Scheduler) Start(ctx context.Context) {
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.started = true
 	loopCtx := s.ctx
+	s.wg.Add(1 + dnsWorkers)
 	s.lifecycleMu.Unlock()
 
 	s.WireHub()
 
-	s.wg.Add(1)
+	for range dnsWorkers {
+		go s.runDNS(loopCtx)
+	}
 	go s.runLoop(loopCtx)
 }
 
@@ -333,60 +307,15 @@ func (s *Scheduler) runSweep(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	if err := s.SweepLBGroups(ctx); err != nil && ctx.Err() == nil {
-		s.logger.Warn("scheduler: sweep lb groups failed", "err", err)
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	if err := s.SweepNodeDDNS(ctx); err != nil && ctx.Err() == nil {
-		s.logger.Warn("scheduler: sweep node ddns failed", "err", err)
+	if err := s.RefreshDNSRouting(ctx, false); err != nil && ctx.Err() == nil {
+		s.logger.Warn("scheduler: DNS routing refresh failed", "err", err)
 	}
 }
 
-func (s *Scheduler) nodeLock(nodeID int64) *sync.Mutex {
-	s.nodeLocksMu.Lock()
-	mu, ok := s.nodeLocks[nodeID]
-	if !ok {
-		mu = &sync.Mutex{}
-		s.nodeLocks[nodeID] = mu
-	}
-	s.nodeLocksMu.Unlock()
-	return mu
-}
-
-func (s *Scheduler) userLock(userID int64) *sync.Mutex {
-	s.userLocksMu.Lock()
-	mu, ok := s.userLocks[userID]
-	if !ok {
-		mu = &sync.Mutex{}
-		s.userLocks[userID] = mu
-	}
-	s.userLocksMu.Unlock()
-	return mu
-}
-
-func (s *Scheduler) groupLock(groupID int64) *sync.Mutex {
-	s.groupLocksMu.Lock()
-	mu, ok := s.groupLocks[groupID]
-	if !ok {
-		mu = &sync.Mutex{}
-		s.groupLocks[groupID] = mu
-	}
-	s.groupLocksMu.Unlock()
-	return mu
-}
-
-func (s *Scheduler) ddnsLock(nodeID int64) *sync.Mutex {
-	s.ddnsLocksMu.Lock()
-	mu, ok := s.ddnsLocks[nodeID]
-	if !ok {
-		mu = &sync.Mutex{}
-		s.ddnsLocks[nodeID] = mu
-	}
-	s.ddnsLocksMu.Unlock()
-	return mu
-}
+func (s *Scheduler) nodeLock(id int64) *sync.Mutex  { return &s.nodeLocks[uint64(id)%128] }
+func (s *Scheduler) userLock(id int64) *sync.Mutex  { return &s.userLocks[uint64(id)%128] }
+func (s *Scheduler) groupLock(id int64) *sync.Mutex { return &s.groupLocks[uint64(id)%128] }
+func (s *Scheduler) ddnsLock(id int64) *sync.Mutex  { return &s.ddnsLocks[uint64(id)%128] }
 
 func (s *Scheduler) notify(ctx context.Context, evt webhook.AlertEvent) {
 	if s.notifier == nil {

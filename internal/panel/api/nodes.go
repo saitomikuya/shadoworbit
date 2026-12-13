@@ -19,6 +19,8 @@ import (
 )
 
 type nodeDTO struct {
+	PreviousDNS          []store.PreviousDNS       `json:"previous_dns,omitempty"`
+	DNSProgress          *scheduler.DNSProgress    `json:"dns_progress,omitempty"`
 	MetricsReady         bool                      `json:"metrics_ready"`
 	ResourceEvents       []scheduler.ResourceEvent `json:"resource_events,omitempty"`
 	Maintenance          *store.Maintenance        `json:"maintenance,omitempty"`
@@ -219,6 +221,7 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 	}
 
 	dto := nodeDTO{
+		DNSProgress:    s.sched.DNSStatus(n.ID, false),
 		ResourceEvents: s.sched.ResourceEvents(n.ID),
 		Node:           n,
 		NodeToken:      rawToken,
@@ -386,6 +389,11 @@ func (s *server) handleListNodes(w http.ResponseWriter, r *http.Request, _ *auth
 		writeError(w, 500, "failed to load maintenance")
 		return
 	}
+	previous, err := s.store.ListPreviousDNS(r.Context(), "node")
+	if err != nil {
+		writeError(w, 500, "failed to load previous DNS bindings")
+		return
+	}
 	out := make([]nodeSummary, 0, len(nodes))
 	for _, n := range nodes {
 		if g, ok := groupMap[n.ID]; ok {
@@ -394,6 +402,7 @@ func (s *server) handleListNodes(w http.ResponseWriter, r *http.Request, _ *auth
 			out = append(out, summarizeNode(s.toNodeDTO(n, "")))
 		}
 		out[len(out)-1].Maintenance = maint[n.ID]
+		out[len(out)-1].PreviousDNS = previous[n.ID]
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -532,6 +541,7 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		return
 	}
 
+	_ = s.sched.RefreshDNSRouting(r.Context(), true)
 	if node.DDNSEnabled && node.Enabled && (strings.TrimSpace(node.PublicIP) != "" || strings.TrimSpace(node.PublicIPv6) != "") {
 		if _, err := s.sched.EvaluateNodeDDNS(r.Context(), node.ID, scheduler.DDNSEvalOptions{Trigger: "node_create"}); err != nil && !errors.Is(err, store.ErrNotFound) {
 			s.logger.Warn("evaluate node ddns after create failed", "node_id", node.ID, "err", err)
@@ -745,6 +755,7 @@ func (s *server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		return
 	}
 
+	_ = s.sched.RefreshDNSRouting(r.Context(), true)
 	if err := s.sched.EvaluateNodeThreshold(r.Context(), id); err != nil {
 		s.logger.Warn("evaluate node threshold after update failed", "node_id", id, "err", err)
 	}
@@ -799,6 +810,7 @@ func (s *server) handleDeleteNode(w http.ResponseWriter, r *http.Request, _ *aut
 		return
 	}
 
+	_ = s.sched.RefreshDNSRouting(r.Context(), true)
 	s.hub.EvictNode(id)
 	if formerGroup != nil {
 		if _, err := s.sched.EvaluateLBGroup(r.Context(), formerGroup.ID, scheduler.LBEvalOptions{Trigger: "node_deleted"}); err != nil && !errors.Is(err, store.ErrNotFound) {

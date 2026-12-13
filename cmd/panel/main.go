@@ -176,7 +176,6 @@ func runWithReadyAndFS(ctx context.Context, cfg Config, staticFS fs.FS, stdout i
 		schedOpts = append(schedOpts, scheduler.WithGitHubAPIBaseURL(strings.TrimSpace(cfg.GitHubAPIURL)))
 	}
 	sched := scheduler.NewScheduler(st, h, wh, schedOpts...)
-	sched.WireHub()
 	sched.Start(ctx)
 	defer sched.Stop()
 

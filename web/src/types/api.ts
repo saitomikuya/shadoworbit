@@ -120,7 +120,17 @@ export interface AgentVersions {
   shadow_tls: string;
 }
 
-export interface NodeDTO {
+export interface DNSStatusFields {
+  dns_progress?: {
+    trigger: string;
+    last_check_trigger?: string;
+    state: 'queued' | 'running' | 'retrying' | 'idle';
+    next_retry?: string;
+  };
+  previous_dns?: {domain: string; zone: string; kind: string; addresses: string; changed_at: string}[];
+}
+
+export interface NodeDTO extends DNSStatusFields {
   metrics_ready: boolean;
   resource_events?: {metric: string; active: boolean; fired_at: string; recovered_at?: string}[];
   maintenance?: { until: string; reason: string; mute_alerts: boolean };
@@ -616,7 +626,7 @@ export interface LBGroupMemberView {
   traffic_count_mode: TrafficCountMode;
 }
 
-export interface LBGroupDTO {
+export interface LBGroupDTO extends DNSStatusFields {
   id: number;
   name: string;
   region_tag: string;

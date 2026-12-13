@@ -85,6 +85,7 @@ type NodeTelemetryUpdate struct {
 
 // NodeDDNSSyncState holds DDNS synchronization state persisted for a node.
 type NodeDDNSSyncState struct {
+	Expected       *Node
 	LastSyncedIPv4 string
 	LastSyncedIPv6 string
 	LastSyncAt     *time.Time
@@ -346,6 +347,7 @@ type LBGroup struct {
 
 // LBGroupSyncState captures DNS synchronization state persisted after an LB evaluation.
 type LBGroupSyncState struct {
+	Expected      *LBGroup
 	ActiveNodeID  *int64
 	ActiveRecords []LBActiveRecord
 	LastSwitchAt  *time.Time

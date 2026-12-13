@@ -70,13 +70,14 @@ func TestHuaweiCloudSigningAndListZones(t *testing.T) {
 func TestHuaweiCloudSyncARecordsSingleAndWeighted(t *testing.T) {
 	var mu sync.Mutex
 	type rec struct {
-		ID      string   `json:"id"`
-		Name    string   `json:"name"`
-		Type    string   `json:"type"`
-		TTL     int      `json:"ttl"`
-		Records []string `json:"records"`
-		Line    string   `json:"line"`
-		Weight  *int     `json:"weight,omitempty"`
+		Description string   `json:"description"`
+		ID          string   `json:"id"`
+		Name        string   `json:"name"`
+		Type        string   `json:"type"`
+		TTL         int      `json:"ttl"`
+		Records     []string `json:"records"`
+		Line        string   `json:"line"`
+		Weight      *int     `json:"weight,omitempty"`
 	}
 	records := map[string]rec{}
 	seq := 0
@@ -104,13 +105,14 @@ func TestHuaweiCloudSyncARecordsSingleAndWeighted(t *testing.T) {
 			seq++
 			id := "rs-" + string(rune('0'+seq))
 			item := rec{
-				ID:      id,
-				Name:    req.Name,
-				Type:    req.Type,
-				TTL:     req.TTL,
-				Records: req.Records,
-				Line:    req.Line,
-				Weight:  req.Weight,
+				Description: req.Description,
+				ID:          id,
+				Name:        req.Name,
+				Type:        req.Type,
+				TTL:         req.TTL,
+				Records:     req.Records,
+				Line:        req.Line,
+				Weight:      req.Weight,
 			}
 			records[id] = item
 			w.WriteHeader(http.StatusCreated)
@@ -200,13 +202,14 @@ func TestHuaweiCloudSyncARecordsSingleAndWeighted(t *testing.T) {
 func TestHuaweiCloudSyncRecordsAAAA(t *testing.T) {
 	var mu sync.Mutex
 	type rec struct {
-		ID      string   `json:"id"`
-		Name    string   `json:"name"`
-		Type    string   `json:"type"`
-		TTL     int      `json:"ttl"`
-		Records []string `json:"records"`
-		Line    string   `json:"line"`
-		Weight  *int     `json:"weight,omitempty"`
+		Description string   `json:"description"`
+		ID          string   `json:"id"`
+		Name        string   `json:"name"`
+		Type        string   `json:"type"`
+		TTL         int      `json:"ttl"`
+		Records     []string `json:"records"`
+		Line        string   `json:"line"`
+		Weight      *int     `json:"weight,omitempty"`
 	}
 	records := map[string]rec{}
 	seq := 0
@@ -237,13 +240,14 @@ func TestHuaweiCloudSyncRecordsAAAA(t *testing.T) {
 			seq++
 			id := "rs-" + string(rune('0'+seq))
 			item := rec{
-				ID:      id,
-				Name:    req.Name,
-				Type:    req.Type,
-				TTL:     req.TTL,
-				Records: req.Records,
-				Line:    req.Line,
-				Weight:  req.Weight,
+				Description: req.Description,
+				ID:          id,
+				Name:        req.Name,
+				Type:        req.Type,
+				TTL:         req.TTL,
+				Records:     req.Records,
+				Line:        req.Line,
+				Weight:      req.Weight,
 			}
 			records[id] = item
 			w.WriteHeader(http.StatusCreated)

@@ -168,6 +168,9 @@ func (c *HuaweiCloudClient) ListRecordSets(ctx context.Context, zoneID, fqdn, re
 		return nil, err
 	}
 
+	if len(resp.Recordsets) >= 500 {
+		return nil, errors.New("DNS 记录列表可能不完整，已停止自动变更")
+	}
 	filtered := make([]RecordSet, 0, len(resp.Recordsets))
 	for _, rs := range resp.Recordsets {
 		if strings.EqualFold(EnsureTrailingDot(rs.Name), targetFQDN) && strings.EqualFold(rs.Type, recordType) {
@@ -225,143 +228,7 @@ func (c *HuaweiCloudClient) SyncRecords(
 		return nil, errors.New("dnsprovider: desired records cannot be empty")
 	}
 
-	existing, err := c.ListRecordSets(ctx, zoneID, targetFQDN, recordType)
-	if err != nil {
-		return nil, err
-	}
-
-	if !weighted {
-		targetIP := strings.TrimSpace(desired[0].IP)
-		if targetIP == "" {
-			return nil, errors.New("dnsprovider: desired IP cannot be empty")
-		}
-
-		// Filter default_view or empty-line recordsets.
-		var matching []RecordSet
-		for _, rs := range existing {
-			if rs.Line == "" || rs.Line == huaweiDefaultLine || rs.Line == "default" {
-				matching = append(matching, rs)
-			}
-		}
-
-		if len(matching) == 1 && matching[0].Weight == nil {
-			rs := matching[0]
-			if len(rs.Records) == 1 && rs.Records[0] == targetIP && rs.TTL == ttl {
-				return []SyncedRecord{{
-					IP:          targetIP,
-					RecordSetID: rs.ID,
-				}}, nil
-			}
-			updated, err := c.updateRecordSet(ctx, zoneID, rs.ID, targetFQDN, recordType, ttl, []string{targetIP}, nil)
-			if err != nil {
-				return nil, err
-			}
-			return []SyncedRecord{{
-				IP:          targetIP,
-				RecordSetID: updated.ID,
-			}}, nil
-		}
-
-		for _, rs := range matching {
-			if err := c.deleteRecordSet(ctx, zoneID, rs.ID); err != nil {
-				return nil, err
-			}
-		}
-		created, err := c.createRecordSet(ctx, zoneID, targetFQDN, recordType, ttl, []string{targetIP}, nil)
-		if err != nil {
-			return nil, err
-		}
-		return []SyncedRecord{{
-			IP:          targetIP,
-			RecordSetID: created.ID,
-		}}, nil
-	}
-
-	// Weighted multi-IP mode: maintain one weighted recordset per desired IP on default_view.
-	desiredByIP := make(map[string]int, len(desired))
-	orderedIPs := make([]string, 0, len(desired))
-	for _, d := range desired {
-		ip := strings.TrimSpace(d.IP)
-		if ip == "" {
-			continue
-		}
-		w := d.Weight
-		if w < 1 {
-			w = 1
-		}
-		if w > 1000 {
-			w = 1000
-		}
-		if _, exists := desiredByIP[ip]; !exists {
-			orderedIPs = append(orderedIPs, ip)
-		}
-		desiredByIP[ip] = w
-	}
-	if len(orderedIPs) == 0 {
-		return nil, errors.New("dnsprovider: desired weighted records contain no valid IPs")
-	}
-
-	keptByIP := make(map[string]RecordSet, len(orderedIPs))
-	for _, rs := range existing {
-		if rs.Line != "" && rs.Line != huaweiDefaultLine && rs.Line != "default" {
-			continue
-		}
-		if rs.Weight == nil || len(rs.Records) != 1 {
-			if err := c.deleteRecordSet(ctx, zoneID, rs.ID); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		ip := rs.Records[0]
-		if _, want := desiredByIP[ip]; !want {
-			if err := c.deleteRecordSet(ctx, zoneID, rs.ID); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if _, dup := keptByIP[ip]; dup {
-			if err := c.deleteRecordSet(ctx, zoneID, rs.ID); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		keptByIP[ip] = rs
-	}
-
-	result := make([]SyncedRecord, 0, len(orderedIPs))
-	for _, ip := range orderedIPs {
-		w := desiredByIP[ip]
-		if cur, ok := keptByIP[ip]; ok {
-			if cur.TTL == ttl && cur.Weight != nil && *cur.Weight == w {
-				result = append(result, SyncedRecord{
-					IP:          ip,
-					Weight:      w,
-					RecordSetID: cur.ID,
-				})
-				continue
-			}
-			updated, err := c.updateRecordSet(ctx, zoneID, cur.ID, targetFQDN, recordType, ttl, []string{ip}, &w)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, SyncedRecord{
-				IP:          ip,
-				Weight:      w,
-				RecordSetID: updated.ID,
-			})
-			continue
-		}
-		created, err := c.createRecordSet(ctx, zoneID, targetFQDN, recordType, ttl, []string{ip}, &w)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, SyncedRecord{
-			IP:          ip,
-			Weight:      w,
-			RecordSetID: created.ID,
-		})
-	}
-	return result, nil
+	return c.reconcile(ctx, zoneID, targetFQDN, recordType, ttl, weighted, desired)
 }
 
 type recordSetMutateBody struct {

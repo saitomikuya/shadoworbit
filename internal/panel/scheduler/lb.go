@@ -243,7 +243,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 		return g, nil
 	}
 
-	nodes, err := s.store.ListNodes(ctx)
+	nodes, err := s.store.LBDecisionNodes(ctx, g.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 			return s.recordLBError(ctx, g, fmt.Sprintf("锁定节点 %s 无有效 IPv4 公网地址", pinned.node.Name), opts.ForceSync)
 		}
 
-		alreadySynced := !opts.ForceSync &&
+		alreadySynced := !opts.ForceSync && !needsDNSCheck(g.LastSyncAt, nowUTC, opts.Trigger) &&
 			g.LastSyncError == "" &&
 			!g.IsExhausted &&
 			g.ActiveNodeID != nil && *g.ActiveNodeID == pinned.node.ID &&
@@ -293,7 +293,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 		}
 
 		desired := []dnsprovider.DesiredRecord{{IP: pinned.ipv4}}
-		synced, syncErr := s.syncGroupDNS(ctx, g, false, desired)
+		synced, syncErr := s.syncGroupDNS(ctx, g, opts.Trigger, false, desired)
 		if syncErr != nil {
 			return s.recordLBError(ctx, g, syncErr.Error(), opts.ForceSync)
 		}
@@ -338,6 +338,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 		}
 
 		if err := s.store.UpdateLBGroupSyncState(ctx, g.ID, store.LBGroupSyncState{
+			Expected:      g,
 			ActiveNodeID:  &toID,
 			ActiveRecords: activeRecs,
 			LastSwitchAt:  lastSwitch,
@@ -379,6 +380,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 				Timestamp:  nowUTC,
 			})
 			if err := s.store.UpdateLBGroupSyncState(ctx, g.ID, store.LBGroupSyncState{
+				Expected:      g,
 				ActiveNodeID:  g.ActiveNodeID,
 				ActiveRecords: g.ActiveRecords,
 				LastSwitchAt:  g.LastSwitchAt,
@@ -390,6 +392,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 			}
 		} else if opts.ForceSync && g.LastSyncError != reason {
 			if err := s.store.UpdateLBGroupSyncState(ctx, g.ID, store.LBGroupSyncState{
+				Expected:      g,
 				ActiveNodeID:  g.ActiveNodeID,
 				ActiveRecords: g.ActiveRecords,
 				LastSwitchAt:  g.LastSwitchAt,
@@ -427,7 +430,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 		target, isFailover, reason = pickRemainingBalanceTarget(g, healthy, memberByID, prevActiveID, nowUTC)
 	}
 
-	alreadySynced := !opts.ForceSync &&
+	alreadySynced := !opts.ForceSync && !needsDNSCheck(g.LastSyncAt, nowUTC, opts.Trigger) &&
 		g.LastSyncError == "" &&
 		!wasExhausted &&
 		g.ActiveNodeID != nil && *g.ActiveNodeID == target.node.ID &&
@@ -437,7 +440,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 		return g, nil
 	}
 
-	synced, syncErr := s.syncGroupDNS(ctx, g, false, []dnsprovider.DesiredRecord{{IP: target.ipv4}})
+	synced, syncErr := s.syncGroupDNS(ctx, g, opts.Trigger, false, []dnsprovider.DesiredRecord{{IP: target.ipv4}})
 	if syncErr != nil {
 		return s.recordLBError(ctx, g, syncErr.Error(), opts.ForceSync)
 	}
@@ -526,6 +529,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 	}
 
 	if err := s.store.UpdateLBGroupSyncState(ctx, g.ID, store.LBGroupSyncState{
+		Expected:      g,
 		ActiveNodeID:  &toID,
 		ActiveRecords: activeRecs,
 		LastSwitchAt:  lastSwitch,
@@ -568,7 +572,7 @@ func (s *Scheduler) evaluateWeightedMulti(
 		})
 	}
 
-	needsSync := opts.ForceSync || g.LastSyncError != "" || wasExhausted || len(g.ActiveRecords) != len(desired)
+	needsSync := opts.ForceSync || needsDNSCheck(g.LastSyncAt, nowUTC, opts.Trigger) || g.LastSyncError != "" || wasExhausted || len(g.ActiveRecords) != len(desired)
 	prevMap := make(map[string]int, len(g.ActiveRecords))
 	for _, r := range g.ActiveRecords {
 		prevMap[r.IP] = r.Weight
@@ -609,7 +613,7 @@ func (s *Scheduler) evaluateWeightedMulti(
 		return g, nil
 	}
 
-	synced, syncErr := s.syncGroupDNS(ctx, g, true, desired)
+	synced, syncErr := s.syncGroupDNS(ctx, g, opts.Trigger, true, desired)
 	if syncErr != nil {
 		return s.recordLBError(ctx, g, syncErr.Error(), opts.ForceSync)
 	}
@@ -701,6 +705,7 @@ func (s *Scheduler) evaluateWeightedMulti(
 	}
 
 	if err := s.store.UpdateLBGroupSyncState(ctx, g.ID, store.LBGroupSyncState{
+		Expected:      g,
 		ActiveNodeID:  &primaryID,
 		ActiveRecords: activeRecs,
 		LastSwitchAt:  lastSwitch,
@@ -816,7 +821,7 @@ func isOverFailoverThreshold(used, budget, pct int64) bool {
 	if budget <= 0 {
 		return false
 	}
-	threshold := (budget / 100) * pct + ((budget % 100) * pct) / 100
+	threshold := (budget/100)*pct + ((budget%100)*pct)/100
 	return used >= threshold
 }
 
@@ -879,6 +884,7 @@ func computeProportionalWeights(eligible []lbMemberState) []int {
 func (s *Scheduler) syncGroupDNS(
 	ctx context.Context,
 	g *store.LBGroup,
+	trigger string,
 	weighted bool,
 	desired []dnsprovider.DesiredRecord,
 ) ([]dnsprovider.SyncedRecord, error) {
@@ -889,7 +895,20 @@ func (s *Scheduler) syncGroupDNS(
 	if err != nil {
 		return nil, err
 	}
-	return prov.SyncARecords(ctx, g.DNSZoneID, g.DNSDomain, g.DNSTTL, weighted, desired)
+	s.checkDNS(dnsTarget{g.ID, true}, trigger)
+	records, err := prov.SyncARecords(ctx, g.DNSZoneID, g.DNSDomain, g.DNSTTL, weighted, desired)
+	if err != nil {
+		return nil, err
+	}
+	if len(records) != len(desired) {
+		return nil, errors.New("云端返回的记录数量不完整")
+	}
+	for i, r := range records {
+		if r.IP != desired[i].IP || (weighted && r.Weight != desired[i].Weight) {
+			return nil, errors.New("云端返回的地址或权重不匹配")
+		}
+	}
+	return records, nil
 }
 
 func (s *Scheduler) recordLBError(ctx context.Context, g *store.LBGroup, errMsg string, forceReturn bool) (*store.LBGroup, error) {
@@ -906,6 +925,7 @@ func (s *Scheduler) recordLBError(ctx context.Context, g *store.LBGroup, errMsg 
 		})
 	}
 	if err := s.store.UpdateLBGroupSyncState(ctx, g.ID, store.LBGroupSyncState{
+		Expected:      g,
 		ActiveNodeID:  g.ActiveNodeID,
 		ActiveRecords: g.ActiveRecords,
 		LastSwitchAt:  g.LastSwitchAt,

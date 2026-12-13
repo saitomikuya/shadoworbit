@@ -573,6 +573,10 @@ func (s *Store) UpdateNodeDDNSSyncState(ctx context.Context, id int64, st NodeDD
 		return fmt.Errorf("%w: invalid node id", ErrInvalidArgument)
 	}
 	now := FormatSQLiteTime(time.Now().UTC())
+	guard := st.Expected
+	if guard == nil {
+		guard = &Node{}
+	}
 	res, err := s.db.ExecContext(ctx, `
 UPDATE nodes SET
     ddns_last_synced_ipv4 = ?,
@@ -580,13 +584,13 @@ UPDATE nodes SET
     ddns_last_sync_at = ?,
     ddns_last_sync_error = ?,
     updated_at = ?
-WHERE id = ?`,
+WHERE id = ? AND (? OR (ddns_zone_id=? AND ddns_domain=? AND ddns_record_type=? AND ddns_ttl=? AND ddns_enabled=?))`,
 		st.LastSyncedIPv4,
 		st.LastSyncedIPv6,
 		formatNullableTime(st.LastSyncAt),
 		st.LastSyncError,
 		now,
-		id,
+		id, st.Expected == nil, guard.DDNSZoneID, guard.DDNSDomain, guard.DDNSRecordType, guard.DDNSTTL, guard.DDNSEnabled,
 	)
 	if err != nil {
 		return mapSQLiteErr(err)

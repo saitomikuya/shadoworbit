@@ -135,9 +135,10 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 		return s.recordNodeDDNSError(ctx, n, fmt.Sprintf("不支持的 DDNS 记录类型: %s", recType), opts.ForceSync)
 	}
 
+	verify := opts.ForceSync || needsDNSCheck(n.DDNSLastSyncAt, s.now(), opts.Trigger)
 	v4Synced := !wantV4 || !validV4 || n.DDNSLastSyncedIPv4 == v4
 	v6Synced := !wantV6 || !validV6 || n.DDNSLastSyncedIPv6 == v6
-	if !opts.ForceSync && n.DDNSLastSyncError == "" && n.DDNSLastSyncAt != nil && v4Synced && v6Synced {
+	if !verify && n.DDNSLastSyncError == "" && n.DDNSLastSyncAt != nil && v4Synced && v6Synced {
 		return n, nil
 	}
 
@@ -152,13 +153,14 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 	}
 
 	nowUTC := s.now().UTC()
+	s.checkDNS(dnsTarget{n.ID, false}, opts.Trigger)
 	nextV4 := n.DDNSLastSyncedIPv4
 	nextV6 := n.DDNSLastSyncedIPv6
 	var syncErrs []string
 	var changes []string
 	anySucceeded := false
 
-	if wantV4 && validV4 && (opts.ForceSync || n.DDNSLastSyncError != "" || n.DDNSLastSyncAt == nil || n.DDNSLastSyncedIPv4 != v4) {
+	if wantV4 && validV4 && (verify || n.DDNSLastSyncError != "" || n.DDNSLastSyncAt == nil || n.DDNSLastSyncedIPv4 != v4) {
 		if _, syncErr := prov.SyncRecords(ctx, n.DDNSZoneID, n.DDNSDomain, "A", ttl, false, []dnsprovider.DesiredRecord{{IP: v4}}); syncErr != nil {
 			syncErrs = append(syncErrs, "A 记录同步失败: "+syncErr.Error())
 		} else {
@@ -170,7 +172,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 		}
 	}
 
-	if wantV6 && validV6 && (opts.ForceSync || n.DDNSLastSyncError != "" || n.DDNSLastSyncAt == nil || n.DDNSLastSyncedIPv6 != v6) {
+	if wantV6 && validV6 && (verify || n.DDNSLastSyncError != "" || n.DDNSLastSyncAt == nil || n.DDNSLastSyncedIPv6 != v6) {
 		if _, syncErr := prov.SyncRecords(ctx, n.DDNSZoneID, n.DDNSDomain, "AAAA", ttl, false, []dnsprovider.DesiredRecord{{IP: v6}}); syncErr != nil {
 			syncErrs = append(syncErrs, "AAAA 记录同步失败: "+syncErr.Error())
 		} else {
@@ -189,6 +191,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 			lastSyncAt = &nowUTC
 		}
 		if updErr := s.store.UpdateNodeDDNSSyncState(ctx, n.ID, store.NodeDDNSSyncState{
+			Expected:       n,
 			LastSyncedIPv4: nextV4,
 			LastSyncedIPv6: nextV6,
 			LastSyncAt:     lastSyncAt,
@@ -221,6 +224,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 	}
 
 	if updErr := s.store.UpdateNodeDDNSSyncState(ctx, n.ID, store.NodeDDNSSyncState{
+		Expected:       n,
 		LastSyncedIPv4: nextV4,
 		LastSyncedIPv6: nextV6,
 		LastSyncAt:     &nowUTC,
@@ -262,6 +266,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 func (s *Scheduler) recordNodeDDNSError(ctx context.Context, n *store.Node, errMsg string, forceReturn bool) (*store.Node, error) {
 	nowUTC := s.now().UTC()
 	if updErr := s.store.UpdateNodeDDNSSyncState(ctx, n.ID, store.NodeDDNSSyncState{
+		Expected:       n,
 		LastSyncedIPv4: n.DDNSLastSyncedIPv4,
 		LastSyncedIPv6: n.DDNSLastSyncedIPv6,
 		LastSyncAt:     n.DDNSLastSyncAt,

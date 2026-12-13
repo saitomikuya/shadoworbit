@@ -360,6 +360,42 @@ CREATE INDEX IF NOT EXISTS cycle_credits_day ON cycle_credits(day);
   reason TEXT NOT NULL,
   mute_alerts INTEGER NOT NULL DEFAULT 0 CHECK(mute_alerts IN(0,1))
  );`},
+	{version: 10, name: "010_dns_history", ddl: `
+CREATE TABLE dns_changes (
+ id INTEGER PRIMARY KEY,
+ scope TEXT NOT NULL CHECK(scope IN ('node','group')),
+ target_id INTEGER NOT NULL,
+ zone TEXT NOT NULL, domain TEXT NOT NULL, kind TEXT NOT NULL,
+ addresses TEXT NOT NULL,
+ changed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX dns_changes_target ON dns_changes(scope,target_id,id DESC);
+CREATE TRIGGER previous_node_dns AFTER UPDATE OF ddns_domain,ddns_zone_id,ddns_record_type ON nodes
+WHEN OLD.ddns_domain<>'' AND
+ (OLD.ddns_domain<>NEW.ddns_domain OR OLD.ddns_zone_id<>NEW.ddns_zone_id OR OLD.ddns_record_type<>NEW.ddns_record_type)
+BEGIN
+ INSERT INTO dns_changes(scope,target_id,zone,domain,kind,addresses)
+ VALUES('node',OLD.id,OLD.ddns_zone_name,OLD.ddns_domain,OLD.ddns_record_type,
+   trim(OLD.ddns_last_synced_ipv4 || ' ' || OLD.ddns_last_synced_ipv6));
+END;
+CREATE TRIGGER previous_group_dns AFTER UPDATE OF dns_domain,dns_zone_id ON lb_groups
+WHEN OLD.dns_domain<>NEW.dns_domain OR OLD.dns_zone_id<>NEW.dns_zone_id
+BEGIN
+ INSERT INTO dns_changes(scope,target_id,zone,domain,kind,addresses)
+ VALUES('group',OLD.id,OLD.dns_zone_name,OLD.dns_domain,'a',
+   coalesce((SELECT group_concat(json_extract(value,'$.ip'),' ') FROM json_each(OLD.active_records_json)),''));
+ UPDATE lb_groups SET active_node_id=NULL, active_records_json='[]',last_sync_at=NULL,
+   last_sync_error='',last_switch_at=NULL,is_exhausted=0 WHERE id=OLD.id;
+END;
+CREATE TRIGGER dns_history_limit AFTER INSERT ON dns_changes
+BEGIN
+ DELETE FROM dns_changes WHERE id IN (SELECT id FROM dns_changes
+  WHERE scope=NEW.scope AND target_id=NEW.target_id ORDER BY id DESC LIMIT -1 OFFSET 5);
+END;
+CREATE TRIGGER clear_node_history AFTER DELETE ON nodes
+BEGIN DELETE FROM dns_changes WHERE scope='node' AND target_id=OLD.id; END;
+CREATE TRIGGER clear_group_history AFTER DELETE ON lb_groups
+BEGIN DELETE FROM dns_changes WHERE scope='group' AND target_id=OLD.id; END;`},
 }
 
 // Migrate applies all pending schema migrations idempotently.

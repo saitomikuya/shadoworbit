@@ -39,6 +39,8 @@ type lbGroupMemberViewDTO struct {
 }
 
 type lbGroupDTO struct {
+	PreviousDNS              []store.PreviousDNS    `json:"previous_dns,omitempty"`
+	DNSProgress              *scheduler.DNSProgress `json:"dns_progress,omitempty"`
 	ID                       int64                  `json:"id"`
 	Name                     string                 `json:"name"`
 	RegionTag                string                 `json:"region_tag"`
@@ -163,9 +165,15 @@ func (s *server) handleListLBGroups(w http.ResponseWriter, r *http.Request, _ *a
 		nodeByID[n.ID] = n
 	}
 
+	previous, err := s.store.ListPreviousDNS(r.Context(), "group")
+	if err != nil {
+		writeError(w, 500, "failed to load previous DNS bindings")
+		return
+	}
 	out := make([]groupSummary, 0, len(groups))
 	for _, g := range groups {
 		out = append(out, summarizeGroup(s.buildLBGroupDTO(g, nodeByID)))
+		out[len(out)-1].PreviousDNS = previous[g.ID]
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -214,6 +222,7 @@ func (s *server) handleCreateLBGroup(w http.ResponseWriter, r *http.Request, _ *
 	if len(affected) > 0 {
 		s.syncNodeIDs(r.Context(), affected)
 	}
+	_ = s.sched.RefreshDNSRouting(r.Context(), true)
 	if _, evalErr := s.sched.EvaluateLBGroup(r.Context(), grp.ID, scheduler.LBEvalOptions{Trigger: "group_create"}); evalErr != nil {
 		s.logger.Warn("evaluate lb group after create failed", "group_id", grp.ID, "err", evalErr)
 	}
@@ -260,6 +269,7 @@ func (s *server) handleUpdateLBGroup(w http.ResponseWriter, r *http.Request, _ *
 	if len(affected) > 0 {
 		s.syncNodeIDs(r.Context(), affected)
 	}
+	_ = s.sched.RefreshDNSRouting(r.Context(), true)
 	if _, evalErr := s.sched.EvaluateLBGroup(r.Context(), grp.ID, scheduler.LBEvalOptions{Trigger: "group_update"}); evalErr != nil {
 		s.logger.Warn("evaluate lb group after update failed", "group_id", grp.ID, "err", evalErr)
 	}
@@ -293,6 +303,7 @@ func (s *server) handleDeleteLBGroup(w http.ResponseWriter, r *http.Request, _ *
 		writeError(w, http.StatusInternalServerError, "failed to delete lb group")
 		return
 	}
+	_ = s.sched.RefreshDNSRouting(r.Context(), true)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -621,6 +632,7 @@ func (s *server) buildLBGroupDTO(g store.LBGroup, nodeByID map[int64]store.Node)
 	}
 
 	return lbGroupDTO{
+		DNSProgress:              s.sched.DNSStatus(g.ID, true),
 		ID:                       g.ID,
 		Name:                     g.Name,
 		RegionTag:                g.RegionTag,

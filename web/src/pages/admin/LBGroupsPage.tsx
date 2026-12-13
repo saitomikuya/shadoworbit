@@ -34,6 +34,7 @@ import type {
 import { GroupGrants } from './NodeGrants';
 import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
+import { DNSStatus } from './DNSStatus';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { CopyButton } from '../../components/CopyButton';
@@ -654,11 +655,12 @@ export function LBGroupsPage() {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                  <span>上次切换: {g.last_switch_at ? formatDateTime(g.last_switch_at) : '—'}</span>
-                  <span>上次同步: {g.last_sync_at ? formatDateTime(g.last_sync_at) : '—'}</span>
+                  <span>上次切换 {g.last_switch_at ? formatDateTime(g.last_switch_at) : '—'}</span>
+                  <span>上次核对成功 {g.last_sync_at ? formatDateTime(g.last_sync_at) : '—'}</span>
                 </div>
               </div>
 
+              <DNSStatus item={g}/>
               {g.last_sync_error && (
                 <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
                   <AlertTriangle className="h-4 w-4 shrink-0" />

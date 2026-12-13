@@ -837,6 +837,10 @@ func (s *Store) UpdateLBGroupSyncState(ctx context.Context, groupID int64, st LB
 	}
 
 	nowStr := FormatSQLiteTime(time.Now().UTC())
+	guard := st.Expected
+	if guard == nil {
+		guard = &LBGroup{}
+	}
 	res, err := s.db.ExecContext(ctx, `
 UPDATE lb_groups SET
     active_node_id = ?,
@@ -846,7 +850,7 @@ UPDATE lb_groups SET
     last_sync_error = ?,
     is_exhausted = ?,
     updated_at = ?
-WHERE id = ?`,
+WHERE id = ? AND (? OR (dns_zone_id=? AND dns_domain=? AND dns_ttl=? AND enabled=? AND strategy=? AND pinned_node_id IS ?))`,
 		activeArg,
 		string(recordsBytes),
 		formatNullableTime(st.LastSwitchAt),
@@ -854,7 +858,7 @@ WHERE id = ?`,
 		st.LastSyncError,
 		boolToInt(st.IsExhausted),
 		nowStr,
-		groupID,
+		groupID, st.Expected == nil, guard.DNSZoneID, guard.DNSDomain, guard.DNSTTL, guard.Enabled, guard.Strategy, guard.PinnedNodeID,
 	)
 	if err != nil {
 		return mapSQLiteErr(err)

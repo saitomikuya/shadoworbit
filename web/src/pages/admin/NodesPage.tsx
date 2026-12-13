@@ -44,6 +44,7 @@ import type {
   TrafficCountMode,
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
+import { DNSStatus } from './DNSStatus';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { NodeSummary, NodeToolbar, synced, useNodeList } from './NodeList';
@@ -1394,6 +1395,7 @@ export function NodesPage() {
                         </div>
                       )}
 
+                      <DNSStatus item={node}/>
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         {node.snell_config.enabled && <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />}
                         {node.ss_config.enabled && <HealthPill label="sing-box" healthy={node.core_b_healthy} />}
