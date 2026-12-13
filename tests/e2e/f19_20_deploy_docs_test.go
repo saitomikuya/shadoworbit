@@ -3,9 +3,11 @@
 package e2e_test
 
 import (
+	"go/version"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -293,7 +295,7 @@ func TestF19_Tier1_DockerfileAgentMultiArchTiniAnd3Kernels(t *testing.T) {
 	lower := strings.ToLower(f19_stripDockerfileComments(df))
 
 	for _, req := range []string{
-		"golang", "1.26", "cgo_enabled=0", "./cmd/agent",
+		"golang", "1.26.12", "cgo_enabled=0", "./cmd/agent",
 		"tini", "ca-certificates",
 		"snell-server", "shadow-tls", "sing-box",
 		"/var/lib/node-agent",
@@ -621,8 +623,12 @@ func TestF20_Tier1_WorkflowRunsGoVetGoTestRaceAndWebBuild(t *testing.T) {
 		}
 	}
 	combined := all.String()
-	if !strings.Contains(combined, "1.26.12") {
-		t.Fatalf("GitHub Actions workflows missing Go 1.26.12 version")
+	// A bootstrap Go installation may use the module's automatic toolchain
+	// switch. Check the actual test binary as well as the declared minimum.
+	if !strings.Contains(combined, "actions/setup-go@") ||
+		!strings.Contains(f19_readRepoFile(t, "go.mod"), "\ngo 1.26.12\n") ||
+		version.Compare(runtime.Version(), "go1.26.12") < 0 {
+		t.Fatalf("expected Go >= 1.26.12 in CI, running %s", runtime.Version())
 	}
 	if !hasGoVet {
 		t.Fatalf("GitHub Actions workflows missing `go vet ./...` step")
@@ -632,6 +638,35 @@ func TestF20_Tier1_WorkflowRunsGoVetGoTestRaceAndWebBuild(t *testing.T) {
 	}
 	if !hasWebBuild {
 		t.Fatalf("GitHub Actions workflows missing `npm run build` (or `vite build`) step")
+	}
+}
+
+func TestF20_RegistryReleaseTemplate(t *testing.T) {
+	raw := f19_readRepoFile(t, "deploy/ci-release.yml")
+	var doc f20_workflowDoc
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"test", "e2e", "stage", "smoke", "promote"} {
+		if len(doc.Jobs[name].Steps) == 0 {
+			t.Fatalf("missing release job %s", name)
+		}
+	}
+	for _, name := range []string{"test", "e2e"} {
+		var pinned bool
+		for _, step := range doc.Jobs[name].Steps {
+			if strings.HasPrefix(step.Uses, "actions/setup-go@") && step.With["go-version"] == "1.26.12" {
+				pinned = true
+			}
+		}
+		if !pinned {
+			t.Fatalf("job %s must pin Go 1.26.12", name)
+		}
+	}
+	for _, want := range []string{"secrets.DOCKERHUB_TOKEN", "linux/amd64,linux/arm64", "needs: [stage, smoke]", "release.py promote"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("release template missing %s", want)
+		}
 	}
 }
 

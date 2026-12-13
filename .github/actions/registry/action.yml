@@ -1,0 +1,50 @@
+name: Sign in to release registries
+description: Install the pinned manifest tool and use job-scoped registry credentials.
+inputs:
+  gh_token:
+    required: true
+    description: GitHub packages token
+  hub_token:
+    required: false
+    description: Docker Hub token for stable tags
+    default: ''
+  hub_user:
+    required: true
+    description: Docker Hub namespace
+outputs:
+  hub:
+    description: Whether to include Docker Hub in this release
+    value: ${{ steps.target.outputs.hub }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: '1.26.12'
+        cache: false
+    - shell: bash
+      run: go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.gh_token }}
+    - id: target
+      shell: bash
+      env:
+        HAS_HUB_TOKEN: ${{ inputs.hub_token != '' }}
+      run: |
+        if [[ "$GITHUB_REF" == refs/tags/v* && "$HAS_HUB_TOKEN" == true ]]; then
+          echo 'hub=true' >> "$GITHUB_OUTPUT"
+        else
+          echo 'hub=false' >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo '::warning::Docker Hub was omitted because DOCKERHUB_TOKEN is not set'
+          fi
+        fi
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      if: steps.target.outputs.hub == 'true'
+      with:
+        registry: docker.io
+        username: ${{ inputs.hub_user }}
+        password: ${{ inputs.hub_token }}
