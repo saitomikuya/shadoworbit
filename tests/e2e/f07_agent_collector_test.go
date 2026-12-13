@@ -405,12 +405,31 @@ func TestF07_Tier1_SingBoxGRPCUserStatsCollection(t *testing.T) {
 		t.Fatalf("expected user IDs alice=101 bob=102, got %+v", idMap)
 	}
 
-	// Verify mock stats.json was reset by QueryStats(reset: true)
-	for _, st := range kernels.ReadStats() {
-		if st.Value != 0 {
-			t.Fatalf("expected mock stats reset to 0, got %+v", st)
-		}
+	// The collector must not clear counters before its WAL is durable. Verify
+	// the next cumulative sample contributes only the difference, even when
+	// other users' counters are unchanged.
+	stats := kernels.ReadStats()
+	if len(stats) != 4 || stats[0].Value != 1500 {
+		t.Fatalf("source counters changed: %+v", stats)
 	}
+	mark = srv.MetricsLen()
+	stats[0].Value += 250
+	kernels.SetStats(stats)
+	dl = time.Now().Add(25 * time.Second)
+	for time.Now().Before(dl) {
+		for _, m := range srv.MetricsSince(mark) {
+			if len(m.UserDeltas) == 0 {
+				continue
+			}
+			u := m.UserDeltas[0]
+			if len(m.UserDeltas) != 1 || u.UserID != 101 || u.UpBytes != 250 || u.DownBytes != 0 {
+				t.Fatalf("expected only incremental bytes for alice: %+v", m.UserDeltas)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("second sample never delivered")
 }
 
 func TestF07_Tier1_WALPersistenceDuringDisconnectAndFlush(t *testing.T) {

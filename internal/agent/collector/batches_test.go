@@ -110,3 +110,32 @@ func TestFinalSampleBeforeProcessChangeAndWALFailure(t *testing.T) {
 		}
 	}
 }
+func TestPromotionOfUnsentLegacyInterval(t *testing.T) {
+	c, err := New(Options{DataDir: t.TempDir(), MinuteBuckets: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	if err := c.addNICDelta(11, 22); err != nil {
+		t.Fatal(err)
+	}
+	stage := func(ack bool) (protocol.AgentMetrics, func() error) {
+		m, retire, err := c.StageBatch(t.Context(), protocol.AgentHealth{}, ack)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m, retire
+	}
+	_, stale := stage(false)
+	first, retire := stage(true)
+	if err := stale(); err != nil {
+		t.Fatal(err)
+	}
+	replay, _ := stage(true)
+	if first.BatchSequence != 1 || replay.BatchEpoch != first.BatchEpoch || replay.NicRxDelta != 11 {
+		t.Fatalf("lost legacy interval %+v", replay)
+	}
+	if err := retire(); err != nil {
+		t.Fatal(err)
+	}
+}

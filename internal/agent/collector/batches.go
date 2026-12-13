@@ -97,7 +97,8 @@ func (c *Collector) StageBatch(ctx context.Context, health protocol.AgentHealth,
 	}
 	if !c.wal.InFlight || (reliable && !c.wal.RequiresAck) {
 		next := c.wal.clone()
-		if next.Epoch == "" {
+		if next.Epoch == "" || next.InFlight {
+			next.Sequence = 0
 			var id [16]byte
 			if _, err := rand.Read(id[:]); err != nil {
 				return m, nil, err
@@ -112,7 +113,7 @@ func (c *Collector) StageBatch(ctx context.Context, health protocol.AgentHealth,
 		}
 	}
 	b := c.wal.Windows[0]
-	seq := c.wal.Sequence
+	seq, epoch := c.wal.Sequence, c.wal.Epoch
 	if reliable {
 		m.BatchEpoch = c.wal.Epoch
 		m.BatchSequence = seq
@@ -130,7 +131,7 @@ func (c *Collector) StageBatch(ctx context.Context, health protocol.AgentHealth,
 	return m, func() error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if !c.wal.InFlight || c.wal.Sequence != seq {
+		if !c.wal.InFlight || c.wal.Sequence != seq || c.wal.Epoch != epoch {
 			return nil
 		}
 		next := c.wal.clone()
