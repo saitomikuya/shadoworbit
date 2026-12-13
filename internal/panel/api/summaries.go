@@ -1,6 +1,15 @@
 package api
 
-import "snell-panel/internal/protocol"
+import (
+	"context"
+	"net/http"
+	"snell-panel/internal/panel/auth"
+	"snell-panel/internal/panel/scheduler"
+	"snell-panel/internal/panel/store"
+	"snell-panel/internal/panel/sub"
+	"snell-panel/internal/protocol"
+	"time"
+)
 
 // List-specific allowlists keep the wire format used to configure agents
 // intact. No protocol credential or embedded user is copied to a preview.
@@ -50,4 +59,100 @@ type groupSummary struct {
 
 func summarizeGroup(v lbGroupDTO) groupSummary {
 	return groupSummary{lbGroupDTO: v, SnellConfig: previewSnellConfig(v.SnellConfig), SSConfig: previewSSConfig(v.SSConfig)}
+}
+
+type userSummary struct {
+	userDTO
+	Usable     bool     `json:"usable"`
+	Reasons    []string `json:"reasons"`
+	NextReset  string   `json:"next_reset,omitempty"`
+	RouteCount int      `json:"route_count"`
+}
+
+func (s *server) listUserSummaries(ctx context.Context, nodes []store.Node, now time.Time) ([]userSummary, error) {
+	users, err := s.store.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	access, err := s.store.ListAllUserNodeAccess(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := s.store.ListLBGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]store.Node, len(nodes))
+	for _, node := range nodes {
+		byID[node.ID] = node
+	}
+	out := make([]userSummary, 0, len(users))
+	for _, u := range users {
+		ids := access[u.ID]
+		summary := userSummary{Reasons: u.AccessRestrictions(now), RouteCount: sub.EntryCount(byID, ids, groups, &u)}
+		if summary.RouteCount == 0 {
+			summary.Reasons = append(summary.Reasons, "no_entry")
+		}
+		summary.Usable = len(summary.Reasons) == 0
+		if summary.Reasons == nil {
+			summary.Reasons = []string{}
+		}
+		if next := scheduler.NextBoundary(now, u.BillingResetDay); !next.IsZero() {
+			summary.NextReset = next.Format(time.DateOnly)
+		}
+		u.SubToken, u.SSUPSK16, u.SSUPSK32, u.STLSPassword = "", "", "", ""
+		summary.userDTO = toUserDTO(u, ids)
+		out = append(out, summary)
+	}
+	return out, nil
+}
+
+type overviewNode struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Region   string `json:"region_tag"`
+	Arch     string `json:"agent_arch"`
+	Status   string `json:"status"`
+	Enabled  bool   `json:"enabled"`
+	Snell    bool   `json:"snell_enabled"`
+	SS       bool   `json:"ss_enabled"`
+	CoreA    bool   `json:"core_a_healthy"`
+	CoreB    bool   `json:"core_b_healthy"`
+	RX       uint64 `json:"rx_bps"`
+	TX       uint64 `json:"tx_bps"`
+	CycleRX  int64  `json:"cycle_rx_bytes"`
+	CycleTX  int64  `json:"cycle_tx_bytes"`
+	Revision int64  `json:"config_revision"`
+	Reported int64  `json:"reported_config_revision"`
+}
+
+func (s *server) handleOverview(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	ctx := r.Context()
+	nodes, err := s.store.ListNodes(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read dashboard")
+		return
+	}
+	summaries := make([]overviewNode, 0, len(nodes))
+	for _, n := range nodes {
+		v := s.toNodeDTO(n, "")
+		summaries = append(summaries, overviewNode{ID: v.ID, Name: v.Name, Region: v.RegionTag, Arch: v.AgentArch, Status: v.Status, Enabled: v.Enabled, Snell: v.SnellConfig.Enabled, SS: v.SSConfig.Enabled, CoreA: v.CoreAHealthy, CoreB: v.CoreBHealthy, RX: v.RxBPS, TX: v.TxBPS, CycleRX: v.CycleRxBytes, CycleTX: v.CycleTxBytes, Revision: v.ConfigRevision, Reported: v.ReportedConfigRevision})
+	}
+	result := map[string]any{"nodes": summaries, "database": s.store.DBTimings()}
+	if users, err := s.listUserSummaries(ctx, nodes, time.Now()); err == nil {
+		usable := 0
+		var used uint64
+		for _, u := range users {
+			if u.Usable {
+				usable++
+			}
+			used += uint64(u.UsedUpBytes) + uint64(u.UsedDownBytes)
+		}
+		result["users"] = map[string]any{"total": len(users), "usable": usable, "used_bytes": used}
+	}
+	var total, enabled int
+	if err := s.store.DB().QueryRowContext(ctx, "SELECT COUNT(*),COALESCE(SUM(enabled),0) FROM webhook_channels").Scan(&total, &enabled); err == nil {
+		result["webhooks"] = map[string]int{"total": total, "enabled": enabled}
+	}
+	writeJSON(w, http.StatusOK, result)
 }

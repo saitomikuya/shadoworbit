@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   CheckSquare,
@@ -264,6 +264,19 @@ function ClusterNodeAccessPicker({
   );
 }
 
+function UserAvailability({ user }: {user: UserDTO}) {
+  const labels = { disabled: '已停用', expired: '已过期', quota: '配额耗尽', no_entry: '无可用入口' };
+  return (
+    <div className="flex flex-wrap gap-1">
+      {user.usable ? (
+        <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">可用</span>
+      ) : user.reasons?.map(code => (
+        <span key={code} className="whitespace-nowrap rounded-full bg-rose-100 px-2.5 py-1 text-xs font-medium text-rose-800 dark:bg-rose-950 dark:text-rose-300">{labels[code]}</span>
+      )) ?? '暂未获取'}
+    </div>
+  );
+}
+
 export function UsersPage() {
   const toast = useToast();
   const { fetchDetail, cancel: cancelDetail } = usePrivateDetail();
@@ -383,30 +396,38 @@ export function UsersPage() {
   >(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  const activeLoad = useRef<AbortController>();
   const load = useCallback(async () => {
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    const {signal} = controller;
+    activeLoad.current = controller;
     setLoading(true);
     try {
       const [uList, nList, gList, tList, adminTraf] = await Promise.all([
-        api.listUsers(),
-        api.listNodes(),
-        api.listLBGroups(),
-        api.listTemplates(),
-        api.getAdminTraffic(),
+        api.listUsers(signal),
+        api.listNodes(signal),
+        api.listLBGroups(signal),
+        api.listTemplateChoices(signal).catch(() => null),
+        api.getAdminTraffic(signal).catch(() => null),
       ]);
+      if (signal.aborted) return;
       setUsers(uList);
       setNodes(nList);
       setLbGroups(gList);
-      setTemplates(tList);
+      if (tList) setTemplates(tList);
+      if (!adminTraf || !tList) toast.info('部分统计或模板暂时无法读取');
       setAdminTraffic(adminTraf);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '加载用户数据失败');
+      if (!signal.aborted) toast.error(err instanceof ApiError ? err.message : '加载用户数据失败');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
     void load();
+    return () => activeLoad.current?.abort();
   }, [load]);
 
   const showUser = async (id: number, display: (user: UserDTO) => void) => {
@@ -711,7 +732,7 @@ export function UsersPage() {
               className="inline-flex items-center gap-1.5 font-mono text-indigo-600 underline decoration-dotted underline-offset-4 dark:text-indigo-400"
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              <span>{formatBytes(adminUsedBytes)} / 不限</span>
+              <span>{adminTraffic ? formatBytes(adminUsedBytes) : '暂未获取'} / 不限</span>
             </button>
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
               Snell 节点 {snellNodesCount} / {nodes.length}
@@ -759,7 +780,6 @@ export function UsersPage() {
               u.traffic_quota_bytes > 0
                 ? Math.min(100, (used / u.traffic_quota_bytes) * 100)
                 : 0;
-            const expired = u.expire_at ? new Date(u.expire_at).getTime() <= Date.now() : false;
             const authorizedSSNodeIds = (u.node_ids || []).filter((id) => ssEnabledNodeIdSet.has(id));
             const accessSummary = summarizeUserAccess(authorizedSSNodeIds);
             return (
@@ -771,23 +791,11 @@ export function UsersPage() {
                       <span className="font-mono text-[11px] text-slate-400">#{u.id}</span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {u.billing_reset_day === 0 ? '不自动重置' : `每月 ${u.billing_reset_day} 日重置`} ·{' '}
+                      {u.next_reset ? `下次重置 ${u.next_reset}` : '不自动重置'} ·{' '}
                       {u.expire_at ? `到期 ${formatDateTime(u.expire_at)}` : '永不过期'}
                     </div>
                   </div>
-                  {!u.enabled ? (
-                    <span className="inline-flex whitespace-nowrap rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-400">
-                      已禁用
-                    </span>
-                  ) : expired ? (
-                    <span className="inline-flex whitespace-nowrap rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
-                      已过期
-                    </span>
-                  ) : (
-                    <span className="inline-flex whitespace-nowrap rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
-                      正常
-                    </span>
-                  )}
+                  <UserAvailability user={u} />
                 </div>
 
                 <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
@@ -924,7 +932,7 @@ export function UsersPage() {
                   >
                     <div className="inline-flex items-center gap-1.5 underline decoration-dotted underline-offset-4">
                       <BarChart3 className="h-3.5 w-3.5 text-indigo-500 opacity-75 group-hover:opacity-100" />
-                      <span>{formatBytes(adminUsedBytes)} / 不限</span>
+                      <span>{adminTraffic ? formatBytes(adminUsedBytes) : '暂未获取'} / 不限</span>
                     </div>
                   </button>
                 </td>
@@ -975,7 +983,6 @@ export function UsersPage() {
                     u.traffic_quota_bytes > 0
                       ? Math.min(100, (used / u.traffic_quota_bytes) * 100)
                       : 0;
-                  const expired = u.expire_at ? new Date(u.expire_at).getTime() <= Date.now() : false;
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                       <td className="px-3 py-3">
@@ -983,19 +990,7 @@ export function UsersPage() {
                         <div className="font-mono text-[11px] text-slate-400">#{u.id}</div>
                       </td>
                       <td className="px-3 py-3">
-                        {!u.enabled ? (
-                          <span className="inline-flex whitespace-nowrap rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-400">
-                            已禁用
-                          </span>
-                        ) : expired ? (
-                          <span className="inline-flex whitespace-nowrap rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
-                            已过期
-                          </span>
-                        ) : (
-                          <span className="inline-flex whitespace-nowrap rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
-                            正常
-                          </span>
-                        )}
+                        <UserAvailability user={u} />
                       </td>
                       <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
                         <button
@@ -1022,7 +1017,7 @@ export function UsersPage() {
                         </button>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-xs">
-                        {u.billing_reset_day === 0 ? '不自动重置' : `每月 ${u.billing_reset_day} 日`}
+                        {u.next_reset ? `下次重置 ${u.next_reset}` : '不自动重置'}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
                         {u.expire_at ? formatDateTime(u.expire_at) : '永不过期'}
@@ -1269,7 +1264,7 @@ export function UsersPage() {
             <div>
               <span className="text-slate-400">管理员 Snell 累计流量</span>
               <p className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
-                {formatBytes(adminUsedBytes)}
+                {adminTraffic ? formatBytes(adminUsedBytes) : '暂未获取'}
               </p>
             </div>
             <div>

@@ -119,21 +119,15 @@ func toUserDTO(u store.User, nodeIDs []int64) userDTO {
 }
 
 func (s *server) handleListUsers(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
-	users, err := s.store.ListUsers(r.Context())
+	nodes, err := s.store.ListNodes(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list users")
+		writeError(w, 500, "failed to read node availability")
 		return
 	}
-	accessMap, err := s.store.ListAllUserNodeAccess(r.Context())
+	out, err := s.listUserSummaries(r.Context(), nodes, time.Now())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list user node access")
+		writeError(w, 500, "failed to list user availability")
 		return
-	}
-
-	out := make([]userDTO, 0, len(users))
-	for _, u := range users {
-		u.SubToken, u.SSUPSK16, u.SSUPSK32, u.STLSPassword = "", "", "", ""
-		out = append(out, toUserDTO(u, accessMap[u.ID]))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

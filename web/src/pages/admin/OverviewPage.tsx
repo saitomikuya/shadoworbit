@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -11,52 +11,55 @@ import {
   Users,
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import type { NodeDTO, UserDTO, WebhookChannel } from '../../types/api';
+import type { Overview } from '../../types/api';
 import { NodeStatusBadge, HealthPill } from '../../components/Badge';
 import { AutoRefreshControl } from '../../components/AutoRefreshControl';
 import { formatBytes, formatSpeed } from '../../utils/format';
 
 export function OverviewPage() {
-  const [nodes, setNodes] = useState<NodeDTO[]>([]);
-  const [users, setUsers] = useState<UserDTO[]>([]);
-  const [webhooks, setWebhooks] = useState<WebhookChannel[]>([]);
+  const [overview, setOverview] = useState<Overview>();
+  const nodes = overview?.nodes ?? [];
+  const current = useRef<AbortController>();
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (silent = false) => {
+    if (silent && current.current) return;
+    current.current?.abort();
+    const controller = new AbortController();
+    current.current = controller;
     if (!silent) setLoading(true);
     try {
-      const [n, u, w] = await Promise.all([
-        api.listNodes(),
-        api.listUsers(),
-        api.listWebhooks(),
-      ]);
-      setNodes(n);
-      setUsers(u);
-      setWebhooks(w);
-      setError(null);
+      const data = await api.getOverview(controller.signal);
+      if (controller.signal.aborted) return;
+      setOverview(data);
+      setError(data.users && data.webhooks ? null : '部分统计暂不可用，节点状态已更新');
       setLastUpdated(new Date());
     } catch (err) {
-      if (!silent) {
-        setError(err instanceof ApiError ? err.message : '加载概览失败');
+      if (!controller.signal.aborted) {
+        setError(err instanceof ApiError ? err.message : '加载失败，请检查连接。上次成功的数据会保留。');
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (controller === current.current) {
+        current.current = undefined;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void load();
+    return () => current.current?.abort();
   }, [load]);
 
   const onlineCount = nodes.filter((n) => n.status === 'online').length;
   const pausedCount = nodes.filter((n) => n.status === 'traffic_paused').length;
   const offlineCount = nodes.filter((n) => n.status === 'offline').length;
-  const activeUsers = users.filter((u) => u.enabled).length;
+  const activeUsers = overview?.users?.usable ?? '—';
   const rxTotal = nodes.reduce((s, n) => s + (n.rx_bps || 0), 0);
   const txTotal = nodes.reduce((s, n) => s + (n.tx_bps || 0), 0);
-  const enabledHooks = webhooks.filter((w) => w.enabled).length;
+  const enabledHooks = overview?.webhooks?.enabled ?? '—';
 
   return (
     <div className="space-y-6">
@@ -101,11 +104,11 @@ export function OverviewPage() {
             <Users className="h-4 w-4 shrink-0 text-emerald-500" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-            {activeUsers} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {users.length} 启用</span>
+            {activeUsers} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {overview?.users?.total ?? '—'} 可用</span>
           </p>
           <p className="mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             累计已用：{' '}
-            {formatBytes(users.reduce((s, u) => s + u.used_up_bytes + u.used_down_bytes, 0))}
+            {overview?.users ? formatBytes(overview.users.used_bytes) : '暂未获取'}
           </p>
         </div>
 
@@ -130,7 +133,7 @@ export function OverviewPage() {
             <Bell className="h-4 w-4 shrink-0 text-amber-500" />
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-            {enabledHooks} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {webhooks.length} 启用</span>
+            {enabledHooks} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {overview?.webhooks?.total ?? '—'} 启用</span>
           </p>
           <Link
             to="/admin/settings?tab=webhooks"
@@ -200,14 +203,13 @@ export function OverviewPage() {
                   </div>
                   <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                     <div>
-                      {n.public_ip || '—'} {n.agent_arch ? `(${n.agent_arch})` : ''}
+                      {n.region_tag || '未分区'} {n.agent_arch ? `(${n.agent_arch})` : ''}
                     </div>
-                    {n.public_ipv6 && <div className="mt-0.5 break-all">IPv6: {n.public_ipv6}</div>}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-wrap gap-1.5">
-                      <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />
-                      <HealthPill label="sing-box" healthy={n.core_b_healthy} />
+                      {n.enabled && n.snell_enabled && <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />}
+                      {n.enabled && n.ss_enabled && <HealthPill label="sing-box" healthy={n.core_b_healthy} />}
                     </div>
                     <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
                       ↓ {formatBytes(n.cycle_rx_bytes)} / ↑ {formatBytes(n.cycle_tx_bytes)}
@@ -225,7 +227,7 @@ export function OverviewPage() {
             <thead className="bg-slate-50 text-left text-xs font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-3">节点名称</th>
-                <th className="px-4 py-3">IP / 架构</th>
+                <th className="px-4 py-3">地区 / 架构</th>
                 <th className="px-4 py-3">状态</th>
                 <th className="px-4 py-3">代理核心</th>
                 <th className="px-4 py-3">周期入站 / 出站</th>
@@ -254,21 +256,16 @@ export function OverviewPage() {
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400">
                         <div>
-                          {n.public_ip || '—'} {n.agent_arch ? `(${n.agent_arch})` : ''}
+                          {n.region_tag || '未分区'} {n.agent_arch ? `(${n.agent_arch})` : ''}
                         </div>
-                        {n.public_ipv6 && (
-                          <div className="mt-0.5 break-all text-[11px] text-slate-400 dark:text-slate-500">
-                            IPv6: {n.public_ipv6}
-                          </div>
-                        )}
                       </td>
                       <td className="px-4 py-3">
                         <NodeStatusBadge status={n.status} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1.5">
-                          <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />
-                          <HealthPill label="sing-box" healthy={n.core_b_healthy} />
+                          {n.enabled && n.snell_enabled && <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />}
+                          {n.enabled && n.ss_enabled && <HealthPill label="sing-box" healthy={n.core_b_healthy} />}
                         </div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs">

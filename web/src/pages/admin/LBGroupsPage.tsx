@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -198,26 +198,34 @@ export function LBGroupsPage() {
     }
   }, []);
 
+  const activeLoad = useRef<AbortController>();
   const load = useCallback(async () => {
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    const {signal} = controller;
+    activeLoad.current = controller;
     setLoading(true);
     try {
       const [gList, nList, dList] = await Promise.all([
-        api.listLBGroups(),
-        api.listNodes(),
-        api.listDnsRules(),
+        api.listLBGroups(signal),
+        api.listNodes(signal),
+        api.listDnsRules(signal).catch(() => null),
       ]);
+      if (signal.aborted) return;
       setGroups(gList);
       setNodes(nList);
-      setDnsGroups(dList);
+      if (dList) setDnsGroups(dList);
+      else toast.info('DNS 规则暂时无法获取');
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '加载负载均衡分组失败');
+      if (!signal.aborted) toast.error(err instanceof ApiError ? err.message : '加载负载均衡分组失败');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
     void load();
+    return () => activeLoad.current?.abort();
   }, [load]);
   useEffect(() => {
     if (!editOpen) {

@@ -785,3 +785,27 @@ func TestTier5_RunBillingResets_UnpausesNodeEmitsResolvedAndSyncsWS(t *testing.T
 		t.Fatalf("expected pushed syncPayload Snell & SS re-enabled after reset unpause, got snell=%v ss=%v", syncPayload.Snell.Enabled, syncPayload.SS.Enabled)
 	}
 }
+
+func TestNextBoundary(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		now  string
+		day  int
+		want string
+	}{
+		{"2024-02-01", 31, "2024-02-29"}, {"2025-02-01", 30, "2025-02-28"},
+		{"2024-12-31", 31, "2025-01-31"}, {"2026-03-07", 9, "2026-03-09"},
+	} {
+		now, _ := time.ParseInLocation(time.DateOnly, tc.now, loc)
+		next := scheduler.NextBoundary(now, tc.day)
+		if next.Format(time.DateOnly) != tc.want || next.Hour() != 0 {
+			t.Errorf("%+v got %s", tc, next)
+		}
+	}
+	if !scheduler.NextBoundary(time.Now(), 0).IsZero() {
+		t.Error("disabled user reset")
+	}
+}

@@ -118,6 +118,8 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /s/u/{token}", s.handleUserSub)
 	mux.HandleFunc("GET /s/u/{token}/{filename}", s.handleUserSub)
 
+	mux.HandleFunc("GET /api/v1/admin/overview", s.requireAdminJWT(s.handleOverview))
+
 	// Admin Nodes
 	mux.HandleFunc("GET /api/v1/admin/nodes", s.requireAdminJWT(s.handleListNodes))
 	mux.HandleFunc("POST /api/v1/admin/nodes", s.requireAdminJWT(s.handleCreateNode))

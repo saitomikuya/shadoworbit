@@ -205,6 +205,11 @@ func (s *server) handleListTemplates(w http.ResponseWriter, r *http.Request, _ *
 	if tpls == nil {
 		tpls = []store.SubTemplate{}
 	}
+	if r.URL.Query().Get("summary") == "true" {
+		for i := range tpls {
+			tpls[i].Content = ""
+		}
+	}
 	writeJSON(w, http.StatusOK, tpls)
 }
 

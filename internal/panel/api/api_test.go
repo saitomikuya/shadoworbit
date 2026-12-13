@@ -2916,3 +2916,75 @@ func TestServiceDraftAndRequiredFields(t *testing.T) {
 		t.Fatalf("completed draft: %d", st)
 	}
 }
+
+func TestAccessReasonsAgreeWithCompilerAndSubscription(t *testing.T) {
+	e := newTestEnv(t, nil, "")
+	ctx := t.Context()
+	key := "AAAAAAAAAAAAAAAAAAAAAA=="
+	n := store.Node{Name: "route", PublicIP: "192.0.2.1", TokenHash: "fake", Enabled: true, SSConfig: protocol.SSConfig{
+		Enabled: true, TCPPort: 5011, UDPPort: 5011, Cipher: protocol.CipherAES128GCM, IPSK: key, STLSSNI: "example.invalid",
+	}}
+	if err := e.store.CreateNode(ctx, &n); err != nil {
+		t.Fatal(err)
+	}
+	u := store.User{Username: "fixture", Enabled: true, SubToken: "synthetic-user-token", SSUPSK16: key, SSUPSK32: "unused", STLSPassword: "test", TrafficQuotaBytes: 100, BillingResetDay: 31}
+	if _, err := e.store.CreateUserWithNodes(ctx, &u, []int64{n.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(reasons string) {
+		t.Helper()
+		st, _, body := e.do("GET", "/api/v1/admin/users", e.jwt, nil)
+		var rows []struct {
+			Usable    bool     `json:"usable"`
+			Reasons   []string `json:"reasons"`
+			NextReset string   `json:"next_reset"`
+		}
+		if st != 200 || json.Unmarshal(body, &rows) != nil || len(rows) != 1 || strings.Join(rows[0].Reasons, ",") != reasons || rows[0].NextReset == "" || rows[0].Usable != (reasons == "") {
+			t.Fatalf("status mismatch: %d %+v", st, rows)
+		}
+		cfg, err := e.hub.BuildConfigSync(ctx, n.ID)
+		if err != nil || (len(cfg.SS.Users) == 1) != (reasons == "") {
+			t.Fatalf("config mismatch %v", err)
+		}
+		st, _, payload := e.do("GET", "/s/u/"+u.SubToken+"?target=mihomo", "", nil)
+		if (st == 200 && bytes.Contains(payload, []byte(n.PublicIP))) != (reasons == "") {
+			t.Fatalf("subscription mismatch %d", st)
+		}
+		st, _, dashboard := e.do("GET", "/api/v1/admin/overview", e.jwt, nil)
+		var v struct{ Users struct{ Usable int } }
+		if st != 200 || json.Unmarshal(dashboard, &v) != nil || (v.Users.Usable == 1) != (reasons == "") {
+			t.Fatalf("overview mismatch %d", st)
+		}
+		for _, secret := range []string{n.PublicIP, u.SubToken, key, "ss_config", "snell_config", u.Username} {
+			if bytes.Contains(dashboard, []byte(secret)) {
+				t.Fatal("overview exposed details")
+			}
+		}
+	}
+	check("")
+	if _, err := e.store.AddUserTrafficDelta(ctx, u.ID, 55, 45); err != nil {
+		t.Fatal(err)
+	}
+	check("quota")
+	u.Enabled = false
+	expired := time.Now().Add(-time.Minute)
+	u.ExpireAt = &expired
+	if err := e.store.UpdateUser(ctx, &u); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled,expired,quota")
+	if err := e.store.ResetUserTraffic(ctx, u.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled,expired")
+	u.Enabled = true
+	u.ExpireAt = nil
+	if err := e.store.UpdateUser(ctx, &u); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if err := e.store.SetUserNodes(ctx, u.ID, []int64{}); err != nil {
+		t.Fatal(err)
+	}
+	check("no_entry")
+}

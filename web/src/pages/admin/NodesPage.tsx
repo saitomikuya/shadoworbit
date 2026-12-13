@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDown,
@@ -239,29 +239,42 @@ export function NodesPage() {
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const load = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        const [nList, gList, lbList] = await Promise.all([
-          api.listNodes(),
-          api.listDnsRules(),
-          api.listLBGroups(),
-        ]);
-        setNodes(nList);
-        setDnsGroups(gList);
-        setLbGroups(lbList);
-        setLastUpdated(new Date());
-      } catch (err) {
-        if (!silent) {
-          toast.error(err instanceof ApiError ? err.message : '加载节点列表失败');
-        }
-      } finally {
-        if (!silent) setLoading(false);
+  const activeLoad = useRef<AbortController>();
+  const rulesLoaded = useRef(0);
+  const load = useCallback(async (silent = false) => {
+    if (silent && activeLoad.current) return;
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    activeLoad.current = controller;
+    const {signal} = controller;
+    if (!silent) setLoading(true);
+    try {
+      const [main, rules, groups] = await Promise.allSettled([
+        api.listNodes(signal),
+        !silent || Date.now() - rulesLoaded.current > 60_000 ? api.listDnsRules(signal) : null,
+        api.listLBGroups(signal),
+      ]);
+      if (signal.aborted) return;
+      if (main.status === 'rejected') throw main.reason;
+      setNodes(main.value);
+      if (rules.status === 'fulfilled' && rules.value) {
+        setDnsGroups(rules.value);
+        rulesLoaded.current = Date.now();
       }
-    },
-    [toast]
-  );
+      if (groups.status === 'fulfilled') setLbGroups(groups.value);
+      if (!silent && (groups.status === 'rejected' || rules.status === 'rejected')) {
+        toast.info('部分分组或规则暂时无法获取，节点状态已更新');
+      }
+      setLastUpdated(new Date());
+    } catch (err) {
+      if (!silent && !signal.aborted) toast.error(err instanceof ApiError ? err.message : '加载节点列表失败');
+    } finally {
+      if (activeLoad.current === controller) {
+        setLoading(false);
+        activeLoad.current = undefined;
+      }
+    }
+  }, [toast]);
 
   const loadZones = useCallback(async () => {
     setZonesLoading(true);
@@ -279,6 +292,7 @@ export function NodesPage() {
 
   useEffect(() => {
     void load();
+    return () => activeLoad.current?.abort();
   }, [load]);
 
   useEffect(() => {

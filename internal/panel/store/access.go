@@ -186,8 +186,6 @@ func (s *Store) ListAuthorizedUsersForNode(ctx context.Context, nodeID int64, no
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	nowStr := FormatSQLiteTime(now)
-
 	rows, err := s.db.QueryContext(ctx, `
 SELECT u.id, u.username, u.enabled, u.sub_token, u.ss_upsk_16, u.ss_upsk_32, u.stls_password,
        u.traffic_quota_bytes, u.billing_reset_day, u.used_up_bytes, u.used_down_bytes,
@@ -195,12 +193,7 @@ SELECT u.id, u.username, u.enabled, u.sub_token, u.ss_upsk_16, u.ss_upsk_32, u.s
 FROM users u
 INNER JOIN user_node_access una ON una.user_id = u.id
 WHERE una.node_id = ?
-  AND u.enabled = 1
-  AND (u.expire_at IS NULL OR u.expire_at > ?)
-  AND (u.traffic_quota_bytes = 0 OR (u.used_up_bytes + u.used_down_bytes) < u.traffic_quota_bytes)
-ORDER BY u.id ASC`,
-		nodeID, nowStr,
-	)
+ORDER BY u.id ASC`, nodeID)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
@@ -212,7 +205,9 @@ ORDER BY u.id ASC`,
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, *u)
+		if len(u.AccessRestrictions(now)) == 0 {
+			out = append(out, *u)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, mapSQLiteErr(err)

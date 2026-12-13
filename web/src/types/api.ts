@@ -184,6 +184,18 @@ export interface NodeDTO {
   updated_at: string;
 }
 
+export interface Overview {
+  nodes: Array<Pick<NodeDTO, 'id' | 'name' | 'enabled' | 'region_tag' | 'agent_arch' | 'status' |
+    'core_a_healthy' | 'core_b_healthy' | 'rx_bps' | 'tx_bps' |
+    'cycle_rx_bytes' | 'cycle_tx_bytes' | 'config_revision' | 'reported_config_revision'> & {
+      snell_enabled: boolean;
+      ss_enabled: boolean;
+    }>;
+  users?: {total: number; usable: number; used_bytes: number};
+  webhooks?: {total: number; enabled: number};
+  database: Record<string, number>;
+}
+
 export interface NodeUpsertRequest {
   name: string;
   region_tag: string;
@@ -255,6 +267,10 @@ export interface DNSRuleGroupRequest {
 }
 
 export interface UserDTO {
+  usable?: boolean;
+  reasons?: Array<'quota' | 'expired' | 'disabled' | 'no_entry'>;
+  next_reset?: string;
+  route_count?: number;
   id: number;
   username: string;
   enabled: boolean;

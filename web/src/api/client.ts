@@ -20,6 +20,7 @@ import type {
   LBSwitchLog,
   LoginRequest,
   LoginResponse,
+  Overview,
   NodeDTO,
   NodeSyncResponse,
   NodeUpsertRequest,
@@ -85,6 +86,26 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+// Only redacted list responses may be reused between admin routes. Never
+// cache credentials, installation commands, subscription content or errors.
+const summaries = new Map<string, {value: unknown; until: number}>();
+let generation = 0;
+export function invalidateSummaries() {
+  generation++;
+  summaries.clear();
+}
+async function summaryList<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+  signal?.throwIfAborted();
+  const hit = summaries.get(path);
+  if (hit && performance.now() < hit.until) return hit.value as T[];
+  const epoch = generation;
+  const value = await request<T[]>(path, {signal});
+  if (generation === epoch && !signal?.aborted) {
+    summaries.set(path, {value, until: performance.now() + 2000});
+  }
+  return value;
+}
+
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, auth = true, allowKernelBatch400 = false, signal } = opts;
   const headers: Record<string, string> = {};
@@ -108,6 +129,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     unauthorizedHandler?.();
   }
 
+  if (res.ok && method !== 'GET') invalidateSummaries();
   if (!res.ok) {
     if (
       allowKernelBatch400 &&
@@ -191,8 +213,10 @@ export const api = {
       body: payload,
     }),
 
+  getOverview: (signal?: AbortSignal) => request<Overview>('/api/v1/admin/overview', {signal}),
+
   // Nodes
-  listNodes: () => request<NodeDTO[]>('/api/v1/admin/nodes'),
+  listNodes: (signal?: AbortSignal) => summaryList<NodeDTO>('/api/v1/admin/nodes', signal),
   getNode: (id: number, signal?: AbortSignal) => request<NodeDTO>(`/api/v1/admin/nodes/${id}`, {signal}),
   createNode: (payload: NodeUpsertRequest & {grant_mode: 'all' | 'selected' | 'none'; grant_user_ids?: number[]}) =>
     request<NodeDTO>('/api/v1/admin/nodes', { method: 'POST', body: payload }),
@@ -227,7 +251,7 @@ export const api = {
   },
 
   // DNS Rule Groups
-  listDnsRules: () => request<DNSRuleGroup[]>('/api/v1/admin/dns-rules'),
+  listDnsRules: (signal?: AbortSignal) => summaryList<DNSRuleGroup>('/api/v1/admin/dns-rules', signal),
   createDnsRule: (payload: DNSRuleGroupRequest) =>
     request<DNSRuleGroup>('/api/v1/admin/dns-rules', { method: 'POST', body: payload }),
   updateDnsRule: (id: number, payload: DNSRuleGroupRequest) =>
@@ -237,7 +261,7 @@ export const api = {
 
   // Users
   getUser: (id: number, signal?: AbortSignal) => request<UserDTO>(`/api/v1/admin/users/${id}`, {signal}),
-  listUsers: (signal?: AbortSignal) => request<UserDTO[]>('/api/v1/admin/users', {signal}),
+  listUsers: (signal?: AbortSignal) => summaryList<UserDTO>('/api/v1/admin/users', signal),
   createUser: (payload: CreateUserRequest) =>
     request<UserDTO>('/api/v1/admin/users', { method: 'POST', body: payload }),
   updateUser: (id: number, payload: UpdateUserRequest) =>
@@ -253,7 +277,7 @@ export const api = {
     request<UserDTO>(`/api/v1/admin/users/${id}/reset-traffic`, { method: 'POST' }),
   getUserTrafficBreakdown: (id: number) =>
     request<UserTrafficBreakdownResponse>(`/api/v1/admin/users/${id}/traffic-breakdown`),
-  getAdminTraffic: () => request<AdminTrafficResponse>('/api/v1/admin/admin-traffic'),
+  getAdminTraffic: (signal?: AbortSignal) => request<AdminTrafficResponse>('/api/v1/admin/admin-traffic', {signal}),
   resetAdminTraffic: () => request<{ status: string }>('/api/v1/admin/admin-traffic/reset', { method: 'POST' }),
   getUserNodes: (id: number) =>
     request<{ node_ids: number[] }>(`/api/v1/admin/users/${id}/nodes`),
@@ -264,6 +288,8 @@ export const api = {
     }),
 
   // Templates
+  listTemplateChoices: (signal?: AbortSignal) =>
+    summaryList<SubTemplate>('/api/v1/admin/templates?summary=true', signal),
   listTemplates: (clientType?: TemplateClientType) => {
     const qs = clientType ? `?client_type=${encodeURIComponent(clientType)}` : '';
     return request<SubTemplate[]>(`/api/v1/admin/templates${qs}`);
@@ -357,7 +383,7 @@ export const api = {
       body: payload ?? {},
     }),
   listHuaweiCloudZones: () => request<HuaweiCloudZone[]>('/api/v1/admin/dns-provider/huaweicloud/zones'),
-  listLBGroups: () => request<LBGroupDTO[]>('/api/v1/admin/lb-groups'),
+  listLBGroups: (signal?: AbortSignal) => summaryList<LBGroupDTO>('/api/v1/admin/lb-groups', signal),
   getLBGroup: (id: number, signal?: AbortSignal) => request<LBGroupDTO>(`/api/v1/admin/lb-groups/${id}`, {signal}),
   createLBGroup: (payload: LBGroupUpsertRequest) =>
     request<LBGroupDTO>('/api/v1/admin/lb-groups', { method: 'POST', body: payload }),

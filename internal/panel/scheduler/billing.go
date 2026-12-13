@@ -41,6 +41,20 @@ func MostRecentBoundary(now time.Time, day int) time.Time {
 	return time.Unix(hi, 0).In(loc)
 }
 
+// NextBoundary returns the next local reset date, including short months.
+func NextBoundary(now time.Time, day int) time.Time {
+	if day < 1 || day > 31 {
+		return time.Time{}
+	}
+	y, m, _ := now.Date()
+	end := time.Date(y, m+1, 0, 12, 0, 0, 0, now.Location())
+	candidate := MostRecentBoundary(end, day)
+	if candidate.After(now) {
+		return candidate
+	}
+	return MostRecentBoundary(time.Date(y, m+2, 0, 12, 0, 0, 0, now.Location()), day)
+}
+
 // RunBillingResets serializes settlement with threshold checks and performs
 // network work only after the atomic accounting changes have committed.
 func (s *Scheduler) RunBillingResets(ctx context.Context, now time.Time) error {

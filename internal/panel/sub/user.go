@@ -95,14 +95,9 @@ func (r *Renderer) RenderUser(ctx context.Context, token string, userAgent strin
 	}
 
 	now := r.now().UTC()
-	if !user.Enabled {
-		return &RenderResult{Headers: headers, Target: target}, ErrUserDisabled
-	}
-	if user.ExpireAt != nil && !user.ExpireAt.After(now) {
-		return &RenderResult{Headers: headers, Target: target}, ErrUserExpired
-	}
-	if user.IsQuotaExhausted() {
-		return &RenderResult{Headers: headers, Target: target}, ErrUserQuotaExhausted
+	if reasons := user.AccessRestrictions(now); len(reasons) > 0 {
+		reason := map[string]error{"disabled": ErrUserDisabled, "expired": ErrUserExpired, "quota": ErrUserQuotaExhausted}[reasons[0]]
+		return &RenderResult{Headers: headers, Target: target}, reason
 	}
 
 	if opts.TemplateID < 0 {
@@ -196,6 +191,18 @@ func buildUserNodeEntry(n store.Node, user *store.User, isGroup bool) (userNodeE
 		sni:     sni,
 		tfo:     n.SSConfig.TFO,
 	}, true
+}
+
+// EntryCount uses exactly the same entry and group filters as rendering.
+// An account can be authorized while no endpoint is ready for subscription.
+func EntryCount(byID map[int64]store.Node, ids []int64, groups []store.LBGroup, u *store.User) int {
+	nodes := make([]store.Node, 0, len(ids))
+	for _, id := range ids {
+		if n, ok := byID[id]; ok && n.Enabled && !n.IsTrafficPaused {
+			nodes = append(nodes, n)
+		}
+	}
+	return len(filterUserNodesWithGroups(nodes, groups, u))
 }
 
 func filterUserNodes(nodes []store.Node, user *store.User) []userNodeEntry {

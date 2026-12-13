@@ -110,6 +110,23 @@ type User struct {
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
+// AccessRestrictions is shared by configuration, subscriptions and admin
+// summaries. Report every cause in a fixed order so removing one condition
+// cannot accidentally present an unavailable account as usable.
+func (u *User) AccessRestrictions(now time.Time) []string {
+	var reasons []string
+	if !u.Enabled {
+		reasons = append(reasons, "disabled")
+	}
+	if u.ExpireAt != nil && !u.ExpireAt.After(now) {
+		reasons = append(reasons, "expired")
+	}
+	if u.IsQuotaExhausted() {
+		reasons = append(reasons, "quota")
+	}
+	return reasons
+}
+
 // IsQuotaExhausted reports whether the user has a positive traffic quota and
 // their cumulative upload+download traffic has reached or exceeded it, using
 // uint64 arithmetic to prevent signed int64 overflow.

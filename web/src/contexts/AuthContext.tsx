@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { api, ApiError, setUnauthorizedHandler } from '../api/client';
+import { api, ApiError, invalidateSummaries, setUnauthorizedHandler } from '../api/client';
 import { useToast } from './ToastContext';
 
 interface AuthContextValue {
@@ -22,6 +22,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pending = useRef<AbortController>();
 
   const endSession = useCallback(() => {
+    invalidateSummaries();
     pending.current?.abort();
     setState('login');
     channel.current?.postMessage('ended');
@@ -59,6 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // may have been sent before another tab renewed the session.
     const verify = () => { void refreshSession(); };
     const pause = () => {
+      invalidateSummaries();
       pending.current?.abort();
       setState('unavailable');
     };
@@ -67,6 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const ch = new BroadcastChannel('shadoworbit-admin');
       channel.current = ch;
       ch.onmessage = ({ data }) => {
+        invalidateSummaries();
         if (data === 'ended') {
           pending.current?.abort();
           setState('login');
@@ -86,6 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', verify);
       window.removeEventListener('offline', pause);
       setUnauthorizedHandler(null);
+      invalidateSummaries();
     };
   }, [refreshSession]);
 
