@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 	"snell-panel/internal/panel/store"
 	"testing"
 	"time"
@@ -189,5 +190,113 @@ func TestStableHistoryDuringRetentionAndUpsert(t *testing.T) {
 				t.Fatal("legacy before")
 			}
 		})
+	}
+}
+
+func TestHistoryRefreshAcrossCheckpoint(t *testing.T) {
+	s := db(t)
+	at := time.Now().UTC().Truncate(time.Minute)
+	var nodes []*store.Node
+	for i := 1; i <= 6; i++ {
+		nodes = append(nodes, node(t, s, i))
+	}
+	add := func(i, m int) {
+		must(t, s.RecordAdminSnellTraffic(ctx, nodes[i].ID, int64(i+1), at.Add(time.Duration(m)*time.Minute)))
+	}
+	for i := range nodes {
+		for m := -240; m <= 0; m += i + 1 {
+			add(i, m)
+		}
+		// Tied end times, interleaved sessions and different starts across cut.
+		add(i, 0)
+	}
+	full := store.TrafficUsageLogFilter{Limit: 5000, Merge: true}
+	check := func(query store.TrafficUsageLogFilter) store.HistoryPage {
+		t.Helper()
+		page, err := s.QueryTrafficView(ctx, query, true)
+		must(t, err)
+		// A legacy before cursor bypasses the checkpoint and performs a
+		// single uninterrupted descending scan of the same table.
+		query.Before = "9999-12-30T23:59:59Z"
+		reference, err := s.QueryTrafficView(ctx, query, true)
+		must(t, err)
+		if page.HasMore || !reflect.DeepEqual(page, reference) {
+			t.Fatalf("checkpoint differs from full query %+v: %d vs %d entries, %d vs %d bytes",
+				query, page.Matched, reference.Matched, page.Summary.TotalBytes, reference.Summary.TotalBytes)
+		}
+		return page
+	}
+	start := check(full)
+	add(1, 0)
+	add(2, 1)
+	scanned := s.DBTimings()["history_rows"]
+	updated, err := s.QueryTrafficView(ctx, full, true)
+	must(t, err)
+	if delta := s.DBTimings()["history_rows"] - scanned; delta < 2 || delta > 18 {
+		t.Fatalf("refresh scanned %d of %d rows", delta, updated.TotalStored)
+	}
+	if updated.Summary.TotalBytes != start.Summary.TotalBytes+5 {
+		t.Fatalf("lost in-place update")
+	}
+	check(full)
+	add(3, -82) // delayed batch bridges two old sessions
+	add(5, -3)
+	check(full)
+	for _, gap := range []int{1, 3, 5, 12, 1440} {
+		query := full
+		query.MergeGapMinutes = gap
+		query.From = at.Add(-2 * time.Hour).Format(time.RFC3339)
+		query.To = at.Add(time.Hour).Format(time.RFC3339)
+		check(query)
+		add(0, 2)
+		check(query)
+		query.NodeID = nodes[1].ID
+		check(query)
+		query.Merge = false
+		check(query)
+	}
+	_, err = s.PruneTrafficUsageLogs(ctx, 60)
+	must(t, err)
+	sum, err := s.QueryTrafficUsageSummary(ctx, full)
+	must(t, err)
+	raw := check(store.TrafficUsageLogFilter{Limit: 100})
+	if raw.Matched != 60 || !reflect.DeepEqual(raw.Summary, sum) {
+		t.Fatal("summary cache reused as detail or stale after prune")
+	}
+}
+
+func TestConcurrentHistoryCheckpoints(t *testing.T) {
+	s, e := store.Open(ctx, t.TempDir()+"/history.db")
+	must(t, e)
+	defer s.Close()
+	n := node(t, s, 1)
+	start := time.Now().UTC().Truncate(time.Minute)
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < 100; i++ {
+			if err := s.RecordAdminSnellTraffic(ctx, n.ID, 1, start.Add(-time.Duration(i%11)*time.Minute)); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	filter := store.TrafficUsageLogFilter{Merge: true, Limit: 100}
+	for i := 0; i < 100; i++ {
+		page, err := s.QueryTrafficView(ctx, filter, true)
+		must(t, err)
+		var total int64
+		for _, item := range page.Items {
+			total += item.RxBytes
+		}
+		if total != page.Summary.TotalBytes || total > 100 {
+			t.Fatal("torn history summary")
+		}
+	}
+	must(t, <-done)
+	p, e := s.QueryTrafficView(ctx, filter, true)
+	must(t, e)
+	if p.Matched != 1 || p.TotalStored != 11 || p.Items[0].RxBytes != 100 || p.Summary.TotalBytes != 100 {
+		t.Fatalf("final state: %+v", p)
 	}
 }

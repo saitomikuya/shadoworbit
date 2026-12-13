@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,14 +26,27 @@ const (
 var ErrExpiredCursor = errors.New("traffic snapshot expired")
 
 type historyCache struct {
-	mu          sync.Mutex
-	revision    atomic.Uint64
-	loads, hits atomic.Int64
-	build       chan struct{}
-	views       []*historyView // most recently read first
+	mu                   sync.Mutex
+	revision             atomic.Uint64
+	loads, hits, scanned atomic.Int64
+	past                 *historySegment
+	build                chan struct{}
+	views                []*historyView // most recently read first
 }
 
-func (c *historyCache) invalidate() { c.revision.Add(1) }
+func (c *historyCache) invalidate() { c.changed("") }
+
+// Only the recent time range needs refreshing for a live report. Backfilled
+// minutes, retention, and node/user metadata changes can affect older rows too.
+// Previously issued cursors always keep their own immutable view.
+func (c *historyCache) changed(minute string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.past != nil && minute < c.past.cut {
+		c.past = nil
+	}
+	c.revision.Add(1)
+}
 
 type historyFilter struct {
 	node, user int64
@@ -62,15 +73,28 @@ type historyEntry struct {
 	updated                             string
 }
 type historyView struct {
-	id, before string
-	key        historyFilter
-	created    time.Time
-	version    uint64
-	nodes      map[int64]trafficNodeMeta
-	users      map[int64]string
-	entries    []historyEntry
-	page       HistoryPage
+	id, before    string
+	key           historyFilter
+	created       time.Time
+	version       uint64
+	nodes         map[int64]trafficNodeMeta
+	users         map[int64]string
+	summaryOnly   bool
+	recent, older []historyEntry
+	page          HistoryPage
 }
+
+func (v *historyView) count() int { return len(v.recent) + len(v.older) }
+func (v *historyView) entry(i int) historyEntry {
+	if i < len(v.recent) {
+		return v.recent[i]
+	}
+	return v.older[i-len(v.recent)]
+}
+func (v *historyView) cost() int {
+	return cap(v.recent) + cap(v.older) + len(v.page.Summary.Buckets)
+}
+
 type HistoryPage struct {
 	Items       []TrafficUsageLog    `json:"items"`
 	TotalStored int64                `json:"total_stored"`
@@ -90,7 +114,7 @@ func (c *historyCache) lookup(key historyFilter, id, before string, summaryOnly 
 	defer c.mu.Unlock()
 	for i, v := range c.views {
 		age := time.Since(v.created)
-		if age > historyLifetime {
+		if age > historyLifetime || (!summaryOnly && v.summaryOnly) {
 			continue
 		}
 		if id != "" {
@@ -124,9 +148,9 @@ func (c *historyCache) store(v *historyView) {
 	// additional views if the combined entry/bucket budget still fits.
 	views := make([]*historyView, 1, maxHistoryViews)
 	views[0] = v
-	size := cap(v.entries) + len(v.page.Summary.Buckets)
+	size := v.cost()
 	for _, old := range c.views {
-		cost := cap(old.entries) + len(old.page.Summary.Buckets)
+		cost := old.cost()
 		if size+cost > historyRowBudget || len(views) == maxHistoryViews || time.Since(old.created) > historyLifetime {
 			continue
 		}
@@ -156,7 +180,7 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 		if v == nil {
 			return nil, 0, ErrExpiredCursor
 		}
-		if offset >= len(v.entries) {
+		if offset >= v.count() {
 			return nil, 0, ErrInvalidArgument
 		}
 		return v, offset, nil
@@ -179,9 +203,9 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, 0, err
 	}
-	v := &historyView{id: hex.EncodeToString(id[:]), key: key, before: f.Before, version: h.revision.Load()}
+	v := &historyView{id: hex.EncodeToString(id[:]), key: key, before: f.Before, version: h.revision.Load(), summaryOnly: summaryOnly}
 	h.loads.Add(1)
-	if err := v.load(ctx, s.readDB()); err != nil {
+	if err := v.load(ctx, s.readDB(), h); err != nil {
 		return nil, 0, err
 	}
 	v.created = time.Now()
@@ -213,10 +237,11 @@ func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, i
 	if n <= 0 {
 		n = 500
 	}
-	end := min(start+n, len(v.entries))
-	p.Matched = len(v.entries)
+	end := min(start+n, v.count())
+	p.Matched = v.count()
 	p.Items = make([]TrafficUsageLog, 0, end-start)
-	for _, e := range v.entries[start:end] {
+	for i := start; i < end; i++ {
+		e := v.entry(i)
 		meta := v.nodes[e.node]
 		t := time.Unix(e.last, 0).UTC().Format(time.RFC3339)
 		r := TrafficUsageLog{ID: e.id, NodeID: e.node, NodeName: meta.name, RegionTag: meta.regionTag, UserID: e.user, Username: v.users[e.user], LogMinute: t, RxBytes: e.rx, TxBytes: e.tx, UpdatedAt: e.updated}
@@ -226,14 +251,14 @@ func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, i
 		}
 		p.Items = append(p.Items, r)
 	}
-	if end < len(v.entries) {
+	if end < v.count() {
 		p.HasMore = true
 		p.NextBefore = "v1." + v.id + "." + strconv.Itoa(end)
 	}
 	return p, nil
 }
 
-func (v *historyView) load(ctx context.Context, db *sql.DB) error {
+func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
@@ -263,218 +288,19 @@ func (v *historyView) load(ctx context.Context, db *sql.DB) error {
 	if v.page.MaxEntries <= 0 {
 		v.page.MaxEntries = DefaultTrafficLogMaxEntries
 	}
-	var (
-		clauses []string
-		args    []any
-	)
-	if v.key.node > 0 {
-		clauses = append(clauses, "l.node_id = ?")
-		args = append(args, v.key.node)
-	}
-	if v.key.user >= 0 {
-		clauses = append(clauses, "l.user_id = ?")
-		args = append(args, v.key.user)
-	}
-	if v.key.from != "" {
-		clauses = append(clauses, "l.log_minute >= ?")
-		args = append(args, v.key.from)
-	}
-	if v.key.to != "" {
-		clauses = append(clauses, "l.log_minute <= ?")
-		args = append(args, v.key.to)
-	}
-	if v.before != "" {
-		clauses = append(clauses, "l.log_minute < ?")
-		args = append(args, v.before)
-	}
-
-	query := `
-SELECT l.id, l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes, l.updated_at
-FROM traffic_usage_logs l`
-	if len(clauses) > 0 {
-		query += " WHERE " + strings.Join(clauses, " AND ")
-	}
-	query += " ORDER BY l.log_minute DESC, l.id DESC"
-	granularity := "day"
-	layout := time.DateOnly
-	if v.key.from != "" && v.key.to != "" {
-		if fTime, fOk := parseTrafficLogTime(v.key.from); fOk {
-			if tTime, tOk := parseTrafficLogTime(v.key.to); tOk && tTime.Sub(fTime) <= 48*time.Hour {
-				granularity = "hour"
-				layout = "2006-01-02T15"
-			}
-		}
-	}
-
-	summary := &TrafficUsageSummary{
-		Granularity: granularity,
-		Buckets:     []TrafficUsageChartBucket{},
-		TopNodes:    []TrafficUsageBreakdownItem{},
-		TopUsers:    []TrafficUsageBreakdownItem{},
-	}
-
-	rows, err := tx.QueryContext(ctx, query, args...)
+	past, err := v.loadSegments(ctx, tx, h, now)
 	if err != nil {
-		return mapSQLiteErr(err)
-	}
-	defer rows.Close()
-	bucketMap := make(map[string]*TrafficUsageChartBucket)
-	nodeAgg := make(map[int64]*TrafficUsageBreakdownItem)
-	userAgg := make(map[int64]*TrafficUsageBreakdownItem)
-	active := make(map[mergeGroupKey]int)
-	var lastMinute, bucket string
-	var at time.Time
-	var row historyEntry
-	var minute string
-	for rows.Next() {
-		if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx, &row.updated); err != nil {
-			return mapSQLiteErr(err)
-		}
-		nodeID, userID, rxBytes, txBytes := row.node, row.user, row.rx, row.tx
-		nMeta, nok := v.nodes[nodeID]
-		uname, uok := v.users[userID]
-		if !nok || !uok {
-			continue
-		}
-		if lastMinute != minute || at.IsZero() {
-			var valid bool
-			at, valid = parseTrafficLogTime(minute)
-			if !valid {
-				return fmt.Errorf("invalid history timestamp, record %d", row.id)
-			}
-			lastMinute = minute
-			bucket = at.In(time.Local).Format(layout)
-		}
-		row.first = at.Unix()
-		row.last = row.first
-		appendRow := true
-		if v.key.gap > 0 {
-			k := mergeGroupKey{nodeID, userID}
-			if i, ok := active[k]; ok {
-				session := &v.entries[i]
-				if session.first-row.last <= int64(v.key.gap)*60 {
-					session.first = row.first
-					session.rx += row.rx
-					session.tx += row.tx
-					appendRow = false
-				}
-			}
-			if appendRow {
-				active[k] = len(v.entries)
-			}
-		}
-		if appendRow {
-			v.entries = append(v.entries, row)
-		}
-		total := rxBytes + txBytes
-		summary.TotalRxBytes += rxBytes
-		summary.TotalTxBytes += txBytes
-		summary.TotalBytes += total
-
-		bItem, bOk := bucketMap[bucket]
-		if !bOk {
-			bItem = &TrafficUsageChartBucket{Bucket: bucket}
-			bucketMap[bucket] = bItem
-		}
-		bItem.RxBytes += rxBytes
-		bItem.TxBytes += txBytes
-		bItem.TotalBytes += total
-		if userID == 0 {
-			bItem.AdminBytes += total
-			summary.AdminBytes += total
-		}
-
-		nItem, nAggOk := nodeAgg[nodeID]
-		if !nAggOk {
-			nItem = &TrafficUsageBreakdownItem{
-				ID:        nodeID,
-				Name:      nMeta.name,
-				RegionTag: nMeta.regionTag,
-			}
-			nodeAgg[nodeID] = nItem
-		}
-		nItem.RxBytes += rxBytes
-		nItem.TxBytes += txBytes
-		nItem.TotalBytes += total
-
-		uItem, uAggOk := userAgg[userID]
-		if !uAggOk {
-			uItem = &TrafficUsageBreakdownItem{
-				ID:   userID,
-				Name: uname,
-			}
-			userAgg[userID] = uItem
-		}
-		uItem.RxBytes += rxBytes
-		uItem.TxBytes += txBytes
-		uItem.TotalBytes += total
-	}
-	if err := rows.Err(); err != nil {
-		return mapSQLiteErr(err)
-	}
-
-	buckets := make([]TrafficUsageChartBucket, 0, len(bucketMap))
-	for _, b := range bucketMap {
-		buckets = append(buckets, *b)
-	}
-	sort.Slice(buckets, func(i, j int) bool {
-		return buckets[i].Bucket < buckets[j].Bucket
-	})
-	summary.Buckets = buckets
-
-	topNodes := make([]TrafficUsageBreakdownItem, 0, len(nodeAgg))
-	for _, item := range nodeAgg {
-		topNodes = append(topNodes, *item)
-	}
-	sort.Slice(topNodes, func(i, j int) bool {
-		if topNodes[i].TotalBytes != topNodes[j].TotalBytes {
-			return topNodes[i].TotalBytes > topNodes[j].TotalBytes
-		}
-		return topNodes[i].ID < topNodes[j].ID
-	})
-	if len(topNodes) > 8 {
-		topNodes = topNodes[:8]
-	}
-	summary.TopNodes = topNodes
-
-	topUsers := make([]TrafficUsageBreakdownItem, 0, len(userAgg))
-	for _, item := range userAgg {
-		topUsers = append(topUsers, *item)
-	}
-	sort.Slice(topUsers, func(i, j int) bool {
-		if topUsers[i].TotalBytes != topUsers[j].TotalBytes {
-			return topUsers[i].TotalBytes > topUsers[j].TotalBytes
-		}
-		return topUsers[i].ID < topUsers[j].ID
-	})
-	if len(topUsers) > 8 {
-		topUsers = topUsers[:8]
-	}
-	summary.TopUsers = topUsers
-
-	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if v.key.gap > 0 {
-		// End times are already ordered. A session's start is known only after
-		// scanning all minutes for that node/user, including overlapping spans.
-		for i := 0; i < len(v.entries); {
-			end := i + 1
-			for end < len(v.entries) && v.entries[end].last == v.entries[i].last {
-				end++
-			}
-			if end-i > 1 {
-				tied := v.entries[i:end]
-				sort.Slice(tied, func(a, b int) bool {
-					if tied[a].first != tied[b].first {
-						return tied[a].first > tied[b].first
-					}
-					return tied[a].id > tied[b].id
-				})
-			}
-			i = end
-		}
+	if err = tx.Commit(); err != nil {
+		return mapSQLiteErr(err)
 	}
-	v.page.Summary = summary
+	if past != nil {
+		h.mu.Lock()
+		if v.version == h.revision.Load() {
+			h.past = past
+		}
+		h.mu.Unlock()
+	}
 	return nil
 }

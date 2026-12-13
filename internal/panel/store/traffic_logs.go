@@ -183,6 +183,7 @@ func (s *Store) applyTrafficDeltas(
 
 	now := FormatSQLiteTime(time.Now().UTC())
 	res := &TrafficApplyResult{}
+	logged := false
 
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
 
@@ -357,6 +358,7 @@ ON CONFLICT(node_id) DO UPDATE SET
 			if err := upsertAddTrafficUsageLogTx(ctx, tx, nodeID, 0, logMinute, adminSnellBytes, 0, adminAt); err != nil {
 				return err
 			}
+			logged = true
 		}
 
 		// 4. Batched user updates + daily/node/minute upserts (chunked at trafficDeltaBatchSize).
@@ -495,15 +497,20 @@ ON CONFLICT(node_id, user_id, log_minute) DO UPDATE SET
 			); err != nil {
 				return mapSQLiteErr(err)
 			}
+			logged = true
 		}
-
+		// Invalidate before and after commit so a reader that overlaps
+		// the transaction cannot publish a stale history segment.
+		if logged {
+			s.history.changed(logMinute)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(userDeltas) > 0 || adminSnellBytes > 0 {
-		s.history.invalidate()
+	if logged {
+		s.history.changed(logMinute)
 	}
 	return res, nil
 }
@@ -664,6 +671,9 @@ func (s *Store) PruneTrafficUsageLogs(ctx context.Context, maxEntries int) (int6
 			return err
 		}
 		pruned = n
+		if n > 0 {
+			s.history.invalidate()
+		}
 		return nil
 	})
 	if err != nil {
@@ -697,6 +707,9 @@ func (s *Store) PruneConfiguredTrafficUsageLogs(ctx context.Context) (int64, err
 			return err
 		}
 		pruned = n
+		if n > 0 {
+			s.history.invalidate()
+		}
 		return nil
 	})
 	if err != nil {
@@ -882,7 +895,6 @@ func mergeTrafficUsageLogs(rows []TrafficUsageLog, gapMinutes, outLimit int) []T
 
 // RecordAdminSnellTraffic atomically records Snell admin channel traffic for nodeID.
 func (s *Store) RecordAdminSnellTraffic(ctx context.Context, nodeID int64, deltaBytes int64, at time.Time) error {
-	defer s.history.invalidate()
 	if nodeID <= 0 || deltaBytes <= 0 {
 		return fmt.Errorf("%w: node_id and positive delta_bytes are required", ErrInvalidArgument)
 	}
@@ -891,6 +903,7 @@ func (s *Store) RecordAdminSnellTraffic(ctx context.Context, nodeID int64, delta
 	}
 	utc := at.UTC()
 	logMinute := utc.Truncate(time.Minute).Format("2006-01-02T15:04:00Z")
+	defer s.history.changed(logMinute)
 	now := FormatSQLiteTime(utc)
 
 	return s.withTx(ctx, func(tx *sql.Tx) error {
@@ -912,6 +925,7 @@ ON CONFLICT(node_id) DO UPDATE SET
 			return mapSQLiteErr(err)
 		}
 
+		s.history.changed(logMinute)
 		return upsertAddTrafficUsageLogTx(ctx, tx, nodeID, 0, logMinute, deltaBytes, 0, now)
 	})
 }
