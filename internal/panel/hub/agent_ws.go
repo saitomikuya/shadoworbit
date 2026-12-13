@@ -21,13 +21,18 @@ import (
 	"snell-panel/internal/protocol"
 )
 
+type outboundFrame struct {
+	bytes    []byte
+	revision int64 // zero for messages other than config_sync
+}
+
 type agentSession struct {
 	id                   uint64
 	nodeID               int64
 	conn                 *websocket.Conn
 	ctx                  context.Context
 	cancel               context.CancelFunc
-	sendCh               chan []byte
+	sendCh               chan outboundFrame
 	superseded           atomic.Bool
 	connectedFromOffline atomic.Bool
 	// Legacy senders generate a fresh ID for every sample. Retain a small
@@ -44,6 +49,9 @@ func (s *agentSession) consumeConnectedFromOffline() bool {
 }
 
 func (s *agentSession) enqueue(payload []byte) error {
+	return s.queue(payload, 0)
+}
+func (s *agentSession) queue(payload []byte, revision int64) error {
 	select {
 	case <-s.ctx.Done():
 		return ErrNodeOffline
@@ -51,7 +59,7 @@ func (s *agentSession) enqueue(payload []byte) error {
 	}
 
 	select {
-	case s.sendCh <- payload:
+	case s.sendCh <- outboundFrame{payload, revision}:
 		return nil
 	case <-s.ctx.Done():
 		return ErrNodeOffline
@@ -116,7 +124,7 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 		conn:          conn,
 		ctx:           sessCtx,
 		cancel:        sessCancel,
-		sendCh:        make(chan []byte, agentSendQueueCap),
+		sendCh:        make(chan outboundFrame, agentSendQueueCap),
 		lastSyncedRev: -1,
 	}
 
@@ -230,7 +238,7 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 				h.logger.Warn("hub: initial config sync build failed", "node_id", node.ID, "err", err)
 			} else if frame, err := protocol.MarshalEnvelope(protocol.MsgTypeServerConfigSync, h.nextReqID(), cfg); err != nil {
 				h.logger.Warn("hub: initial config sync marshal failed", "node_id", node.ID, "err", err)
-			} else if enqErr := sess.enqueue(frame); enqErr == nil {
+			} else if enqErr := sess.queue(frame, cfg.ConfigRevision); enqErr == nil {
 				sess.lastSyncedRev = cfg.ConfigRevision
 			}
 		}
@@ -302,7 +310,7 @@ func (h *Hub) runAgentWriteLoop(s *agentSession, wg *sync.WaitGroup) {
 			return
 		case payload := <-s.sendCh:
 			wctx, cancel := context.WithTimeout(s.ctx, h.writeTimeout)
-			err := s.conn.Write(wctx, websocket.MessageText, payload)
+			err := s.conn.Write(wctx, websocket.MessageText, payload.bytes)
 			cancel()
 			if err != nil {
 				if s.ctx.Err() == nil {
@@ -312,6 +320,16 @@ func (h *Hub) runAgentWriteLoop(s *agentSession, wg *sync.WaitGroup) {
 				_ = s.conn.CloseNow()
 				return
 			}
+			if payload.revision > 0 {
+				h.mu.Lock()
+				if h.sessions[s.nodeID] == s {
+					tel := h.telemetry[s.nodeID]
+					tel.SentConfigRevision = payload.revision
+					h.telemetry[s.nodeID] = tel
+				}
+				h.mu.Unlock()
+			}
+
 		}
 	}
 }
@@ -522,7 +540,7 @@ func (h *Hub) handleAgentHello(s *agentSession, env protocol.Envelope) {
 				h.logger.Warn("hub: build config_sync on hello failed", "node_id", s.nodeID, "err", syncErr)
 			} else if frame, marshalErr := protocol.MarshalEnvelope(protocol.MsgTypeServerConfigSync, h.nextReqID(), cfg); marshalErr != nil {
 				h.logger.Warn("hub: marshal config_sync on hello failed", "node_id", s.nodeID, "err", marshalErr)
-			} else if enqErr := s.enqueue(frame); enqErr == nil {
+			} else if enqErr := s.queue(frame, cfg.ConfigRevision); enqErr == nil {
 				s.lastSyncedRev = cfg.ConfigRevision
 			}
 		}
@@ -699,6 +717,7 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 			tel := h.telemetry[s.nodeID]
 			tel.NodeID = s.nodeID
 			tel.ReportedConfigRevision = ev.ConfigRevision
+			tel.FailedConfigRevision = 0
 			h.telemetry[s.nodeID] = tel
 			h.mu.Unlock()
 		}
@@ -708,6 +727,14 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 			TargetType: webhook.TargetTypeNode, TargetID: s.nodeID, TargetName: nodeName, Timestamp: now,
 			Title: "流量采集异常", Message: fmt.Sprintf("节点 %s 关闭前未能确认最终用量，请核实计量", nodeName)})
 	case protocol.EventConfigError:
+		h.mu.Lock()
+		if h.sessions[s.nodeID] == s {
+			tel := h.telemetry[s.nodeID]
+			tel.FailedConfigRevision = ev.ConfigRevision
+			h.telemetry[s.nodeID] = tel
+		}
+		h.mu.Unlock()
+
 		msg := fmt.Sprintf("节点 %s 应用配置失败", nodeName)
 		if strings.TrimSpace(ev.Message) != "" {
 			msg = fmt.Sprintf("节点 %s 应用配置失败：%s", nodeName, ev.Message)

@@ -154,6 +154,11 @@ export interface NodeDTO {
   is_traffic_paused: boolean;
   config_revision: number;
   reported_config_revision: number;
+  sent_config_revision: number;
+  failed_config_revision: number;
+  confirmed_meter: boolean;
+  pending_batches: number;
+  meter_delayed: boolean;
   reported_versions: AgentVersions;
   agent_os: string;
   agent_arch: string;

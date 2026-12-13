@@ -190,8 +190,8 @@ func TestF11_Tier1_TrafficCountModes(t *testing.T) {
 				TrafficThresholdBytes: tc.threshold,
 				TrafficCountMode:      tc.mode,
 				ThresholdAction:       "stop_all",
-				SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 10001, InnerPort: 31001, PSK: "psk"},
-				SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 10002, UDPPort: 10002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+				SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 10001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+				SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 10002, UDPPort: 10002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -246,8 +246,8 @@ func TestF11_Tier1_ThresholdActionStopAll(t *testing.T) {
 		TrafficThresholdBytes: 1000,
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_all",
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 11001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 11002, UDPPort: 11002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 11001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 11002, UDPPort: 11002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -298,8 +298,8 @@ func TestF11_Tier1_ThresholdActionStopSSOnly(t *testing.T) {
 		TrafficThresholdBytes: 1000,
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_ss_only",
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 12001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 12002, UDPPort: 12002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 12001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 12002, UDPPort: 12002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -425,8 +425,8 @@ func TestF11_Tier1_ManualThresholdIncreaseAndResetUnpauseNode(t *testing.T) {
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_all",
 		BillingResetDay:       1,
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 13001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 13002, UDPPort: 13002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 13001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 13002, UDPPort: 13002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -456,8 +456,8 @@ func TestF11_Tier1_ManualThresholdIncreaseAndResetUnpauseNode(t *testing.T) {
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_all",
 		BillingResetDay:       1,
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 13001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 13002, UDPPort: 13002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 13001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 13002, UDPPort: 13002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil || stUpd != http.StatusOK {
 		t.Fatalf("UpdateNode increase threshold failed: st=%d err=%v body=%s", stUpd, err, string(rawUpd))
@@ -716,8 +716,8 @@ func TestF11_Tier2_ExactThresholdBoundaryUsedVsThresholdMinusOne(t *testing.T) {
 		TrafficThresholdBytes: 1000,
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_all",
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 14001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 14002, UDPPort: 14002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 14001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 14002, UDPPort: 14002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -778,8 +778,8 @@ func TestF11_Tier2_WarningThresholdBeforePause(t *testing.T) {
 		TrafficThresholdBytes: 1000,
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_all",
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 15001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 15002, UDPPort: 15002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 15001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 15002, UDPPort: 15002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -853,8 +853,8 @@ func TestF11_Tier2_ZeroTrafficLimitAndThresholdUnlimited(t *testing.T) {
 		TrafficLimitBytes:     0,
 		TrafficThresholdBytes: 0,
 		TrafficCountMode:      "both",
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 16001, InnerPort: 31001, PSK: "psk"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 16002, UDPPort: 16002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 16001, InnerPort: 31001, PSK: "psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 16002, UDPPort: 16002, Cipher: "2022-blake3-aes-128-gcm", IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if err != nil {
 		t.Fatal(err)

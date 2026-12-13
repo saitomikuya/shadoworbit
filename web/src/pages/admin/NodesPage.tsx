@@ -1487,8 +1487,14 @@ export function NodesPage() {
                           : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
                       }`}
                     >
-                      {isSynced ? '配置已同步' : '配置待同步'}
+                      {isSynced ? '已应用' : node.failed_config_revision === node.config_revision ? '应用失败' : node.sent_config_revision === node.config_revision ? '已下发 · 待确认' : '已保存 · 待下发'} · v{node.config_revision}
                     </span>
+                    {(node.meter_delayed || node.pending_batches > 1) && (
+                      <span className="text-xs text-amber-800 dark:text-amber-300">计量补报中 · {node.pending_batches} 批</span>
+                    )}
+                    {node.status === 'online' && !node.confirmed_meter && (
+                      <span className="text-xs text-amber-800 dark:text-amber-300">未启用入账确认</span>
+                    )}
                     {!node.enabled && (
                       <span className="shrink-0 whitespace-nowrap rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                         已禁用

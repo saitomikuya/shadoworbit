@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -21,9 +19,11 @@ import (
 )
 
 type nodeDTO struct {
-	ConfirmedMeter bool `json:"confirmed_meter"`
-	PendingBatches int  `json:"pending_batches"`
-	MeterDelayed   bool `json:"meter_delayed"`
+	SentConfigRevision   int64 `json:"sent_config_revision"`
+	FailedConfigRevision int64 `json:"failed_config_revision"`
+	ConfirmedMeter       bool  `json:"confirmed_meter"`
+	PendingBatches       int   `json:"pending_batches"`
+	MeterDelayed         bool  `json:"meter_delayed"`
 	store.Node
 	NodeToken         string  `json:"node_token,omitempty"`
 	LBGroupID         *int64  `json:"lb_group_id"`
@@ -219,6 +219,8 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 	}
 	if tel, ok := s.hub.GetTelemetry(n.ID); ok {
 		dto.ConfirmedMeter = tel.ConfirmedMeter
+		dto.SentConfigRevision = tel.SentConfigRevision
+		dto.FailedConfigRevision = tel.FailedConfigRevision
 		dto.PendingBatches = tel.PendingBatches
 		dto.MeterDelayed = tel.MeterDelayed
 	}
@@ -299,6 +301,12 @@ func validateNodeConfig(n *store.Node) error {
 	if !protocol.IsValidThresholdAction(n.ThresholdAction) {
 		return fmt.Errorf("invalid threshold_action %q", n.ThresholdAction)
 	}
+	if n.Enabled {
+		if err := protocol.ValidateServices(n.SnellConfig, n.SSConfig); err != nil {
+			return fmt.Errorf("invalid service configuration: %w", err)
+		}
+	}
+	// Disabled drafts can be incomplete. Reject invalid values if supplied.
 	if n.SnellConfig.PublicPort < 0 || n.SnellConfig.PublicPort > 65535 {
 		return errors.New("snell_config.public_port must be between 0 and 65535")
 	}
@@ -344,29 +352,10 @@ func validateNodeConfig(n *store.Node) error {
 			return fmt.Errorf("invalid ss_config.stls_sni: %w", err)
 		}
 	}
-	if n.SnellConfig.Enabled && n.SnellConfig.PublicPort > 0 && n.SnellConfig.InnerPort > 0 &&
-		n.SnellConfig.PublicPort == n.SnellConfig.InnerPort {
-		return fmt.Errorf("snell_config.public_port (%d) cannot equal snell_config.inner_port", n.SnellConfig.PublicPort)
-	}
-	if n.SnellConfig.Enabled && n.SSConfig.Enabled && n.SSConfig.TCPPort > 0 {
-		if n.SnellConfig.PublicPort > 0 && n.SSConfig.TCPPort == n.SnellConfig.PublicPort {
-			return fmt.Errorf("ss_config.tcp_port (%d) cannot collide with snell_config.public_port", n.SSConfig.TCPPort)
-		}
-		if n.SnellConfig.InnerPort > 0 && n.SSConfig.TCPPort == n.SnellConfig.InnerPort {
-			return fmt.Errorf("ss_config.tcp_port (%d) cannot collide with snell_config.inner_port", n.SSConfig.TCPPort)
-		}
-	}
 	if n.SSConfig.Cipher != "" && !protocol.IsValidCipher(n.SSConfig.Cipher) {
 		return fmt.Errorf("invalid ss_config.cipher %q", n.SSConfig.Cipher)
 	}
-	if n.SSConfig.Enabled {
-		if !protocol.IsValidCipher(n.SSConfig.Cipher) {
-			return fmt.Errorf("invalid ss_config.cipher %q", n.SSConfig.Cipher)
-		}
-		if err := auth.ValidateSS2022Key(n.SSConfig.IPSK, n.SSConfig.Cipher); err != nil {
-			return fmt.Errorf("invalid ss_config.ipsk: %w", err)
-		}
-	} else if n.SSConfig.IPSK != "" && n.SSConfig.Cipher != "" {
+	if n.SSConfig.IPSK != "" && n.SSConfig.Cipher != "" {
 		if err := auth.ValidateSS2022Key(n.SSConfig.IPSK, n.SSConfig.Cipher); err != nil {
 			return fmt.Errorf("invalid ss_config.ipsk: %w", err)
 		}
@@ -1230,44 +1219,7 @@ func hasControlChars(s string) bool {
 	return false
 }
 
-func validateSTLSSNI(raw string) error {
-	if raw == "" {
-		return errors.New("stls_sni cannot be empty")
-	}
-	if hasControlChars(raw) || strings.IndexFunc(raw, unicode.IsSpace) != -1 || strings.ContainsAny(raw, ",=#;/?@\\") {
-		return fmt.Errorf("stls_sni %q contains invalid characters", raw)
-	}
-	if h, pStr, splitErr := net.SplitHostPort(raw); splitErr == nil {
-		if h == "" || strings.ContainsAny(h, "[]") {
-			return fmt.Errorf("invalid stls_sni host in %q", raw)
-		}
-		if strings.HasPrefix(raw, "[") && net.ParseIP(h) == nil {
-			return fmt.Errorf("invalid bracketed stls_sni %q: interior must be an IP address", raw)
-		}
-		if strings.Contains(h, ":") && net.ParseIP(h) == nil {
-			return fmt.Errorf("invalid stls_sni host in %q", raw)
-		}
-		p, err := strconv.Atoi(pStr)
-		if err != nil || p < 1 || p > 65535 {
-			return fmt.Errorf("invalid stls_sni port in %q: must be 1..65535", raw)
-		}
-		return nil
-	} else if !strings.Contains(splitErr.Error(), "missing port in address") {
-		return fmt.Errorf("invalid stls_sni %q: %w", raw, splitErr)
-	}
-	h := raw
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		inner := h[1 : len(h)-1]
-		if net.ParseIP(inner) == nil {
-			return fmt.Errorf("invalid bracketed stls_sni %q: interior must be an IP address", raw)
-		}
-		h = inner
-	}
-	if h == "" || strings.ContainsAny(h, "[]") || (strings.Contains(h, ":") && net.ParseIP(h) == nil) {
-		return fmt.Errorf("invalid stls_sni %q", raw)
-	}
-	return nil
-}
+func validateSTLSSNI(raw string) error { _, _, _, err := protocol.NormalizeSTLSSNI(raw); return err }
 
 func unionInt64(a, b []int64) []int64 {
 	seen := make(map[int64]struct{}, len(a)+len(b))

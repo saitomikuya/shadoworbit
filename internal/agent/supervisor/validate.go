@@ -2,81 +2,18 @@ package supervisor
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"unicode"
 
 	"snell-panel/internal/protocol"
 )
 
-func hasForbiddenControlChars(s string) bool {
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return true
-		}
-	}
-	return false
-}
-
-func isValidSnellPSK(psk string) bool {
-	if psk == "" || hasForbiddenControlChars(psk) {
-		return false
-	}
-	for _, r := range psk {
-		if unicode.IsSpace(r) || r == ';' || r == '#' {
-			return false
-		}
-	}
-	return true
-}
-
-func normalizeSTLSSNI(raw string) (host string, port int, joined string, err error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", 0, "", errors.New("stls_sni cannot be empty")
-	}
-	if hasForbiddenControlChars(trimmed) || strings.ContainsAny(trimmed, " \t") {
-		return "", 0, "", fmt.Errorf("stls_sni %q contains invalid characters", raw)
-	}
-
-	if h, pStr, splitErr := net.SplitHostPort(trimmed); splitErr == nil {
-		h = strings.TrimSpace(h)
-		if h == "" || hasForbiddenControlChars(h) || strings.ContainsAny(h, " \t[]") {
-			return "", 0, "", fmt.Errorf("invalid stls_sni host in %q", raw)
-		}
-		if strings.HasPrefix(trimmed, "[") && net.ParseIP(h) == nil {
-			return "", 0, "", fmt.Errorf("invalid bracketed stls_sni %q: interior must be an IP address", raw)
-		}
-		p, err := strconv.Atoi(pStr)
-		if err != nil || p < 1 || p > 65535 {
-			return "", 0, "", fmt.Errorf("invalid stls_sni port in %q: must be 1..65535", raw)
-		}
-		return h, p, net.JoinHostPort(h, strconv.Itoa(p)), nil
-	} else if !strings.Contains(splitErr.Error(), "missing port in address") {
-		return "", 0, "", fmt.Errorf("invalid stls_sni %q: %w", raw, splitErr)
-	}
-
-	// No port present; strip surrounding brackets ONLY if interior parses as a valid IP literal (e.g., "[::1]").
-	h := trimmed
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		inner := h[1 : len(h)-1]
-		if net.ParseIP(inner) == nil {
-			return "", 0, "", fmt.Errorf("invalid bracketed stls_sni %q: interior must be an IP address", raw)
-		}
-		h = inner
-	}
-	if h == "" || strings.ContainsAny(h, "[]") || (strings.Contains(h, ":") && net.ParseIP(h) == nil) {
-		return "", 0, "", fmt.Errorf("invalid stls_sni %q", raw)
-	}
-	return h, 443, net.JoinHostPort(h, "443"), nil
-}
+func normalizeSTLSSNI(raw string) (string, int, string, error) { return protocol.NormalizeSTLSSNI(raw) }
 
 type validationError struct {
 	kernel string
@@ -106,43 +43,9 @@ func validationErrKernel(err error) string {
 	return ""
 }
 
-func isValidDNSIPPref(pref string) bool {
-	switch pref {
-	case "",
-		protocol.DNSIPPrefPreferIPv4,
-		protocol.DNSIPPrefPreferIPv6,
-		protocol.DNSIPPrefIPv4Only,
-		protocol.DNSIPPrefAuto:
-		return true
-	default:
-		return false
-	}
-}
-
 func validatePort(port int, name, kernel string) error {
 	if port < 1 || port > 65535 {
 		return newValidationError(kernel, "invalid %s %d: must be 1..65535", name, port)
-	}
-	return nil
-}
-
-func validateSS2022Key(cipher, key, label string) error {
-	if strings.TrimSpace(key) == "" {
-		return newValidationError(protocol.KernelSingBox, "%s cannot be empty", label)
-	}
-	if hasForbiddenControlChars(key) {
-		return newValidationError(protocol.KernelSingBox, "%s contains forbidden control characters", label)
-	}
-	raw, err := base64.StdEncoding.DecodeString(key)
-	if err != nil {
-		return newValidationError(protocol.KernelSingBox, "%s must be valid base64: %v", label, err)
-	}
-	expectedLen := 16
-	if cipher == protocol.CipherAES256GCM {
-		expectedLen = 32
-	}
-	if len(raw) != expectedLen {
-		return newValidationError(protocol.KernelSingBox, "%s must decode to %d bytes for cipher %s, got %d", label, expectedLen, cipher, len(raw))
 	}
 	return nil
 }
@@ -188,71 +91,13 @@ func validateAndResolve(cfg protocol.ServerConfigSync, opts Options, prevPorts r
 		return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "effective dns port (%d) cannot equal stats port (%d)", effectiveDNSPort, opts.StatsPort)
 	}
 
-	// Validate Snell fields first if enabled.
-	if cfg.Snell.Enabled {
-		if !protocol.IsValidSnellVersion(cfg.Snell.Version) {
-			return resolvedPorts{}, newValidationError(protocol.KernelSnellServer, "invalid snell version %q", cfg.Snell.Version)
+	if err := protocol.ValidateServices(cfg.Snell, cfg.SS); err != nil {
+		var ce *protocol.ConfigError
+		if errors.As(err, &ce) {
+			return resolvedPorts{}, newValidationError(ce.Kernel, "%v", err)
 		}
-		if cfg.Snell.Obfs != "" && !protocol.IsValidSnellObfs(cfg.Snell.Obfs) {
-			return resolvedPorts{}, newValidationError(protocol.KernelSnellServer, "invalid snell obfs %q", cfg.Snell.Obfs)
-		}
-		if !isValidDNSIPPref(cfg.Snell.DNSIPPreference) {
-			return resolvedPorts{}, newValidationError(protocol.KernelSnellServer, "invalid snell dns_ip_preference %q", cfg.Snell.DNSIPPreference)
-		}
-		if err := validatePort(cfg.Snell.PublicPort, "snell.public_port", protocol.KernelShadowTLS); err != nil {
-			return resolvedPorts{}, err
-		}
-		if cfg.Snell.InnerPort != 0 {
-			if err := validatePort(cfg.Snell.InnerPort, "snell.inner_port", protocol.KernelSnellServer); err != nil {
-				return resolvedPorts{}, err
-			}
-		}
-		if !isValidSnellPSK(cfg.Snell.PSK) {
-			return resolvedPorts{}, newValidationError(protocol.KernelSnellServer, "snell.psk must be non-empty without whitespace, control characters, or INI comment chars")
-		}
-		if strings.TrimSpace(cfg.Snell.STLSPassword) == "" || hasForbiddenControlChars(cfg.Snell.STLSPassword) {
-			return resolvedPorts{}, newValidationError(protocol.KernelShadowTLS, "snell.stls_password must be non-empty without control characters")
-		}
-		if _, _, _, err := normalizeSTLSSNI(cfg.Snell.STLSSNI); err != nil {
-			return resolvedPorts{}, newValidationError(protocol.KernelShadowTLS, "snell.stls_sni invalid: %v", err)
-		}
+		return resolvedPorts{}, err
 	}
-
-	// Validate SS fields if enabled.
-	if cfg.SS.Enabled {
-		if err := validatePort(cfg.SS.TCPPort, "ss.tcp_port", protocol.KernelSingBox); err != nil {
-			return resolvedPorts{}, err
-		}
-		if err := validatePort(cfg.SS.UDPPort, "ss.udp_port", protocol.KernelSingBox); err != nil {
-			return resolvedPorts{}, err
-		}
-		if !protocol.IsValidCipher(cfg.SS.Cipher) {
-			return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "invalid ss.cipher %q", cfg.SS.Cipher)
-		}
-		if _, _, _, err := normalizeSTLSSNI(cfg.SS.STLSSNI); err != nil {
-			return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "ss.stls_sni invalid: %v", err)
-		}
-		if err := validateSS2022Key(cfg.SS.Cipher, cfg.SS.IPSK, "ss.ipsk"); err != nil {
-			return resolvedPorts{}, err
-		}
-		seenUsers := make(map[string]struct{}, len(cfg.SS.Users))
-		for i, u := range cfg.SS.Users {
-			if strings.TrimSpace(u.Username) == "" || hasForbiddenControlChars(u.Username) {
-				return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "ss.users[%d].username must be non-empty without control characters", i)
-			}
-			if _, dup := seenUsers[u.Username]; dup {
-				return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "duplicate ss.users username %q", u.Username)
-			}
-			seenUsers[u.Username] = struct{}{}
-			if strings.TrimSpace(u.STLSPassword) == "" || hasForbiddenControlChars(u.STLSPassword) {
-				return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "ss.users[%d].stls_password must be non-empty without control characters", i)
-			}
-			if err := validateSS2022Key(cfg.SS.Cipher, u.UPSK, fmt.Sprintf("ss.users[%d].upsk", i)); err != nil {
-				return resolvedPorts{}, err
-			}
-		}
-	}
-
 	// Protocol-separated port collision matrix:
 	// TCP listeners and UDP listeners are independent, so SS.TCPPort == SS.UDPPort is valid,
 	// whereas SS.UDPPort == effectiveDNSPort (which binds both UDP and TCP) is rejected.

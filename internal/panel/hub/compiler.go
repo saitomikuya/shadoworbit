@@ -235,7 +235,7 @@ func (h *Hub) syncNodeWithCache(ctx context.Context, nodeID int64, cache *syncBu
 			sess.syncMu.Unlock()
 			return err
 		}
-		if err := sess.enqueue(frame); err != nil {
+		if err := sess.queue(frame, cfg.ConfigRevision); err != nil {
 			sess.syncMu.Unlock()
 			return err
 		}

@@ -395,7 +395,7 @@ func TestF16_Tier2_PublicPageZeroSecretsInHTMLAndAssets(t *testing.T) {
 		PublicIP:         "198.51.100.161",
 		CustomEntryHost:  "f16-canary.internal",
 		Enabled:          f16_boolPtr(true),
-		SnellConfig:      &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 41601, InnerPort: 31601, PSK: "F16_SNELL_PSK_CANARY", STLSPassword: "F16_STLS_CANARY"},
+		SnellConfig:      &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 41601, InnerPort: 31601, PSK: "F16_SNELL_PSK_CANARY", STLSPassword: "F16_STLS_CANARY", STLSSNI: "example.invalid"},
 		DNSUnlockEnabled: true,
 		DNSUnlockServer:  "198.51.100.162:3535",
 	})

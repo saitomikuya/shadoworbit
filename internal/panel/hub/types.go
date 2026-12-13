@@ -43,29 +43,30 @@ type NodeStateChangedFunc func(ctx context.Context, nodeID int64)
 
 // NodeTelemetry holds the latest in-memory runtime telemetry for a node.
 type NodeTelemetry struct {
-	ConfirmedMeter         bool
-	PendingBatches         int
-	MeterDelayed           bool
-	NodeID                 int64
-	Online                 bool
-	OS                     string
-	Arch                   string
-	CPUCores               int
-	TotalRAMBytes          uint64
-	PublicIPv4             string
-	PublicIPv6             string
-	Versions               protocol.AgentVersions
-	ReportedConfigRevision int64
-	CPUPercent             float64
-	MemUsedBytes           uint64
-	MemTotalBytes          uint64
-	DiskUsedPercent        float64
-	UptimeSeconds          uint64
-	RxBPS                  uint64
-	TxBPS                  uint64
-	Health                 protocol.AgentHealth
-	LastSeenAt             time.Time
-	LastEvent              *protocol.AgentEvent
+	SentConfigRevision, FailedConfigRevision int64
+	ConfirmedMeter                           bool
+	PendingBatches                           int
+	MeterDelayed                             bool
+	NodeID                                   int64
+	Online                                   bool
+	OS                                       string
+	Arch                                     string
+	CPUCores                                 int
+	TotalRAMBytes                            uint64
+	PublicIPv4                               string
+	PublicIPv6                               string
+	Versions                                 protocol.AgentVersions
+	ReportedConfigRevision                   int64
+	CPUPercent                               float64
+	MemUsedBytes                             uint64
+	MemTotalBytes                            uint64
+	DiskUsedPercent                          float64
+	UptimeSeconds                            uint64
+	RxBPS                                    uint64
+	TxBPS                                    uint64
+	Health                                   protocol.AgentHealth
+	LastSeenAt                               time.Time
+	LastEvent                                *protocol.AgentEvent
 }
 
 // KernelUpdateStatus tracks the most recent kernel update progress or result event for a node.

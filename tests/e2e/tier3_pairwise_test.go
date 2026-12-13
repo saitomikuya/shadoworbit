@@ -663,8 +663,8 @@ func TestTier3_F02_F11_PanelRestartPreservesTrafficPauseAndBillingDay(t *testing
 		TrafficCountMode:      "both",
 		ThresholdAction:       "stop_all",
 		BillingResetDay:       29,
-		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 25001, InnerPort: 31001, PSK: "psk-t3"},
-		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 25002, UDPPort: 25002, Cipher: "2022-blake3-aes-128-gcm", IPSK: t3_b64Key16("t3-persist-ipsk!")},
+		SnellConfig:           &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 25001, InnerPort: 31001, PSK: "psk-t3", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		SSConfig:              &SSConfigDTO{Enabled: true, TCPPort: 25002, UDPPort: 25002, Cipher: "2022-blake3-aes-128-gcm", IPSK: t3_b64Key16("t3-persist-ipsk!"), STLSSNI: "example.invalid"},
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -733,8 +733,7 @@ func TestTier3_F03_F09_AdminPasswordRotationAndAgentWSAuth(t *testing.T) {
 		Name:    "T3-WS-Auth-Node",
 		Enabled: t3_boolPtr(true),
 		SnellConfig: &SnellConfigDTO{
-			Enabled: true, Version: "v5", PublicPort: 25101, InnerPort: 31001, PSK: "psk-auth",
-		},
+			Enabled: true, Version: "v5", PublicPort: 25101, InnerPort: 31001, PSK: "psk-auth", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -2007,7 +2006,7 @@ func TestTier3_F15_F16_PublicStatusPageAndWSPercentageOnlyZeroLeak(t *testing.T)
 		Enabled:           t3_boolPtr(true),
 		TrafficLimitBytes: 100_000,
 		TrafficCountMode:  "both",
-		SnellConfig:       &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 45111, InnerPort: 31111, PSK: "T3_PUB_SNELL_PSK"},
+		SnellConfig:       &SnellConfigDTO{Enabled: true, Version: "v5", PublicPort: 45111, InnerPort: 31111, PSK: "T3_PUB_SNELL_PSK", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
 		DNSUnlockServer:   "198.51.100.251:3535",
 	})
 	if st, raw, err := client.CalibrateNodeTraffic(jwt, node.ID, 15_000, 15_000); err != nil || st >= 300 {

@@ -271,6 +271,9 @@ func syncNodeWithSharedConfigTx(
 
 	mergedSS := shared.SSConfig
 	mergedSS.Users = nil
+	if err := protocol.ValidateServices(mergedSnell, mergedSS); err != nil {
+		return fmt.Errorf("%w: member %d: %v", ErrInvalidArgument, nid, err)
+	}
 
 	extraRules := shared.DNSExtraRules
 	if extraRules == nil {

@@ -302,7 +302,7 @@ func TestPublicEndpointsAndRedaction(t *testing.T) {
 		"custom_entry_host": "secret.example.com",
 		"custom_entry_port": 443,
 		"enabled":           true,
-		"snell_config":      protocol.SnellConfig{Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "supersecretpsk"},
+		"snell_config":      protocol.SnellConfig{Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "supersecretpsk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("create node failed: %d %s", st, string(raw))
@@ -381,8 +381,8 @@ func TestNodesCRUDValidationActionsAndSync(t *testing.T) {
 		"public_ip":               "198.51.100.10",
 		"traffic_limit_bytes":     1000,
 		"traffic_threshold_bytes": 500,
-		"snell_config":            protocol.SnellConfig{Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "psk1"},
-		"ss_config":               protocol.SSConfig{Enabled: true, TCPPort: 3443, UDPPort: 3443, Cipher: protocol.CipherAES128GCM, IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		"snell_config":            protocol.SnellConfig{Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "psk1", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
+		"ss_config":               protocol.SSConfig{Enabled: true, TCPPort: 3443, UDPPort: 3443, Cipher: protocol.CipherAES128GCM, IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("create node 1 failed: %d %s", st, string(raw))
@@ -570,7 +570,7 @@ func TestUsersLifecycleAccessAndResetKeys(t *testing.T) {
 	// Create 2 nodes and connect agent 1
 	st, _, raw1 := env.do(http.MethodPost, "/api/v1/admin/nodes", env.jwt, map[string]any{
 		"name":      "U-Node-1",
-		"ss_config": protocol.SSConfig{Enabled: true, TCPPort: 3443, UDPPort: 3443, Cipher: protocol.CipherAES128GCM, IPSK: "AAAAAAAAAAAAAAAAAAAAAA=="},
+		"ss_config": protocol.SSConfig{Enabled: true, TCPPort: 3443, UDPPort: 3443, Cipher: protocol.CipherAES128GCM, IPSK: "AAAAAAAAAAAAAAAAAAAAAA==", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("create node 1: %d %s", st, string(raw1))
@@ -1076,7 +1076,7 @@ func TestSettingsUpdateBroadcastsPublicWS(t *testing.T) {
 		"region_tag":   "SG",
 		"public_ip":    "203.0.113.88",
 		"enabled":      true,
-		"snell_config": protocol.SnellConfig{Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "secret-ws-psk"},
+		"snell_config": protocol.SnellConfig{Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "secret-ws-psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("create node failed: %d %s", st, string(rawN))
@@ -1196,15 +1196,13 @@ func TestTier5_AdminCRUDAndCoverageEndpoints(t *testing.T) {
 			Version:    "v5",
 			PublicPort: 2443,
 			InnerPort:  31001,
-			PSK:        "snell-psk-1",
-		},
+			PSK:        "snell-psk-1", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
 		"ss_config": protocol.SSConfig{
 			Enabled: true,
 			TCPPort: 25443,
 			UDPPort: 25443,
 			Cipher:  "2022-blake3-aes-128-gcm",
-			IPSK:    "Q0FOQVJZX1NTX0lQU0tfMQ==",
-		},
+			IPSK:    "Q0FOQVJZX1NTX0lQU0tfMQ==", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("create node failed: %d %s", st, string(rawNode))
@@ -1476,36 +1474,31 @@ func TestTier5_BugB5_SS2022ValidationRejectsBadCipherAndIPSK(t *testing.T) {
 			name: "empty cipher",
 			ss: protocol.SSConfig{
 				Enabled: true, TCPPort: 25001, UDPPort: 25001,
-				Cipher: "", IPSK: "Q0FOQVJZX1NTX0lQU0tfMQ==",
-			},
+				Cipher: "", IPSK: "Q0FOQVJZX1NTX0lQU0tfMQ==", STLSSNI: "example.invalid"},
 		},
 		{
 			name: "unsupported cipher",
 			ss: protocol.SSConfig{
 				Enabled: true, TCPPort: 25002, UDPPort: 25002,
-				Cipher: "aes-256-gcm", IPSK: "Q0FOQVJZX1NTX0lQU0tfMQ==",
-			},
+				Cipher: "aes-256-gcm", IPSK: "Q0FOQVJZX1NTX0lQU0tfMQ==", STLSSNI: "example.invalid"},
 		},
 		{
 			name: "non-base64 ipsk",
 			ss: protocol.SSConfig{
 				Enabled: true, TCPPort: 25003, UDPPort: 25003,
-				Cipher: "2022-blake3-aes-128-gcm", IPSK: "not-base64-ipsk",
-			},
+				Cipher: "2022-blake3-aes-128-gcm", IPSK: "not-base64-ipsk", STLSSNI: "example.invalid"},
 		},
 		{
 			name: "16B ipsk for aes-256-gcm",
 			ss: protocol.SSConfig{
 				Enabled: true, TCPPort: 25004, UDPPort: 25004,
-				Cipher: "2022-blake3-aes-256-gcm", IPSK: "Q0FOQVJZX1NTX0lQU0tfMQ==",
-			},
+				Cipher: "2022-blake3-aes-256-gcm", IPSK: "Q0FOQVJZX1NTX0lQU0tfMQ==", STLSSNI: "example.invalid"},
 		},
 		{
 			name: "32B ipsk for aes-128-gcm",
 			ss: protocol.SSConfig{
 				Enabled: true, TCPPort: 25005, UDPPort: 25005,
-				Cipher: "2022-blake3-aes-128-gcm", IPSK: "Q0FOQVJZX0YxNV9TU19JUFNLXzMyQllURVNfMDAwMDE=",
-			},
+				Cipher: "2022-blake3-aes-128-gcm", IPSK: "Q0FOQVJZX0YxNV9TU19JUFNLXzMyQllURVNfMDAwMDE=", STLSSNI: "example.invalid"},
 		},
 	}
 
@@ -1529,8 +1522,7 @@ func TestTier5_BugB5_SS2022ValidationRejectsBadCipherAndIPSK(t *testing.T) {
 		"ss_config": protocol.SSConfig{
 			Enabled: true, TCPPort: 25010, UDPPort: 25010,
 			Cipher: "2022-blake3-aes-256-gcm",
-			IPSK:   "Q0FOQVJZX0YxNV9TU19JUFNLXzMyQllURVNfMDAwMDE=",
-		},
+			IPSK:   "Q0FOQVJZX0YxNV9TU19JUFNLXzMyQllURVNfMDAwMDE=", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("expected 201 for valid 32B SS2022 node, got %d %s", st, string(rawOK))
@@ -1545,8 +1537,7 @@ func TestTier5_BugB5_SS2022ValidationRejectsBadCipherAndIPSK(t *testing.T) {
 		"ss_config": protocol.SSConfig{
 			Enabled: true, TCPPort: 25010, UDPPort: 25010,
 			Cipher: "2022-blake3-aes-256-gcm",
-			IPSK:   "wrong-length-or-not-base64",
-		},
+			IPSK:   "wrong-length-or-not-base64", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusBadRequest {
 		t.Fatalf("expected 400 on PUT invalid SS2022 iPSK, got %d %s", st, string(rawPutBad))
@@ -1601,8 +1592,7 @@ func TestTier5_BugB4_DeleteNodeEvictsActiveAgentWS(t *testing.T) {
 		"entry_ip":          "198.51.100.77",
 		"billing_reset_day": 1,
 		"snell_config": protocol.SnellConfig{
-			Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "evict-psk",
-		},
+			Enabled: true, Version: "v5", PublicPort: 2443, InnerPort: 31001, PSK: "evict-psk", STLSPassword: "test-only-stls", STLSSNI: "example.invalid"},
 	})
 	if st != http.StatusCreated {
 		t.Fatalf("create node failed: %d %s", st, string(rawN))
@@ -1682,8 +1672,7 @@ func TestTier5_BugB8_UpdateUserConflictDoesNotMutateNodeAccess(t *testing.T) {
 			"ss_config": protocol.SSConfig{
 				Enabled: true, TCPPort: port, UDPPort: port,
 				Cipher: "2022-blake3-aes-128-gcm",
-				IPSK:   "Q0FOQVJZX1NTX0lQU0tfMQ==",
-			},
+				IPSK:   "Q0FOQVJZX1NTX0lQU0tfMQ==", STLSSNI: "example.invalid"},
 		})
 		if st != http.StatusCreated {
 			t.Fatalf("create node %s: %d %s", name, st, string(raw))
@@ -2282,6 +2271,7 @@ func TestDefaultTFOAndAutoGrantNewSSNodeToExistingUsers(t *testing.T) {
 		"name":      "SnellOnly-ExplicitTFOFalse",
 		"public_ip": "198.51.100.99",
 		"snell_config": map[string]any{
+			"public_port": 8443, "psk": "test-psk", "stls_password": "test-secret", "stls_sni": "example.invalid",
 			"enabled": true,
 			"tfo":     false,
 		},
@@ -2504,13 +2494,14 @@ func TestConcurrentSameNodeDisjointPartialPuts(t *testing.T) {
 		"name":      "ConcurrentPartialNode",
 		"public_ip": "198.51.100.88",
 		"snell_config": map[string]any{
-			"enabled":     true,
-			"version":     "v5",
-			"public_port": 21001,
-			"inner_port":  32001,
-			"psk":         "concurrent-psk",
-			"tfo":         true,
-			"stls_sni":    "init-snell.example.com",
+			"enabled":       true,
+			"version":       "v5",
+			"public_port":   21001,
+			"inner_port":    32001,
+			"psk":           "concurrent-psk",
+			"stls_password": "fixture-only",
+			"tfo":           true,
+			"stls_sni":      "init-snell.example.com",
 		},
 		"ss_config": map[string]any{
 			"enabled":  true,
@@ -2893,5 +2884,35 @@ func TestSessionCookiesAndPasswordRevocation(t *testing.T) {
 	w := request("POST", "logout", "", cookie, false, 204)
 	if w.Result().Cookies()[0].MaxAge != -1 {
 		t.Fatal("did not clear cookie")
+	}
+}
+
+func TestServiceDraftAndRequiredFields(t *testing.T) {
+	e := newTestEnv(t, nil, "")
+	sn := map[string]any{"enabled": true, "version": "v5", "public_port": 40001, "psk": "fixture-psk", "stls_sni": "example.invalid"}
+	body := map[string]any{"name": "incomplete", "snell_config": sn}
+	st, _, out := e.do("POST", "/api/v1/admin/nodes", e.jwt, body)
+	if st != 400 || !bytes.Contains(out, []byte("stls_password")) {
+		t.Fatalf("missing field was not rejected: %d", st)
+	}
+	body["enabled"] = false
+	st, _, out = e.do("POST", "/api/v1/admin/nodes", e.jwt, body)
+	if st != 201 {
+		t.Fatalf("draft: %d", st)
+	}
+	var data struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(out, &data); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/admin/nodes/%d", data.ID)
+	st, _, _ = e.do("PUT", path, e.jwt, map[string]bool{"enabled": true})
+	if st != 400 {
+		t.Fatal("incomplete draft enabled")
+	}
+	st, _, _ = e.do("PUT", path, e.jwt, map[string]any{"enabled": true, "snell_config": map[string]string{"stls_password": "test"}})
+	if st != 200 {
+		t.Fatalf("completed draft: %d", st)
 	}
 }

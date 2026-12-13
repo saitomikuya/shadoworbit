@@ -470,8 +470,9 @@ func TestTier5_Main_ParseConfigAndRunEdgeCases(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	bindErr := runWithReady(ctx, Config{
-		ListenAddr: occupiedLn.Addr().String(),
-		DBPath:     filepath.Join(t.TempDir(), "bindfail.db"),
+		ListenAddr:       occupiedLn.Addr().String(),
+		DBPath:           filepath.Join(t.TempDir(), "bindfail.db"),
+		AdminInitialPass: "test-boot",
 	}, io.Discard, nil)
 	if bindErr == nil || !strings.Contains(bindErr.Error(), "listen") {
 		t.Fatalf("expected listen bind error, got %v", bindErr)
@@ -485,8 +486,9 @@ func TestTier5_Main_ParseConfigAndRunEdgeCases(t *testing.T) {
 
 	go func() {
 		errCh <- runWithReady(runCtx, Config{
-			ListenAddr: "127.0.0.1:0",
-			DBPath:     filepath.Join(t.TempDir(), "ready.db"),
+			ListenAddr:       "127.0.0.1:0",
+			DBPath:           filepath.Join(t.TempDir(), "ready.db"),
+			AdminInitialPass: "test-boot",
 		}, io.Discard, readyAddr)
 	}()
 

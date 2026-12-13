@@ -481,26 +481,12 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 		if snell.Obfs == "" {
 			snell.Obfs = protocol.SnellObfsOff
 		}
-		if snell.PublicPort < 1 || snell.PublicPort > 65535 {
-			return nil, nil, errors.New("snell_config.public_port must be between 1 and 65535")
-		}
-		if strings.TrimSpace(snell.PSK) == "" {
-			return nil, nil, errors.New("snell_config.psk cannot be empty when snell is enabled")
-		}
-		if strings.TrimSpace(snell.STLSPassword) == "" {
-			return nil, nil, errors.New("snell_config.stls_password cannot be empty when snell is enabled")
-		}
-		if err := validateSTLSSNI(snell.STLSSNI); err != nil {
-			return nil, nil, fmt.Errorf("invalid snell_config.stls_sni: %w", err)
-		}
+
 	}
 
 	ss := req.SSConfig
 	ss.Users = nil
 	if ss.Enabled {
-		if ss.TCPPort < 1 || ss.TCPPort > 65535 {
-			return nil, nil, errors.New("ss_config.tcp_port must be between 1 and 65535")
-		}
 		if ss.UDPPort == 0 {
 			ss.UDPPort = ss.TCPPort
 		}
@@ -508,6 +494,7 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 
 	// Reuse node protocol config validator for PSK, cipher, iPSK, SNI, and port collision checks.
 	tmpNode := store.Node{
+		Enabled:          enabled,
 		Name:             name,
 		TrafficCountMode: protocol.TrafficCountBoth,
 		ThresholdAction:  protocol.ThresholdActionStopAll,
