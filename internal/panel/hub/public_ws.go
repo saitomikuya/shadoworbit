@@ -437,7 +437,8 @@ func (h *Hub) publicBroadcasterLoop() {
 			return
 		case <-h.publicDirtyCh:
 		case <-h.publicMetricsCh:
-			delay = time.Second
+			// Batch ordinary samples. Health and visibility changes preempt this timer.
+			delay = 1500 * time.Millisecond
 		}
 		if h.publicClientCount() == 0 {
 			continue
