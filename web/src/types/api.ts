@@ -421,6 +421,15 @@ export interface KernelUpdateBatchResult {
 }
 
 export interface WebhookChannel {
+  dropped_total?: number;
+  delivery?: {
+    state: 'sending' | 'delivered' | 'retrying' | 'failed';
+    event: string;
+    attempt: number;
+    updated: string;
+    next_retry?: string;
+    error?: string;
+  };
   id: number;
   name: string;
   provider: WebhookProvider;

@@ -42,6 +42,7 @@ type cooldownKey struct {
 	EventType  string
 	TargetType string
 	TargetID   int64
+	Dimension  string
 }
 
 // Option configures Engine behavior.
@@ -111,8 +112,16 @@ type Engine struct {
 	closed bool
 	wg     sync.WaitGroup
 
-	cooldownMu sync.Mutex
-	cooldown   map[cooldownKey]time.Time
+	// mu protects the pending queue and delivery state. No network or
+	// database I/O is performed while holding it.
+	queue         []AlertEvent
+	draining      bool
+	running       int
+	dropped       uint64
+	jobs          map[cooldownKey]*delivery
+	status        map[cooldownKey]DeliveryStatus
+	cooldown      map[cooldownKey]time.Time
+	retryInterval time.Duration
 }
 
 // NewEngine creates a webhook alert Engine backed by st and optional httpClient.
@@ -126,6 +135,9 @@ func NewEngine(st *store.Store, httpClient *http.Client, opts ...Option) *Engine
 		baseCtx:         baseCtx,
 		cancelBase:      cancelBase,
 		cooldown:        make(map[cooldownKey]time.Time),
+		jobs:            make(map[cooldownKey]*delivery),
+		status:          make(map[cooldownKey]DeliveryStatus),
+		retryInterval:   time.Second,
 	}
 	if st != nil {
 		e.store = st
@@ -172,38 +184,7 @@ func (e *Engine) Notify(ctx context.Context, evt AlertEvent) {
 		return
 	}
 
-	normalized := normalizeEvent(evt, e.now)
-
-	e.mu.Lock()
-	if e.closed {
-		e.mu.Unlock()
-		return
-	}
-	e.wg.Add(1)
-	e.mu.Unlock()
-
-	go func() {
-		defer e.wg.Done()
-		select {
-		case e.sem <- struct{}{}:
-			defer func() { <-e.sem }()
-		case <-e.baseCtx.Done():
-			return
-		}
-
-		base := context.Background()
-		if ctx != nil {
-			base = context.WithoutCancel(ctx)
-		}
-		runCtx, cancel := context.WithCancel(base)
-		stop := context.AfterFunc(e.baseCtx, cancel)
-		defer func() {
-			stop()
-			cancel()
-		}()
-
-		e.dispatch(runCtx, normalized)
-	}()
+	e.enqueue(normalizeEvent(evt, e.now))
 }
 
 // Wait blocks until all in-flight Notify dispatches complete without closing the Engine.
@@ -265,17 +246,9 @@ func (e *Engine) SendTest(ctx context.Context, ch store.WebhookChannel) error {
 }
 
 func (e *Engine) dispatch(ctx context.Context, evt AlertEvent) {
-	if evt.TargetType == TargetTypeNode {
-		switch evt.Type {
-		case EventNodeOffline, EventNodeOnline, EventProcessCrashed, EventHighResourceUsage:
-			if check, ok := e.store.(interface {
-				AlertsMuted(context.Context, int64, time.Time) bool
-			}); ok && check.AlertsMuted(ctx, evt.TargetID, e.now()) {
-				return
-			}
-		}
+	if e.muted(ctx, evt) {
+		return
 	}
-
 	if e.store == nil {
 		return
 	}
@@ -289,31 +262,12 @@ func (e *Engine) dispatch(ctx context.Context, evt AlertEvent) {
 
 	cooldown := e.loadCooldownDuration(storeCtx)
 	storeCancel()
-	now := e.now().UTC()
-
 	for _, ch := range channels {
 		if ctx.Err() != nil {
 			return
 		}
-		if !ch.Enabled || !matchesSubscription(ch.SubscribedEvents, evt) {
-			continue
-		}
-		if !e.shouldSendAndRecord(ch.ID, evt, cooldown, now) {
-			continue
-		}
-		chCtx, cancel := context.WithTimeout(ctx, e.deliveryTimeout)
-		err := e.deliverOne(chCtx, ch, evt)
-		cancel()
-		if err != nil {
-			e.logger.Warn("webhook delivery failed",
-				"channel_id", ch.ID,
-				"channel_name", ch.Name,
-				"provider", ch.Provider,
-				"event", evt.Type,
-				"target_type", evt.TargetType,
-				"target_id", evt.TargetID,
-				"error", err,
-			)
+		if ch.Enabled && matchesSubscription(ch.SubscribedEvents, evt) {
+			e.schedule(ch, evt, cooldown)
 		}
 	}
 }
@@ -337,50 +291,6 @@ func (e *Engine) loadCooldownDuration(ctx context.Context) time.Duration {
 		return 0
 	}
 	return time.Duration(mins) * time.Minute
-}
-
-func (e *Engine) shouldSendAndRecord(chID int64, evt AlertEvent, cooldown time.Duration, now time.Time) bool {
-	key := cooldownKey{
-		ChannelID:  chID,
-		EventType:  evt.Type,
-		TargetType: evt.TargetType,
-		TargetID:   evt.TargetID,
-	}
-
-	e.cooldownMu.Lock()
-	defer e.cooldownMu.Unlock()
-
-	if len(e.cooldown) > 1024 && cooldown > 0 {
-		for k, ts := range e.cooldown {
-			if now.Sub(ts) >= cooldown {
-				delete(e.cooldown, k)
-			}
-		}
-	}
-
-	if evt.Resolved {
-		delete(e.cooldown, key)
-		if parents, ok := resolvedParentEvents[evt.Type]; ok {
-			for _, p := range parents {
-				delete(e.cooldown, cooldownKey{
-					ChannelID:  chID,
-					EventType:  p,
-					TargetType: evt.TargetType,
-					TargetID:   evt.TargetID,
-				})
-			}
-		}
-		return true
-	}
-
-	if cooldown <= 0 {
-		return true
-	}
-	if last, ok := e.cooldown[key]; ok && now.Sub(last) < cooldown {
-		return false
-	}
-	e.cooldown[key] = now
-	return true
 }
 
 func matchesSubscription(subscribed []string, evt AlertEvent) bool {

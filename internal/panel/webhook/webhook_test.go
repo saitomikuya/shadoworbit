@@ -834,7 +834,7 @@ func TestWebhookStalledChannelDoesNotStarveRemainingChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng := NewEngine(st, srv.Client(), WithDeliveryTimeout(150*time.Millisecond))
+	eng := NewEngine(st, srv.Client(), WithDeliveryTimeout(150*time.Millisecond), WithRetryInterval(10*time.Millisecond))
 	defer eng.Close()
 
 	eng.Notify(ctx, AlertEvent{
@@ -843,8 +843,8 @@ func TestWebhookStalledChannelDoesNotStarveRemainingChannels(t *testing.T) {
 	})
 	eng.Wait()
 
-	if slowHits.Load() != 1 {
-		t.Fatalf("expected slow channel to be attempted once, got %d", slowHits.Load())
+	if slowHits.Load() != maxAttempts {
+		t.Fatalf("expected bounded retries for the slow channel, got %d", slowHits.Load())
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -1038,9 +1038,9 @@ func TestTier5_Webhook_OversizedResponseTruncationSendTestErrorsAndCooldownPrune
 	wg.Wait()
 	raceEng.Wait()
 
-	raceEng.cooldownMu.Lock()
+	raceEng.mu.Lock()
 	countBefore := len(raceEng.cooldown)
-	raceEng.cooldownMu.Unlock()
+	raceEng.mu.Unlock()
 	if countBefore <= 1024 {
 		t.Fatalf("expected >1024 cooldown keys before expiry prune, got %d", countBefore)
 	}
@@ -1055,9 +1055,9 @@ func TestTier5_Webhook_OversizedResponseTruncationSendTestErrorsAndCooldownPrune
 	})
 	raceEng.Wait()
 
-	raceEng.cooldownMu.Lock()
+	raceEng.mu.Lock()
 	countAfter := len(raceEng.cooldown)
-	raceEng.cooldownMu.Unlock()
+	raceEng.mu.Unlock()
 	if countAfter != 1 {
 		t.Fatalf("expected stale >1024 cooldown keys pruned down to 1, got %d", countAfter)
 	}
@@ -1163,7 +1163,7 @@ func TestChineseFormattingHelpers(t *testing.T) {
 	if got := FormatBytes(0); got != "0 B" {
 		t.Fatalf("FormatBytes(0) = %q", got)
 	}
-	if got := FormatBytes(50 * 1024 * 1024 * 1024); got != "50.0 GB" {
+	if got := FormatBytes(50 * 1024 * 1024 * 1024); got != "50.0 GiB" {
 		t.Fatalf("FormatBytes(50GiB) = %q", got)
 	}
 	if got := FormatDuration(10*time.Minute + 5*time.Second); got != "10 分钟" {

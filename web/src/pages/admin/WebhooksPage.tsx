@@ -341,6 +341,18 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                   </div>
                 </div>
 
+                {w.delivery && (
+                  <p className={w.delivery.error ? 'text-xs text-rose-700 dark:text-rose-300' : 'text-xs text-slate-600 dark:text-slate-300'}>
+                    {{sending:'发送中', delivered:'投递成功', retrying:'等待重试', failed:'投递失败'}[w.delivery.state]}
+                    {' · '}{EVENT_LABELS[w.delivery.event] || w.delivery.event} · {new Date(w.delivery.updated).toLocaleString('zh-CN')}
+                    {w.delivery.attempt > 1 && ' · 第 ' + w.delivery.attempt + ' 次尝试'}
+                    {w.delivery.error && ' · ' + w.delivery.error}
+                    {w.delivery.next_retry && ' · 将于 ' + new Date(w.delivery.next_retry).toLocaleTimeString('zh-CN') + ' 重试'}
+                  </p>
+                )}
+                {!!w.dropped_total && <p className="text-xs text-amber-800 dark:text-amber-300">
+                  本次启动后，全局通知队列已满而跳过 {w.dropped_total} 项投递。
+                </p>}
                 <div className="flex flex-wrap gap-1.5">
                   {(w.subscribed_events || []).map((ev) => (
                     <span

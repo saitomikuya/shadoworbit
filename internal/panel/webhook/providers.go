@@ -69,7 +69,7 @@ func (e *Engine) deliverOne(ctx context.Context, ch store.WebhookChannel, evt Al
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: HTTP %d: %s", ErrProviderResponse, resp.StatusCode, truncateSnippet(body))
+		return httpFailure(resp.StatusCode)
 	}
 
 	switch ch.Provider {
@@ -84,20 +84,12 @@ func (e *Engine) deliverOne(ctx context.Context, ch store.WebhookChannel, evt Al
 	}
 }
 
-func truncateSnippet(body []byte) string {
-	s := strings.TrimSpace(string(body))
-	if len(s) > 256 {
-		return truncateUTF8(s, 256)
-	}
-	return s
-}
-
 // FormatBytes formats a byte count into a human-readable string using base-1024 units.
 func FormatBytes(b uint64) string {
 	if b < 1024 {
 		return fmt.Sprintf("%d B", b)
 	}
-	units := []string{"B", "KB", "MB", "GB", "TB", "PB", "EB"}
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
 	val := float64(b)
 	idx := 0
 	for val >= 1024 && idx < len(units)-1 {

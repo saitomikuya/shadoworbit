@@ -461,7 +461,9 @@ func (s *server) handleKernelUpdate(w http.ResponseWriter, r *http.Request, _ *a
 
 type webhookChannelDTO struct {
 	store.WebhookChannel
-	CustomTemplate string `json:"custom_template,omitempty"`
+	Delivery       *webhook.DeliveryStatus `json:"delivery,omitempty"`
+	Dropped        uint64                  `json:"dropped_total,omitempty"`
+	CustomTemplate string                  `json:"custom_template,omitempty"`
 }
 
 type webhookChannelRequest struct {
@@ -651,6 +653,7 @@ func (s *server) handleListWebhooks(w http.ResponseWriter, r *http.Request, _ *a
 		return
 	}
 	out := make([]webhookChannelDTO, 0, len(channels))
+	statuses, dropped := s.webhook.Status()
 	for _, ch := range channels {
 		// Do not fetch a custom template, headers, path or query string for a list.
 		target := "已配置"
@@ -658,7 +661,11 @@ func (s *server) handleListWebhooks(w http.ResponseWriter, r *http.Request, _ *a
 			target = u.Scheme + "://" + u.Host + "/…"
 		}
 		ch.URL, ch.Secret = target, ""
-		out = append(out, webhookChannelDTO{WebhookChannel: ch})
+		dto := webhookChannelDTO{WebhookChannel: ch, Dropped: dropped}
+		if v, ok := statuses[ch.ID]; ok {
+			dto.Delivery = &v
+		}
+		out = append(out, dto)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -807,6 +814,7 @@ func (s *server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request, _ *
 		}
 	}
 
+	s.webhook.ResetChannel(id)
 	updated, err := s.store.GetWebhookChannelByID(r.Context(), id)
 	if err != nil {
 		writeJSON(w, http.StatusOK, s.toWebhookDTO(r, *ch))
@@ -829,6 +837,7 @@ func (s *server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request, _ *
 		writeError(w, http.StatusInternalServerError, "failed to delete webhook channel")
 		return
 	}
+	s.webhook.ResetChannel(id)
 	_ = s.store.SetSetting(r.Context(), fmt.Sprintf("webhook_custom_template:%d", id), "")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -854,9 +863,9 @@ func (s *server) handleTestWebhook(w http.ResponseWriter, r *http.Request, _ *au
 		case errors.Is(err, webhook.ErrInvalidSecretConfig),
 			errors.Is(err, webhook.ErrInvalidURL),
 			errors.Is(err, webhook.ErrUnsupportedProvider):
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeError(w, http.StatusBadRequest, webhook.DeliveryError(err))
 		default:
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeError(w, http.StatusBadGateway, webhook.DeliveryError(err))
 		}
 		return
 	}

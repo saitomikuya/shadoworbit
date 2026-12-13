@@ -53,6 +53,7 @@ var (
 
 // AlertEvent represents a normalized panel or agent alert notification.
 type AlertEvent struct {
+	Dimension  string    `json:"-"` // Separate CPU and RAM cooldowns without changing provider payloads.
 	Type       string    `json:"type"`
 	Severity   string    `json:"severity"`
 	TargetType string    `json:"target_type"`
