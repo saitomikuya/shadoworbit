@@ -2988,3 +2988,63 @@ func TestAccessReasonsAgreeWithCompilerAndSubscription(t *testing.T) {
 	}
 	check("no_entry")
 }
+
+func TestPublicETagMaintenanceAndThresholdPrivacy(t *testing.T) {
+	e := newTestEnv(t, nil, "")
+	st, _, _ := e.do("POST", "/api/v1/admin/nodes", e.jwt, map[string]any{
+		"name": "test", "traffic_threshold_bytes": 75000, "enabled": true,
+	})
+	if st != 201 {
+		t.Fatal(st)
+	}
+	get := func(etag string, want int) (string, protocol.PublicStatusSnapshot) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/v1/public/status", nil)
+		r.Header.Set("If-None-Match", etag)
+		w := httptest.NewRecorder()
+		e.srv.Config.Handler.ServeHTTP(w, r)
+		var snap protocol.PublicStatusSnapshot
+		if w.Code != want || w.Header().Get("ETag") == "" {
+			t.Fatalf("missing or invalid ETag: %d", w.Code)
+		}
+		if want == 200 {
+			if json.Unmarshal(w.Body.Bytes(), &snap) != nil || len(snap.Nodes) != 1 || snap.Epoch == "" || snap.Revision == 0 {
+				t.Fatal("missing versioned view")
+			}
+		} else if w.Body.Len() != 0 {
+			t.Fatal("304 contained data")
+		}
+		return w.Header().Get("ETag"), snap
+	}
+	tag, prev := get("", 200)
+	get(tag, 304)
+	if prev.Nodes[0].LimitType != "threshold" || prev.Nodes[0].TrafficPercent != 0 {
+		t.Fatal("zero threshold usage was misclassified")
+	}
+	st, _, _ = e.do("PUT", "/api/v1/admin/nodes/1/maintenance", e.jwt, map[string]any{
+		"until": time.Now().Add(time.Hour), "reason": "升级", "mute_alerts": true,
+	})
+	if st != 200 || !e.store.AlertsMuted(t.Context(), 1, time.Now()) || e.store.AlertsMuted(t.Context(), 1, time.Now().Add(2*time.Hour)) {
+		t.Fatal("maintenance mute expiry")
+	}
+	old, snap := get(tag, 200)
+	if snap.Epoch != prev.Epoch || snap.Revision <= prev.Revision || snap.Nodes[0].MaintenanceReason != "升级" || snap.Nodes[0].MaintenanceUntil == "" {
+		t.Fatal("missing maintenance update")
+	}
+	st, _, _ = e.do("PUT", "/api/v1/admin/settings", e.jwt, map[string]bool{"percentage_only": true})
+	if st != 200 {
+		t.Fatal(st)
+	}
+	tag, snap = get(old, 200)
+	if !snap.PercentageOnly || snap.Nodes[0].TrafficLimitBytes != 0 || snap.Nodes[0].LimitType != "threshold" {
+		t.Fatal("stale privacy")
+	}
+	st, _, _ = e.do("PUT", "/api/v1/admin/nodes/1/maintenance", e.jwt, map[string]bool{"clear": true})
+	if st != 200 {
+		t.Fatal(st)
+	}
+	_, snap = get(tag, 200)
+	if snap.Nodes[0].MaintenanceReason != "" || snap.Nodes[0].MaintenanceUntil != "" {
+		t.Fatal("stale maintenance")
+	}
+}

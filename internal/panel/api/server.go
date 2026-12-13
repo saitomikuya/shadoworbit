@@ -126,6 +126,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/admin/nodes/reorder", s.requireAdminJWT(s.handleReorderNodes))
 	mux.HandleFunc("POST /api/v1/admin/nodes/reorder", s.requireAdminJWT(s.handleReorderNodes))
 	mux.HandleFunc("GET /api/v1/admin/nodes/{id}", s.requireAdminJWT(s.handleGetNode))
+	mux.HandleFunc("PUT /api/v1/admin/nodes/{id}/maintenance", s.requireAdminJWT(s.handleMaintenance))
 	mux.HandleFunc("PUT /api/v1/admin/nodes/{id}", s.requireAdminJWT(s.handleUpdateNode))
 	mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.requireAdminJWT(s.handleDeleteNode))
 	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/reset-traffic", s.requireAdminJWT(s.handleResetNodeTraffic))

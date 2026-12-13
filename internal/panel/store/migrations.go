@@ -353,6 +353,13 @@ CREATE INDEX IF NOT EXISTS cycle_credits_day ON cycle_credits(day);
 
 `,
 	},
+	{version: 9, name: "009_node_maintenance", ddl: `
+ CREATE TABLE IF NOT EXISTS node_maintenance (
+  node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+  until_utc TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  mute_alerts INTEGER NOT NULL DEFAULT 0 CHECK(mute_alerts IN(0,1))
+ );`},
 }
 
 // Migrate applies all pending schema migrations idempotently.

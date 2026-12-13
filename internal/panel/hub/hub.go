@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -56,12 +57,15 @@ type Hub struct {
 	statusLocksMu sync.Mutex
 	statusLocks   map[int64]*sync.Mutex
 
-	publicMu      sync.Mutex
-	publicClients map[uint64]*publicClient
-	publicDirtyCh chan struct{}
+	publicMu        sync.Mutex
+	publicClients   map[uint64]*publicClient
+	publicDirtyCh   chan struct{}
+	publicMetricsCh chan struct{}
+	publicEpoch     string
+	publicBarrier   atomic.Uint64
 
 	publicVersion atomic.Uint64
-	publicBuildMu sync.Mutex
+	publicBuild   chan struct{}
 	publicCacheMu sync.RWMutex
 	publicCache   cachedPublicPayload
 }
@@ -70,26 +74,27 @@ type Hub struct {
 func NewHub(st *store.Store, notifier AlertNotifier, opts ...Option) *Hub {
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	h := &Hub{
-		store:          st,
-		notifier:       notifier,
-		logger:         slog.Default(),
-		now:            time.Now,
-		pingInterval:   defaultPingInterval,
-		pingTimeout:    defaultPingTimeout,
-		writeTimeout:   defaultWriteTimeout,
+		store:             st,
+		notifier:          notifier,
+		logger:            slog.Default(),
+		now:               time.Now,
+		pingInterval:      defaultPingInterval,
+		pingTimeout:       defaultPingTimeout,
+		writeTimeout:      defaultWriteTimeout,
 		readLimit:         defaultReadLimit,
 		publicDebounce:    defaultPublicDebounce,
 		offlineAlertDelay: defaultOfflineAlertDelay,
-		baseCtx:        baseCtx,
-		cancelBase:     cancelBase,
-		sessions:       make(map[int64]*agentSession),
-		telemetry:      make(map[int64]NodeTelemetry),
-		kernelUpdates:  make(map[int64]KernelUpdateStatus),
-		offlinePending: make(map[int64]time.Time),
-		offlineAlerted: make(map[int64]bool),
-		statusLocks:    make(map[int64]*sync.Mutex),
-		publicClients:  make(map[uint64]*publicClient),
-		publicDirtyCh:  make(chan struct{}, 1),
+		baseCtx:           baseCtx,
+		cancelBase:        cancelBase,
+		sessions:          make(map[int64]*agentSession),
+		telemetry:         make(map[int64]NodeTelemetry),
+		kernelUpdates:     make(map[int64]KernelUpdateStatus),
+		offlinePending:    make(map[int64]time.Time),
+		offlineAlerted:    make(map[int64]bool),
+		statusLocks:       make(map[int64]*sync.Mutex),
+		publicClients:     make(map[uint64]*publicClient),
+		publicDirtyCh:     make(chan struct{}, 1),
+		publicMetricsCh:   make(chan struct{}, 1), publicBuild: make(chan struct{}, 1), publicEpoch: rand.Text(),
 	}
 
 	for _, opt := range opts {

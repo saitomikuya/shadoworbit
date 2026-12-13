@@ -638,6 +638,7 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 	h.mu.Lock()
 	cur := h.sessions[s.nodeID]
 	stillCurrent := !h.closed && cur != nil && cur.id == s.id && !s.superseded.Load()
+	healthChanged := h.telemetry[s.nodeID].Health != m.Health
 	if stillCurrent {
 		tel := h.telemetry[s.nodeID]
 		tel.NodeID = s.nodeID
@@ -674,7 +675,11 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 		}
 	}
 
-	h.triggerPublicBroadcast()
+	if healthChanged {
+		h.triggerPublicBroadcast()
+	} else {
+		h.triggerPublicMetrics()
+	}
 }
 
 func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {

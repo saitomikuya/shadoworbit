@@ -4,6 +4,12 @@ package protocol
 // Compile-time safety: it must NEVER contain PublicIP, CustomEntryHost, CustomEntryPort,
 // SnellConfig, SSConfig, DNSUnlockServer, Token, TokenHash, or any user PII.
 type PublicNodeView struct {
+	LimitType         string `json:"limit_type"`
+	CoreAEnabled      bool   `json:"core_a_enabled"`
+	CoreBEnabled      bool   `json:"core_b_enabled"`
+	MaintenanceUntil  string `json:"maintenance_until"`
+	MaintenanceReason string `json:"maintenance_reason"`
+
 	ID                int64   `json:"id"`
 	Name              string  `json:"name"`
 	RegionTag         string  `json:"region_tag"`
@@ -29,6 +35,8 @@ type PublicNodeView struct {
 
 // PublicStatusSnapshot is returned by GET /api/v1/public/status and pushed via /api/v1/public/ws.
 type PublicStatusSnapshot struct {
+	Epoch          string           `json:"epoch"`
+	Revision       uint64           `json:"revision"`
 	SiteTitle      string           `json:"site_title"`
 	Announcement   string           `json:"announcement"`
 	PercentageOnly bool             `json:"percentage_only"`

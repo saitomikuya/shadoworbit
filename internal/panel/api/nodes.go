@@ -19,11 +19,12 @@ import (
 )
 
 type nodeDTO struct {
-	SentConfigRevision   int64 `json:"sent_config_revision"`
-	FailedConfigRevision int64 `json:"failed_config_revision"`
-	ConfirmedMeter       bool  `json:"confirmed_meter"`
-	PendingBatches       int   `json:"pending_batches"`
-	MeterDelayed         bool  `json:"meter_delayed"`
+	Maintenance          *store.Maintenance `json:"maintenance,omitempty"`
+	SentConfigRevision   int64              `json:"sent_config_revision"`
+	FailedConfigRevision int64              `json:"failed_config_revision"`
+	ConfirmedMeter       bool               `json:"confirmed_meter"`
+	PendingBatches       int                `json:"pending_batches"`
+	MeterDelayed         bool               `json:"meter_delayed"`
 	store.Node
 	NodeToken         string  `json:"node_token,omitempty"`
 	LBGroupID         *int64  `json:"lb_group_id"`
@@ -376,6 +377,11 @@ func (s *server) handleListNodes(w http.ResponseWriter, r *http.Request, _ *auth
 		writeError(w, http.StatusInternalServerError, "failed to list node lb group membership")
 		return
 	}
+	maint, err := s.store.ListMaintenance(r.Context(), time.Now())
+	if err != nil {
+		writeError(w, 500, "failed to load maintenance")
+		return
+	}
 	out := make([]nodeSummary, 0, len(nodes))
 	for _, n := range nodes {
 		if g, ok := groupMap[n.ID]; ok {
@@ -383,6 +389,7 @@ func (s *server) handleListNodes(w http.ResponseWriter, r *http.Request, _ *auth
 		} else {
 			out = append(out, summarizeNode(s.toNodeDTO(n, "")))
 		}
+		out[len(out)-1].Maintenance = maint[n.ID]
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1249,4 +1256,48 @@ func (s *server) syncNodeIDs(ctx context.Context, nodeIDs []int64) {
 			s.logger.Warn("sync node failed", "node_id", nid, "err", err)
 		}
 	}
+}
+
+func (s *server) handleMaintenance(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, 400, "invalid node")
+		return
+	}
+	var req struct {
+		Until  *time.Time `json:"until"`
+		Reason string     `json:"reason"`
+		Mute   bool       `json:"mute_alerts"`
+		Clear  bool       `json:"clear"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, 400, "invalid maintenance")
+		return
+	}
+	var m store.Maintenance
+	if !req.Clear {
+		if req.Until == nil || !req.Until.After(time.Now()) {
+			writeError(w, 400, "维护结束时间须晚于当前时间")
+			return
+		}
+		m = store.Maintenance{Until: req.Until.UTC(), Reason: strings.TrimSpace(req.Reason), MuteAlerts: req.Mute}
+		if len([]rune(m.Reason)) > 80 || hasControlChars(m.Reason) {
+			writeError(w, 400, "公开原因应在 80 字内且不能换行")
+			return
+		}
+	}
+	if _, err := s.store.GetNodeByID(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, 404, "node not found")
+		} else {
+			writeError(w, 500, "failed to read node")
+		}
+		return
+	}
+	if err := s.store.SetMaintenance(r.Context(), id, m); err != nil {
+		writeError(w, 500, "failed to update maintenance")
+		return
+	}
+	s.hub.BroadcastPublicStatus()
+	writeJSON(w, 200, map[string]bool{"active": !req.Clear})
 }

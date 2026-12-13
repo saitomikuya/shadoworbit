@@ -254,7 +254,7 @@ func TestF01_Tier1_PublicStatusExact19Keys(t *testing.T) {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		t.Fatalf("unmarshal public status: %v", err)
 	}
-	expectedTop := []string{"site_title", "announcement", "percentage_only", "nodes"}
+	expectedTop := []string{"epoch", "revision", "site_title", "announcement", "percentage_only", "nodes"}
 	if len(top) != len(expectedTop) {
 		t.Fatalf("expected %d top-level keys, got %d: %v", len(expectedTop), len(top), top)
 	}
@@ -279,6 +279,7 @@ func TestF01_Tier1_PublicStatusExact19Keys(t *testing.T) {
 		"uptime_seconds", "rx_bps", "tx_bps", "total_rx_bytes", "total_tx_bytes",
 		"traffic_used_bytes", "traffic_limit_bytes", "traffic_percent", "percentage_only",
 		"core_a_healthy", "core_b_healthy",
+		"core_a_enabled", "core_b_enabled", "limit_type", "maintenance_until", "maintenance_reason",
 	}
 	if len(nodeObj) != len(expectedNodeKeys) {
 		t.Fatalf("expected exact %d PublicNodeView keys, got %d: %v", len(expectedNodeKeys), len(nodeObj), nodeObj)

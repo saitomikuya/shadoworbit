@@ -23,7 +23,7 @@ func assertRedactedSnapshotJSON(t *testing.T, raw []byte) {
 		t.Fatalf("unmarshal snapshot json: %v", err)
 	}
 
-	expectedTop := []string{"site_title", "announcement", "percentage_only", "nodes"}
+	expectedTop := []string{"epoch", "revision", "site_title", "announcement", "percentage_only", "nodes"}
 	if len(top) != len(expectedTop) {
 		t.Fatalf("expected %d top-level keys, got %d: %v", len(expectedTop), len(top), top)
 	}
@@ -64,6 +64,7 @@ func assertRedactedSnapshotJSON(t *testing.T, raw []byte) {
 		"uptime_seconds", "rx_bps", "tx_bps", "total_rx_bytes", "total_tx_bytes",
 		"traffic_used_bytes", "traffic_limit_bytes", "traffic_percent", "percentage_only",
 		"core_a_healthy", "core_b_healthy",
+		"core_a_enabled", "core_b_enabled", "limit_type", "maintenance_until", "maintenance_reason",
 	}
 	nodes, _ := top["nodes"].([]any)
 	for i, item := range nodes {
@@ -234,7 +235,8 @@ func TestServePublicWS_InitialAndSlowClientNonBlocking(t *testing.T) {
 		t.Fatalf("unexpected initial public ws snapshot: %+v err=%v", initSnap, err)
 	}
 
-	// Connect agent and send multiple metrics bursts to trigger > publicSendQueueCap broadcasts.
+	// Exercise queue overflow with explicit broadcasts and the final
+	// coalesced metric. The slow client does not read any of them.
 	agentConn, _, err := dialAgentWS(ctx, srv.URL, tok)
 	if err != nil {
 		t.Fatal(err)
@@ -251,18 +253,22 @@ func TestServePublicWS_InitialAndSlowClientNonBlocking(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if i < 8 {
+			h.BroadcastPublicStatus()
+		}
 		time.Sleep(25 * time.Millisecond)
 	}
 
 	// Fast client must observe live online status and latest CPU without being blocked by slowConn.
-	deadline := time.Now().Add(4 * time.Second)
+	// coder/websocket closes the socket if a read context expires.
+	// Use a single deadline instead of repeatedly aborting the connection.
+	rctx, rcancel := context.WithTimeout(ctx, 4*time.Second)
+	defer rcancel()
 	gotLatest := false
-	for time.Now().Before(deadline) {
-		rctx, rcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	for rctx.Err() == nil {
 		_, frame, readErr := fastConn.Read(rctx)
-		rcancel()
 		if readErr != nil {
-			continue
+			t.Fatal(readErr)
 		}
 		assertRedactedSnapshotJSON(t, frame)
 		var snap protocol.PublicStatusSnapshot

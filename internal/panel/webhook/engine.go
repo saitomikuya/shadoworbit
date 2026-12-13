@@ -265,6 +265,17 @@ func (e *Engine) SendTest(ctx context.Context, ch store.WebhookChannel) error {
 }
 
 func (e *Engine) dispatch(ctx context.Context, evt AlertEvent) {
+	if evt.TargetType == TargetTypeNode {
+		switch evt.Type {
+		case EventNodeOffline, EventNodeOnline, EventProcessCrashed, EventHighResourceUsage:
+			if check, ok := e.store.(interface {
+				AlertsMuted(context.Context, int64, time.Time) bool
+			}); ok && check.AlertsMuted(ctx, evt.TargetID, e.now()) {
+				return
+			}
+		}
+	}
+
 	if e.store == nil {
 		return
 	}

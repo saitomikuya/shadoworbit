@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 )
 
 type cachedPublicPayload struct {
+	built   time.Time
 	version uint64
 	payload []byte
 }
@@ -22,12 +24,12 @@ type cachedPublicPayload struct {
 type publicClient struct {
 	id     uint64
 	conn   *websocket.Conn
-	sendCh chan []byte
+	sendCh chan cachedPublicPayload
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-func (c *publicClient) enqueue(payload []byte) {
+func (c *publicClient) enqueue(payload cachedPublicPayload) {
 	select {
 	case c.sendCh <- payload:
 		return
@@ -55,12 +57,7 @@ func (h *Hub) BuildPublicSnapshot(ctx context.Context) (protocol.PublicStatusSna
 		ctx = h.baseCtx
 	}
 
-	settings, err := h.store.GetAllSettings(ctx)
-	if err != nil {
-		return protocol.PublicStatusSnapshot{}, err
-	}
-
-	nodes, err := h.store.ListNodes(ctx)
+	settings, nodes, err := h.store.PublicInputs(ctx, h.now())
 	if err != nil {
 		return protocol.PublicStatusSnapshot{}, err
 	}
@@ -85,9 +82,6 @@ func (h *Hub) BuildPublicSnapshot(ctx context.Context) (protocol.PublicStatusSna
 
 	views := make([]protocol.PublicNodeView, 0, len(nodes))
 	for _, n := range nodes {
-		if !n.Enabled {
-			continue
-		}
 
 		_, isLive := onlineSet[n.ID]
 		status := protocol.NodeStatusOffline
@@ -169,7 +163,16 @@ func (h *Hub) BuildPublicSnapshot(ctx context.Context) (protocol.PublicStatusSna
 			}
 		}
 
+		limitType := "unlimited"
+		if n.TrafficLimitBytes > 0 {
+			limitType = "limit"
+		} else if n.TrafficThresholdBytes > 0 {
+			limitType = "threshold"
+		}
 		views = append(views, protocol.PublicNodeView{
+			LimitType:    limitType,
+			CoreAEnabled: n.SnellConfig.Enabled, CoreBEnabled: n.SSConfig.Enabled,
+			MaintenanceUntil: n.MaintenanceUntil, MaintenanceReason: n.MaintenanceReason,
 			ID:                n.ID,
 			Name:              n.Name,
 			RegionTag:         n.RegionTag,
@@ -210,45 +213,60 @@ func (h *Hub) getOrBuildPublicPayload(ctx context.Context) ([]byte, uint64, erro
 		ctx = h.baseCtx
 	}
 
-	curVer := h.publicVersion.Load()
-	h.publicCacheMu.RLock()
-	if h.publicCache.payload != nil && h.publicCache.version == curVer {
-		payload := h.publicCache.payload
+	hit := func() (cachedPublicPayload, bool) {
+		h.publicCacheMu.RLock()
+		view := h.publicCache
 		h.publicCacheMu.RUnlock()
-		return payload, curVer, nil
+		return view, view.payload != nil && view.version == h.publicVersion.Load() && time.Since(view.built) < 15*time.Second
 	}
-	h.publicCacheMu.RUnlock()
-
-	h.publicBuildMu.Lock()
-	defer h.publicBuildMu.Unlock()
-
-	curVer = h.publicVersion.Load()
-	h.publicCacheMu.RLock()
-	if h.publicCache.payload != nil && h.publicCache.version == curVer {
-		payload := h.publicCache.payload
-		h.publicCacheMu.RUnlock()
-		return payload, curVer, nil
+	if v, ok := hit(); ok {
+		return v.payload, v.version, nil
 	}
-	h.publicCacheMu.RUnlock()
-
-	snap, err := h.BuildPublicSnapshot(ctx)
-	if err != nil {
-		return nil, 0, err
+	select {
+	case h.publicBuild <- struct{}{}:
+		defer func() { <-h.publicBuild }()
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
 	}
-	payload, err := json.Marshal(snap)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	if h.publicVersion.Load() == curVer {
-		h.publicCacheMu.Lock()
-		h.publicCache = cachedPublicPayload{
-			version: curVer,
-			payload: payload,
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
 		}
+		old, ok := hit()
+		if ok {
+			return old.payload, old.version, nil
+		}
+		ver := h.publicVersion.Load()
+		if old.version == ver {
+			h.publicVersion.CompareAndSwap(ver, ver+1)
+			continue
+		}
+		snap, err := h.BuildPublicSnapshot(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		snap.Epoch = h.publicEpoch
+		snap.Revision = ver
+		payload, err := json.Marshal(snap)
+		if err != nil {
+			return nil, 0, err
+		}
+		h.publicCacheMu.Lock()
+		// Never publish a result built across a privacy or configuration change.
+		if h.publicVersion.Load() != ver {
+			h.publicCacheMu.Unlock()
+			continue
+		}
+		h.publicCache = cachedPublicPayload{version: ver, payload: payload, built: time.Now()}
 		h.publicCacheMu.Unlock()
+		return payload, ver, nil
 	}
-	return payload, curVer, nil
+}
+
+// PublicResponse shares bytes and the weak ETag between conditional REST reads.
+func (h *Hub) PublicResponse(ctx context.Context) ([]byte, string, error) {
+	p, v, err := h.getOrBuildPublicPayload(ctx)
+	return p, fmt.Sprintf(`W/"%s-%d"`, h.publicEpoch, v), err
 }
 
 // GetPublicSnapshotJSON returns the marshaled PublicStatusSnapshot JSON using the
@@ -261,7 +279,9 @@ func (h *Hub) GetPublicSnapshotJSON(ctx context.Context) ([]byte, error) {
 // InvalidatePublicSnapshot bumps the public snapshot version so subsequent reads
 // rebuild fresh state without forcing a WS broadcast.
 func (h *Hub) InvalidatePublicSnapshot() {
-	h.publicVersion.Add(1)
+	h.publicCacheMu.Lock()
+	h.publicBarrier.Store(h.publicVersion.Add(1))
+	h.publicCacheMu.Unlock()
 }
 
 // ServePublicWS upgrades an unauthenticated visitor WebSocket, immediately pushes
@@ -295,7 +315,7 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 	client := &publicClient{
 		id:     h.nextSessionID.Add(1),
 		conn:   conn,
-		sendCh: make(chan []byte, publicSendQueueCap),
+		sendCh: make(chan cachedPublicPayload, publicSendQueueCap),
 		ctx:    ctx,
 		cancel: cancel,
 	}
@@ -303,7 +323,7 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 	var servedVer uint64
 	if initialBytes, ver, err := h.getOrBuildPublicPayload(ctx); err == nil {
 		servedVer = ver
-		client.enqueue(initialBytes)
+		client.enqueue(cachedPublicPayload{version: ver, payload: initialBytes})
 	}
 
 	h.publicMu.Lock()
@@ -346,8 +366,11 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 			<-readerDone
 			return
 		case payload := <-client.sendCh:
+			if payload.version < h.publicBarrier.Load() {
+				continue
+			}
 			wctx, wcancel := context.WithTimeout(ctx, h.writeTimeout)
-			err := conn.Write(wctx, websocket.MessageText, payload)
+			err := conn.Write(wctx, websocket.MessageText, payload.payload)
 			wcancel()
 			if err != nil {
 				cancel()
@@ -366,12 +389,20 @@ func (h *Hub) BroadcastPublicStatus() {
 }
 
 func (h *Hub) triggerPublicBroadcast() {
-	h.publicVersion.Add(1)
+	h.InvalidatePublicSnapshot()
 	if h.isClosed() {
 		return
 	}
 	select {
 	case h.publicDirtyCh <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Hub) triggerPublicMetrics() {
+	h.publicVersion.Add(1)
+	select {
+	case h.publicMetricsCh <- struct{}{}:
 	default:
 	}
 }
@@ -383,7 +414,7 @@ func (h *Hub) publicClientCount() int {
 	return n
 }
 
-func (h *Hub) broadcastPublicBytes(payload []byte) {
+func (h *Hub) broadcastPublicBytes(payload cachedPublicPayload) {
 	h.publicMu.Lock()
 	clients := make([]*publicClient, 0, len(h.publicClients))
 	for _, c := range h.publicClients {
@@ -399,42 +430,50 @@ func (h *Hub) broadcastPublicBytes(payload []byte) {
 func (h *Hub) publicBroadcasterLoop() {
 	defer h.wg.Done()
 	for {
+		delay := h.publicDebounce
 		select {
 		case <-h.baseCtx.Done():
 			return
 		case <-h.publicDirtyCh:
+		case <-h.publicMetricsCh:
+			delay = time.Second
 		}
-
-		if h.publicDebounce > 0 {
-			timer := time.NewTimer(h.publicDebounce)
-			for {
-				select {
-				case <-h.baseCtx.Done():
-					timer.Stop()
-					return
-				case <-h.publicDirtyCh:
-					// Coalesce burst updates within the debounce window.
-				case <-timer.C:
-					goto flush
+		if h.publicClientCount() == 0 {
+			continue
+		}
+		timer := time.NewTimer(delay)
+		for {
+			select {
+			case <-h.baseCtx.Done():
+				timer.Stop()
+				return
+			case <-h.publicDirtyCh:
+				if delay > h.publicDebounce {
+					delay = h.publicDebounce
+					timer.Reset(delay)
 				}
+			case <-h.publicMetricsCh:
+			case <-timer.C:
+				goto flush
 			}
 		}
-
 	flush:
 		if h.publicClientCount() == 0 {
 			continue
 		}
-
 		ctx, cancel := context.WithTimeout(h.baseCtx, 5*time.Second)
-		payload, _, err := h.getOrBuildPublicPayload(ctx)
+		payload, ver, err := h.getOrBuildPublicPayload(ctx)
 		cancel()
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				h.logger.Warn("hub: build public snapshot failed", "err", err)
+				h.triggerPublicMetrics()
 			}
 			continue
 		}
-		h.broadcastPublicBytes(payload)
+		if ver >= h.publicBarrier.Load() {
+			h.broadcastPublicBytes(cachedPublicPayload{payload: payload, version: ver})
+		}
 	}
 }
 
