@@ -1171,7 +1171,7 @@ func buildSafeSettingsDTO(all map[string]string) safeSettingsDTO {
 	}
 	agentDockerImage := strings.TrimSpace(all["agent_docker_image"])
 	if agentDockerImage == "" {
-		agentDockerImage = "saitomikuya/shadoworbit-agent:latest"
+		agentDockerImage = store.DefaultAgentImage
 	}
 	logMaxEntries := parseInt("traffic_log_max_entries", store.DefaultTrafficLogMaxEntries)
 	if logMaxEntries <= 0 {

@@ -15,6 +15,10 @@ import (
 	"snell-panel/internal/protocol"
 )
 
+// DefaultAgentImage matches the stable Panel image in deploy/docker-compose.yml.
+// Existing databases retain their configured repository and tag.
+const DefaultAgentImage = "saitomikuya/shadoworbit-agent:v1.2.0"
+
 // SeedConfig controls initial insert-if-missing database seeding on startup.
 type SeedConfig struct {
 	AdminInitialPass string // required only for a new administrator
@@ -102,7 +106,7 @@ func (s *Store) SeedDefaults(ctx context.Context, cfg SeedConfig) error {
 			{"alert_user_quota_exhausted", "true"},
 			{"default_upstream_dns", "1.1.1.1:53"},
 			{"default_local_dns_port", "15353"},
-			{"agent_docker_image", "saitomikuya/shadoworbit-agent:latest"},
+			{"agent_docker_image", DefaultAgentImage},
 			{"traffic_log_max_entries", "10000"},
 			{"kernel_versions_cache", "{}"},
 		}

@@ -239,12 +239,22 @@ func TestSeedDefaultsIdempotent(t *testing.T) {
 	if err != nil || len(dnsGroups) != 1 || dnsGroups[0].Name != "主流流媒体与 AI 解锁" || len(dnsGroups[0].Rules) < 10 {
 		t.Fatalf("expected seeded default DNS rule group, got %+v, err=%v", dnsGroups, err)
 	}
+	if got, err := s.GetSetting(ctx, "agent_docker_image"); err != nil || got != DefaultAgentImage {
+		t.Fatalf("unexpected default Agent image %q, err=%v", got, err)
+	}
+	const previousImage = "registry.example.org/agent:legacy"
+	if err := s.SetSetting(ctx, "agent_docker_image", previousImage); err != nil {
+		t.Fatal(err)
+	}
 	// Deleting the seeded DNS group and calling SeedDefaults again must NOT recreate it.
 	if err := s.DeleteDNSRuleGroup(ctx, dnsGroups[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SeedDefaults(ctx, SeedConfig{}); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.GetSetting(ctx, "agent_docker_image"); err != nil || got != previousImage {
+		t.Fatalf("re-seeding changed the installed image %q, err=%v", got, err)
 	}
 	dnsGroupsAfter, err := s.ListDNSRuleGroups(ctx)
 	if err != nil || len(dnsGroupsAfter) != 0 {

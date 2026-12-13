@@ -620,8 +620,7 @@ export function SettingsPage() {
               Docker 镜像、内核下载加速与日志存储
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              配置节点管理页“安装命令”生成的默认节点端 Docker 镜像（管理端镜像为{' '}
-              <code className="font-mono">saitomikuya/shadoworbit:latest</code>）、内核更新加速代理，以及流量明细日志保存上限。
+              设置节点安装命令、内核下载代理和流量明细保留条数。修改镜像只影响新生成的命令，已有节点保持当前版本。
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -631,11 +630,11 @@ export function SettingsPage() {
                   className="input-field font-mono text-xs"
                   value={form.agent_docker_image}
                   onChange={(e) => setForm({ ...form, agent_docker_image: e.target.value })}
-                  placeholder="saitomikuya/shadoworbit-agent:latest"
+                  placeholder="saitomikuya/shadoworbit-agent:v1.2.0"
                   required
                 />
                 <p id="settings-agent_docker_image-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  默认：<code>saitomikuya/shadoworbit-agent:latest</code>
+                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.0</code>。
                 </p>
               </div>
               <div>

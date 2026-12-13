@@ -12,12 +12,18 @@ ShadowOrbit 用一台 Panel 管理多台 Linux 节点。Panel 内嵌 React 页�
 
 ## 部署 Panel
 
-需要 Linux、Docker Engine、Compose v2、curl 和一个可用的 HTTPS 域名。以下命令在仓库根目录开始，示例使用 `v1.0.0`。安装前在 [Releases](https://github.com/saitomikuya/shadoworbit/releases) 确认目标版本、镜像来源和清单摘要。两个组件请使用同一发布版本。
+需要 Linux、Docker Engine、Compose v2、curl 和一个可用的 HTTPS 域名。以下命令在仓库根目录开始，示例使用 `v1.2.0`。安装前在 [Releases](https://github.com/saitomikuya/shadoworbit/releases) 确认目标版本、镜像来源和清单摘要。两个组件请使用同一发布版本。
 
-| 组件 | Docker Hub | GHCR |
+### 获取镜像
+
+可从 [v1.2.0 发布页](https://github.com/saitomikuya/shadoworbit/releases/tag/v1.2.0) 下载 `SHA256SUMS` 和与主机匹配的 `shadoworbit-v1.2.0-linux-amd64.tar.gz` 或 `shadoworbit-v1.2.0-linux-arm64.tar.gz`。每个包同时包含 Panel 和 Agent。在下载目录运行 `sha256sum --check --ignore-missing SHA256SUMS`，确认对应文件显示 `OK`，再运行 `docker load -i 文件名.tar.gz`。请在每台目标主机分别导入对应架构的包。
+
+| 组件 | 导入后的本地名称及 Docker Hub 发布目标 | GHCR 仓库 |
 | --- | --- | --- |
-| Panel | `saitomikuya/shadoworbit:v1.0.0` | `ghcr.io/saitomikuya/shadoworbit:v1.0.0` |
-| Agent | `saitomikuya/shadoworbit-agent:v1.0.0` | `ghcr.io/saitomikuya/shadoworbit-agent:v1.0.0` |
+| Panel | `saitomikuya/shadoworbit:v1.2.0` | `ghcr.io/saitomikuya/shadoworbit` |
+| Agent | `saitomikuya/shadoworbit-agent:v1.2.0` | `ghcr.io/saitomikuya/shadoworbit-agent` |
+
+从镜像站直接拉取时，先在发布页核实各站可用标签。归档文件的 SHA-256 和多架构镜像的清单摘要用途不同。不要将文件校验值填到镜像地址中。
 
 [Compose 文件](deploy/docker-compose.yml) 默认只监听主机的 `127.0.0.1:8080`，将 `./data` 挂载到 `/app/data`。可用 `SHADOWORBIT_PANEL_IMAGE` 指定已发布的完整镜像地址或本地构建的镜像。固定内容时使用 `仓库名@sha256:摘要`。如果目标仓库还没有该版本，先按[构建与测试](#构建与测试)构建本地镜像。
 
@@ -100,12 +106,12 @@ unset NODE_TOKEN
 docker run -d --name shadoworbit-agent --restart unless-stopped \
   --network host --env-file ./agent.env \
   -v /var/lib/node-agent:/var/lib/node-agent \
-  saitomikuya/shadoworbit-agent:v1.0.0
+  saitomikuya/shadoworbit-agent:v1.2.0
 docker exec shadoworbit-agent /usr/local/bin/node-agent --version
 docker exec shadoworbit-agent /usr/local/bin/node-agent --healthcheck
 ```
 
-在「节点管理」核对在线状态、已应用修订号、两条通道健康情况及入账确认。仅进程健康不能证明用户能传输。请再用受控账户验证连通性和用量增长。「系统设置」中的 `agent_docker_image` 决定新安装命令引用的镜像，已有节点不会自动换镜像。
+在「节点管理」核对在线状态、已应用修订号、两条通道健康情况及入账确认。仅进程健康不能证明用户能传输。请再用受控账户验证连通性和用量增长。「系统设置」中的 `agent_docker_image` 决定新安装命令引用的镜像，已有节点不会自动换镜像。已有数据库会保留旧镜像设置。使用离线包时，确认安装命令指定了当前主机已导入的 Agent 标签。
 
 | 变量 | 用途 |
 | --- | --- |
@@ -184,7 +190,7 @@ Panel 的 SQLite 使用 WAL，数据库、订阅令牌和云端凭据都需要�
 建议在离线主机生成一次密钥，私钥和备份分开保存。这里只把公钥输出到 `recipient.txt`。已有密钥时请跳过生成步骤，保留原私钥。
 
 ```bash
-IMAGE=${SHADOWORBIT_PANEL_IMAGE:-saitomikuya/shadoworbit:v1.0.0}
+IMAGE=${SHADOWORBIT_PANEL_IMAGE:-saitomikuya/shadoworbit:v1.2.0}
 umask 077
 mkdir -p offline backups
 docker run --rm --network none -v "$PWD/offline:/key" "$IMAGE" \
@@ -246,7 +252,7 @@ docker run --rm --network none \
 
 ## 构建与测试
 
-从仓库根目录运行。CI 和两个 Dockerfile 使用 Go 1.26.12，前端使用 Node.js 22、npm 锁文件。构建 Panel 之前必须生成 `web/dist`。启用竞态检测需要可用的 C 编译器。
+从仓库根目录运行。Go 模块要求 1.26.12 或更高版本。当前 CI 通过 Go 自动工具链选择加载模块要求的版本，两个 Dockerfile 使用 Go 1.26.12，前端使用 Node.js 22、npm 锁文件。构建 Panel 之前必须生成 `web/dist`。启用竞态检测需要可用的 C 编译器。
 
 ```bash
 (cd web && npm ci && npm run build)
@@ -275,7 +281,11 @@ bash tests/images/run.sh shadoworbit-panel:local shadoworbit-agent:local "linux/
 export SHADOWORBIT_PANEL_IMAGE=shadoworbit-panel:local
 ```
 
-[发布工作流](.github/workflows/ci-release.yml) 先运行构建、竞态、浏览器和端到端测试。主分支验证通过后更新 GHCR 的 `main`。`vX.Y.Z` 标签同时生成固定版本标记和完整提交标记。需要 Docker Hub 时，在 GitHub Actions Secrets 配置具有对应仓库读写权限的 `DOCKERHUB_TOKEN`，账号默认取仓库所有者，可通过仓库变量 `DOCKERHUB_USERNAME` 指定。未配置令牌时只发布到 GHCR。
+### 发布流程
+
+[当前工作流](.github/workflows/ci-release.yml) 在构建、竞态和端到端测试通过后构建两个架构，主分支和版本标签推送到 GHCR。现有流程不发布到 Docker Hub。正式发布前还应执行上面的浏览器测试和各架构的容器联测。
+
+[双仓库发布模板](deploy/ci-release.yml) 供具备工作流修改权限的维护者使用。将该文件替换到 `.github/workflows/ci-release.yml`，核对变更并提交到主分支。模板生效后，新版本先运行构建、竞态、浏览器和端到端测试。主分支验证通过后更新 GHCR 的 `main`。`vX.Y.Z` 标签同时生成固定版本标记和完整提交标记。需要 Docker Hub 时，在 GitHub Actions Secrets 配置具有对应仓库读写权限的 `DOCKERHUB_TOKEN`，账号默认取仓库所有者，可通过仓库变量 `DOCKERHUB_USERNAME` 指定。未配置令牌时只发布到 GHCR。
 
 两个架构按摘要拉取并联测通过后才更新 `latest`。对已存在的版本，重试会核对提交并复用清单。升级可变标签中途失败时，脚本会尝试恢复原摘要。若仓库之前没有相应标签或其间已被其他发布修改，按工作流日志人工核对。配置好缺失的凭据后，可在该标签仍对应 `main` 最新提交时重新运行工作流。
 

@@ -1139,10 +1139,10 @@ func (s *server) handleNodeInstallCmd(w http.ResponseWriter, r *http.Request, _ 
 		panelURL = "ws://127.0.0.1:8080"
 	}
 
-	agentImage, _ := s.store.GetSettingOrDefault(r.Context(), "agent_docker_image", "saitomikuya/shadoworbit-agent:latest")
+	agentImage, _ := s.store.GetSettingOrDefault(r.Context(), "agent_docker_image", store.DefaultAgentImage)
 	agentImage = strings.TrimSpace(agentImage)
 	if agentImage == "" {
-		agentImage = "saitomikuya/shadoworbit-agent:latest"
+		agentImage = store.DefaultAgentImage
 	}
 	dockerRun := fmt.Sprintf(
 		"docker run -d --name node-agent --restart always --network host --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 -v %s:/var/lib/node-agent -e PANEL_URL=%q -e NODE_TOKEN=%q -e TZ=Asia/Shanghai %s",
