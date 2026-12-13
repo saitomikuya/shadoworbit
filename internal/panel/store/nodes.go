@@ -176,6 +176,36 @@ func scanNode(row rowScanner) (*Node, error) {
 
 // CreateNode inserts a new node and populates its generated ID and timestamps.
 func (s *Store) CreateNode(ctx context.Context, node *Node) error {
+	return s.CreateProvisionedNode(ctx, node, NodeProvision{GrantMode: "none"})
+}
+
+type NodeProvision struct {
+	GrantMode string
+	UserIDs   []int64
+	// Encryption binds the ciphertext to the newly inserted ID. This callback
+	// must be local and must not try to reacquire the writer connection.
+	EncryptToken func(id int64) (string, error)
+}
+
+// CreateProvisionedNode commits the node, encrypted install credential and
+// access grants as one unit. A missing user invalidates the entire request.
+func (s *Store) CreateProvisionedNode(ctx context.Context, node *Node, p NodeProvision) error {
+	switch p.GrantMode {
+	case "all", "none":
+		if len(p.UserIDs) > 0 {
+			return fmt.Errorf("%w: grant_user_ids requires selected mode", ErrInvalidArgument)
+		}
+	case "selected":
+		if len(p.UserIDs) == 0 {
+			return fmt.Errorf("%w: select at least one user", ErrInvalidArgument)
+		}
+	default:
+		return fmt.Errorf("%w: invalid grant_mode", ErrInvalidArgument)
+	}
+	if node != nil && !node.SSConfig.Enabled && p.GrantMode != "none" {
+		return fmt.Errorf("%w: grants require SS2022", ErrInvalidArgument)
+	}
+
 	if node == nil {
 		return fmt.Errorf("%w: nil node", ErrInvalidArgument)
 	}
@@ -288,6 +318,35 @@ INSERT INTO nodes (
 		id, err := res.LastInsertId()
 		if err != nil {
 			return fmt.Errorf("store: node LastInsertId: %w", err)
+		}
+		if p.EncryptToken != nil {
+			enc, e := p.EncryptToken(id)
+			if e != nil {
+				return fmt.Errorf("seal install credential: %w", e)
+			}
+			if enc == "" {
+				return fmt.Errorf("%w: missing encrypted token", ErrInvalidArgument)
+			}
+			if _, e := tx.ExecContext(ctx, `INSERT INTO system_settings(key,value,updated_at) VALUES(?,?,?)`, fmt.Sprintf("node_token_enc:%d", id), enc, FormatSQLiteTime(now)); e != nil {
+				return mapSQLiteErr(e)
+			}
+		}
+		switch p.GrantMode {
+		case "all":
+			if _, e := tx.ExecContext(ctx, `INSERT INTO user_node_access(user_id,node_id,created_at) SELECT id,?,? FROM users`, id, FormatSQLiteTime(now)); e != nil {
+				return mapSQLiteErr(e)
+			}
+		case "selected":
+			seen := make(map[int64]bool)
+			for _, userID := range p.UserIDs {
+				if userID <= 0 || seen[userID] {
+					return fmt.Errorf("%w: invalid or duplicate grant_user_ids", ErrInvalidArgument)
+				}
+				seen[userID] = true
+				if _, e := tx.ExecContext(ctx, `INSERT INTO user_node_access(user_id,node_id,created_at) VALUES(?,?,?)`, userID, id, FormatSQLiteTime(now)); e != nil {
+					return mapSQLiteErr(e)
+				}
+			}
 		}
 		node.ID = id
 		return nil

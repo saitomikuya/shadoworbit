@@ -31,6 +31,7 @@ import type {
   SnellVersion,
   SSCipher,
 } from '../../types/api';
+import { GroupGrants } from './NodeGrants';
 import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
@@ -785,8 +786,9 @@ export function LBGroupsPage() {
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            注意：保存后将使用本弹窗的 Snell / SS2022 / DNS 解锁配置，统一覆盖组内所有成员节点并触发在线同步（各节点内部回环端口保持独立）。
+            保存后将同步各成员的 Snell、SS2022 和 DNS 解锁配置，各节点内部端口保持独立。
           </span>
+          {editOpen && <GroupGrants members={form.member_node_ids} />}
         </div>
 
         <div className="mb-5 flex flex-wrap gap-1 border-b border-slate-200 pb-3 dark:border-slate-800">

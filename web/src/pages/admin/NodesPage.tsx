@@ -22,6 +22,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { NodeGrants, type GrantMode } from './NodeGrants';
 import { usePrivateDetail } from './usePrivateDetail';
 import { api, ApiError } from '../../api/client';
 import type {
@@ -177,6 +178,8 @@ export function NodesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const syncNodeIdParam = Number(searchParams.get('syncNodeId') || 0);
 
+  const [grantMode, setGrantMode] = useState<GrantMode>('all');
+  const [grantIds, setGrantIds] = useState<number[]>([]);
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
   const [lbGroups, setLbGroups] = useState<LBGroupDTO[]>([]);
   const [dnsGroups, setDnsGroups] = useState<DNSRuleGroup[]>([]);
@@ -434,6 +437,8 @@ export function NodesPage() {
       def.ddns_zone_id = zones[0].id;
       def.ddns_zone_name = zones[0].name;
     }
+    setGrantMode('all');
+    setGrantIds([]);
     setEditingId(null);
     setForm(def);
     setDdnsSubdomainPrefix('');
@@ -459,6 +464,8 @@ export function NodesPage() {
     cloned.ss_config.ipsk = randomBase64(
       cloned.ss_config.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16
     );
+    setGrantMode('all');
+    setGrantIds([]);
     setEditingId(null);
     setForm(cloned);
     setDdnsSubdomainPrefix('');
@@ -672,7 +679,15 @@ export function NodesPage() {
     setSaving(true);
     try {
       if (editingId === null) {
-        const created = await api.createNode(payload);
+        const mode = payload.ss_config.enabled ? grantMode : 'none';
+        if (mode === 'selected' && !grantIds.length) {
+          toast.error('请勾选用户或选择暂不授权');
+          setActiveTab('basic');
+          return;
+        }
+        const created = await api.createNode({
+          ...payload, grant_mode: mode, grant_user_ids: mode === 'selected' ? grantIds : undefined,
+        });
         toast.success(`已创建节点 "${created.name}"`);
         setEditOpen(false);
         await load();
@@ -1981,8 +1996,11 @@ export function NodesPage() {
             <div className="space-y-4">
               {editingId === null && (
                 <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-900 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200">
-                  💡 快捷提示：Snell 与 SS2022 端口及随机密钥已自动预设，仅填节点名称即可创建，创建后将立即生成一键部署命令。
+                  已预设端口和随机密钥。节点名称和地区标签对访客公开。请在创建前确认用户授权。
                 </div>
+              )}
+              {editingId === null && form.ss_config.enabled && (
+                <NodeGrants mode={grantMode} ids={grantIds} onMode={setGrantMode} onIds={setGrantIds} />
               )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>

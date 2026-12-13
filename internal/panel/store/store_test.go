@@ -2339,3 +2339,47 @@ func TestSeedRejectsExampleCredentialsOnlyOnFirstBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProvisionAtomic(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i := 1; i <= 3; i++ {
+		u := User{Username: fmt.Sprint("u", i), Enabled: i != 2, SubToken: fmt.Sprintf("sub-%d", i), SSUPSK16: "a", SSUPSK32: "b", STLSPassword: "c"}
+		if err := db.CreateUser(ctx, &u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(mode string, ids []int64, sealErr error) error {
+		n := Node{Name: mode, TokenHash: "test-" + mode, SSConfig: protocol.SSConfig{Enabled: true}}
+		return db.CreateProvisionedNode(ctx, &n, NodeProvision{GrantMode: mode, UserIDs: ids, EncryptToken: func(id int64) (string, error) { return "sealed", sealErr }})
+	}
+	if add("selected", []int64{1, 99}, nil) == nil || add("all", nil, errors.New("encryption failed")) == nil {
+		t.Fatal("invalid request committed")
+	}
+	if ns, err := db.ListNodes(ctx); err != nil || len(ns) != 0 {
+		t.Fatal("partial node")
+	}
+	if _, err = db.GetSetting(ctx, "node_token_enc:1"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("partial encrypted token")
+	}
+	for _, mode := range []string{"none", "selected", "all"} {
+		var ids []int64
+		if mode == "selected" {
+			ids = []int64{1, 2}
+		}
+		if err := add(mode, ids, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	access, err := db.ListAllUserNodeAccess(ctx)
+	if err != nil || fmt.Sprint(access) != "map[1:[2 3] 2:[2 3] 3:[3]]" {
+		t.Fatalf("unexpected grants %v: %v", access, err)
+	}
+	if u, err := db.GetUserByID(ctx, 2); err != nil || u.Enabled {
+		t.Fatal("grant re-enabled a user")
+	}
+}

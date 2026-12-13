@@ -194,7 +194,7 @@ export const api = {
   // Nodes
   listNodes: () => request<NodeDTO[]>('/api/v1/admin/nodes'),
   getNode: (id: number, signal?: AbortSignal) => request<NodeDTO>(`/api/v1/admin/nodes/${id}`, {signal}),
-  createNode: (payload: NodeUpsertRequest) =>
+  createNode: (payload: NodeUpsertRequest & {grant_mode: 'all' | 'selected' | 'none'; grant_user_ids?: number[]}) =>
     request<NodeDTO>('/api/v1/admin/nodes', { method: 'POST', body: payload }),
   updateNode: (id: number, payload: NodeUpsertRequest) =>
     request<NodeDTO>(`/api/v1/admin/nodes/${id}`, { method: 'PUT', body: payload }),
@@ -237,7 +237,7 @@ export const api = {
 
   // Users
   getUser: (id: number, signal?: AbortSignal) => request<UserDTO>(`/api/v1/admin/users/${id}`, {signal}),
-  listUsers: () => request<UserDTO[]>('/api/v1/admin/users'),
+  listUsers: (signal?: AbortSignal) => request<UserDTO[]>('/api/v1/admin/users', {signal}),
   createUser: (payload: CreateUserRequest) =>
     request<UserDTO>('/api/v1/admin/users', { method: 'POST', body: payload }),
   updateUser: (id: number, payload: UpdateUserRequest) =>

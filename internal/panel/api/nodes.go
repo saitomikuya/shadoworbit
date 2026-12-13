@@ -59,6 +59,8 @@ type createSSConfigRequest struct {
 }
 
 type createNodeRequest struct {
+	GrantMode             string                    `json:"grant_mode"`
+	GrantUserIDs          []int64                   `json:"grant_user_ids"`
 	Name                  string                    `json:"name"`
 	RegionTag             string                    `json:"region_tag"`
 	PublicIP              string                    `json:"public_ip"`
@@ -500,7 +502,14 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 	}
 	node.TokenHash = tokenHash
 
-	if err := s.store.CreateNode(r.Context(), node); err != nil {
+	if req.GrantMode == "" {
+		req.GrantMode = "none"
+		if node.SSConfig.Enabled {
+			req.GrantMode = "all"
+		}
+	}
+	provision := store.NodeProvision{GrantMode: req.GrantMode, UserIDs: req.GrantUserIDs, EncryptToken: func(id int64) (string, error) { return s.auth.EncryptNodeToken(id, rawToken) }}
+	if err := s.store.CreateProvisionedNode(r.Context(), node, provision); err != nil {
 		switch {
 		case errors.Is(err, store.ErrForeignKey), errors.Is(err, store.ErrInvalidArgument):
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -512,17 +521,6 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		return
 	}
 
-	if err := s.auth.SaveNodeToken(r.Context(), node.ID, rawToken); err != nil {
-		_ = s.store.DeleteNode(r.Context(), node.ID)
-		writeError(w, http.StatusInternalServerError, "failed to persist encrypted node token")
-		return
-	}
-
-	if node.SSConfig.Enabled {
-		if _, err := s.store.GrantNodeToAllUsers(r.Context(), node.ID); err != nil {
-			s.logger.Warn("grant new SS node to existing users failed", "node_id", node.ID, "err", err)
-		}
-	}
 	if node.DDNSEnabled && node.Enabled && (strings.TrimSpace(node.PublicIP) != "" || strings.TrimSpace(node.PublicIPv6) != "") {
 		if _, err := s.sched.EvaluateNodeDDNS(r.Context(), node.ID, scheduler.DDNSEvalOptions{Trigger: "node_create"}); err != nil && !errors.Is(err, store.ErrNotFound) {
 			s.logger.Warn("evaluate node ddns after create failed", "node_id", node.ID, "err", err)
