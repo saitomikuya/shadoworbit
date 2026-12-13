@@ -1312,6 +1312,11 @@ export function NodesPage() {
                             {event.active ? ' · 告警中' : ' · 已恢复 ' + formatDateTime(event.recovered_at)}
                           </span>
                         ))}
+                        {!!node.meter_interrupted_at && (
+                          <span className="text-xs text-amber-800 dark:text-amber-300">
+                            {formatDateTime(new Date(node.meter_interrupted_at * 1000).toISOString())} 检测到上次计量意外中断，已保存的用量会补报，最后一次采集后的流量可能缺失。
+                          </span>
+                        )}
                         {(node.meter_delayed || node.pending_batches > 1) && (
                           <span className="text-xs text-amber-800 dark:text-amber-300">计量补报中 · {node.pending_batches} 批</span>
                         )}

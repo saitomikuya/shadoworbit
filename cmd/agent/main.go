@@ -572,6 +572,7 @@ func runWithOptions(
 	}
 
 	var col *collector.Collector
+	var finalSampleFailed atomic.Bool
 	sup, err := supervisor.New(supervisor.Options{
 		SSInnerTCPPort:  cfg.SSInnerTCPPort,
 		DataDir:         cfg.DataDir,
@@ -585,6 +586,7 @@ func runWithOptions(
 		BeforeSingBoxStop: func(ctx context.Context) {
 			if col != nil {
 				if e := col.FlushUserTraffic(ctx); e != nil {
+					finalSampleFailed.Store(true)
 					logger.Error("final user traffic sample failed; uncollected usage may be missing", "error", e)
 					emitEvent(protocol.AgentEvent{Event: protocol.EventMeterError, Kernel: protocol.KernelSingBox, Status: protocol.EventStatusFailed, Message: "final usage sample failed"})
 				}
@@ -665,6 +667,11 @@ func runWithOptions(
 		publicIPRefresh = -1
 	}
 
+	runMarker, interrupted, err := collector.BeginMeterRun(cfg.DataDir, time.Now())
+	if err != nil {
+		return fmt.Errorf("open meter status: %w", err)
+	}
+
 	wsClient, err := wsclient.New(wsclient.Options{
 		PanelURL:                cfg.PanelURL,
 		NodeToken:               cfg.NodeToken,
@@ -709,7 +716,11 @@ func runWithOptions(
 		RefreshPublicIP:       col.DetectPublicIPs,
 		CurrentConfigRevision: coord.CurrentRevision,
 		StageBatch: func(mctx context.Context, reliable bool) (protocol.AgentMetrics, func() error, error) {
-			return col.StageBatch(mctx, sup.Health(), reliable)
+			m, retire, err := col.StageBatch(mctx, sup.Health(), reliable)
+			if reliable {
+				m.MeterInterruptedAt = runMarker.Warning(time.Now())
+			}
+			return m, retire, err
 		},
 		StageMetrics: func(mctx context.Context) (protocol.AgentMetrics, func() error, error) {
 			return col.StageMetrics(mctx, sup.Health())
@@ -740,6 +751,10 @@ func runWithOptions(
 		return fmt.Errorf("init wsclient: %w", err)
 	}
 	clientPtr.Store(wsClient)
+	if interrupted {
+		logger.Warn("previous agent stopped without confirming the final meter sample", "stats_interval_seconds", 10)
+		emitEvent(protocol.AgentEvent{Event: protocol.EventMeterError, Kernel: protocol.KernelSingBox, Status: protocol.EventStatusFailed, Message: "unclean shutdown"})
+	}
 
 	// Offline autonomy: apply cached last_config.json immediately before/independently of WS.
 	if hasCached {
@@ -802,12 +817,20 @@ func runWithOptions(
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 
-	if err := sup.Stop(shutdownCtx); err != nil {
-		logger.Warn("supervisor shutdown error", "error", err)
+	if stopErr := sup.Stop(shutdownCtx); stopErr != nil {
+		finalSampleFailed.Store(true)
+		logger.Warn("supervisor shutdown error", "error", stopErr)
 	}
 	supStopped = true
 	col.Stop()
 	colStopped = true
+	if err := col.FlushWAL(); err != nil {
+		logger.Warn("pending traffic not flushed; keep meter warning", "error", err)
+	} else if !finalSampleFailed.Load() {
+		if err := runMarker.Finish(); err != nil {
+			logger.Warn("could not close meter status", "error", err)
+		}
+	}
 
 	if err := dnsSrv.Stop(shutdownCtx); err != nil {
 		logger.Warn("dnsproxy shutdown error", "error", err)

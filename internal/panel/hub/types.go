@@ -49,6 +49,7 @@ type NodeTelemetry struct {
 	ConfirmedMeter                           bool
 	PendingBatches                           int
 	MeterDelayed                             bool
+	MeterInterruptedAt                       int64
 	NodeID                                   int64
 	Online                                   bool
 	OS                                       string

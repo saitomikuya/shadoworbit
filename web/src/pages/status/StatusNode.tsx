@@ -110,4 +110,3 @@ export const StatusNode = memo(function StatusNode(props: Props & {table: boolea
     </article>
   );
 });
-

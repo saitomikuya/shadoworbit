@@ -65,6 +65,7 @@ const EVENT_LABELS: Record<string, string> = {
   kernel_update: '内核更新结果',
   config_error: '配置下发/应用失败',
   traffic_warning: '节点流量预警',
+  meter_error: '流量采集异常',
   traffic_paused: '节点流量超限暂停',
   traffic_recovered: '节点计费周期重置恢复',
   user_quota_exhausted: '用户流量配额耗尽',

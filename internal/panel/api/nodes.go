@@ -30,6 +30,7 @@ type nodeDTO struct {
 	ConfirmedMeter       bool                      `json:"confirmed_meter"`
 	PendingBatches       int                       `json:"pending_batches"`
 	MeterDelayed         bool                      `json:"meter_delayed"`
+	MeterInterruptedAt   int64                     `json:"meter_interrupted_at,omitempty"`
 	store.Node
 	NodeToken         string  `json:"node_token,omitempty"`
 	LBGroupID         *int64  `json:"lb_group_id"`
@@ -235,6 +236,7 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 		dto.FailedConfigRevision = tel.FailedConfigRevision
 		dto.PendingBatches = tel.PendingBatches
 		dto.MeterDelayed = tel.MeterDelayed
+		dto.MeterInterruptedAt = tel.MeterInterruptedAt
 	}
 	if len(group) > 0 && group[0].ID > 0 {
 		gid := group[0].ID

@@ -21,6 +21,7 @@ export const CANONICAL_WEBHOOK_EVENTS = [
   'kernel_update',
   'config_error',
   'traffic_warning',
+  'meter_error',
   'traffic_paused',
   'traffic_recovered',
   'user_quota_exhausted',
@@ -181,6 +182,7 @@ export interface NodeDTO extends DNSStatusFields {
   verified_updates?: boolean;
   pending_batches: number;
   meter_delayed: boolean;
+  meter_interrupted_at?: number;
   reported_versions: AgentVersions;
   agent_os: string;
   agent_arch: string;

@@ -162,6 +162,7 @@ export function NodeSummary({node: n, expanded, toggle}: {node: NodeDTO; expande
     <button type="button" className="node-summary" aria-expanded={expanded} aria-controls={'details-' + n.id} onClick={toggle}>
       <span className="node-caption">
         <strong>{n.name}</strong>
+        {!!n.meter_interrupted_at && <span className="text-xs text-amber-800 dark:text-amber-300">核对用量</span>}
         {n.region_tag && <span className="text-xs">{n.region_tag}</span>}
       </span>
       <NodeHealthBadge node={n}/>

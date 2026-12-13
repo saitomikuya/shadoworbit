@@ -223,7 +223,8 @@ func (c *Collector) addCombinedDeltas(
 			c.logger.Warn("usage upload backlog", "minutes", n)
 		}
 	}
-	return c.commitWALWriteLocked(next, false)
+	// A sampled account must survive a power loss even while the Panel is offline.
+	return c.commitWALWriteLocked(next, c.opts.MinuteBuckets && hasUsers)
 }
 
 func (c *Collector) addNICDelta(rxDelta, txDelta uint64) error {

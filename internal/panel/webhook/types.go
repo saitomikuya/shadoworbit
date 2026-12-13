@@ -14,6 +14,7 @@ const (
 	EventKernelUpdate       = "kernel_update"
 	EventConfigError        = "config_error"
 	EventTrafficWarning     = "traffic_warning"
+	EventMeterError         = "meter_error"
 	EventTrafficPaused      = "traffic_paused"
 	EventTrafficRecovered   = "traffic_recovered"
 	EventUserQuotaExhausted = "user_quota_exhausted"
@@ -66,7 +67,7 @@ type AlertEvent struct {
 	Timestamp  time.Time `json:"timestamp"`
 }
 
-// AllEventTypes returns the 16 canonical subscribable alert event types.
+// AllEventTypes returns the canonical subscribable alert event types.
 func AllEventTypes() []string {
 	return []string{
 		EventNodeOffline,
@@ -75,6 +76,7 @@ func AllEventTypes() []string {
 		EventKernelUpdate,
 		EventConfigError,
 		EventTrafficWarning,
+		EventMeterError,
 		EventTrafficPaused,
 		EventTrafficRecovered,
 		EventUserQuotaExhausted,
@@ -88,7 +90,7 @@ func AllEventTypes() []string {
 	}
 }
 
-// IsValidEventType reports whether t is one of the 16 canonical alert event types.
+// IsValidEventType reports whether t is one of the canonical alert event types.
 func IsValidEventType(t string) bool {
 	switch t {
 	case EventNodeOffline,
@@ -97,6 +99,7 @@ func IsValidEventType(t string) bool {
 		EventKernelUpdate,
 		EventConfigError,
 		EventTrafficWarning,
+		EventMeterError,
 		EventTrafficPaused,
 		EventTrafficRecovered,
 		EventUserQuotaExhausted,

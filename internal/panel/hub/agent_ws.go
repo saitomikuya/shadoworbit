@@ -211,6 +211,7 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 	tel.Health = protocol.AgentHealth{}
 	tel.VerifiedUpdates = false
 	tel.MeterDelayed, tel.PendingBatches = false, 0
+	tel.MeterInterruptedAt = 0
 	tel.Online = true
 	tel.LastSeenAt = now
 	h.telemetry[node.ID] = tel
@@ -704,6 +705,10 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 			tel.PendingBatches--
 		}
 		tel.MeterDelayed = m.ResolutionLost || err != nil
+		tel.MeterInterruptedAt = 0
+		if reliable && m.MeterInterruptedAt > now.Add(-24*time.Hour).Unix() && m.MeterInterruptedAt <= now.Add(5*time.Minute).Unix() {
+			tel.MeterInterruptedAt = m.MeterInterruptedAt
+		}
 		tel.MemUsedBytes = m.MemUsedBytes
 		tel.MemTotalBytes = m.MemTotalBytes
 		tel.DiskUsedPercent = m.DiskUsedPercent
@@ -782,9 +787,9 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 		}
 
 	case protocol.EventMeterError:
-		h.notify(s.ctx, webhook.AlertEvent{Type: webhook.EventTrafficWarning, Severity: webhook.SeverityWarning,
+		h.notify(s.ctx, webhook.AlertEvent{Type: webhook.EventMeterError, Severity: webhook.SeverityWarning,
 			TargetType: webhook.TargetTypeNode, TargetID: s.nodeID, TargetName: nodeName, Timestamp: now,
-			Title: "流量采集异常", Message: fmt.Sprintf("节点 %s 关闭前未能确认最终用量，请核实计量", nodeName)})
+			Title: "流量采集异常", Message: fmt.Sprintf("节点 %s 的最后一次采集未确认，已落盘的批次会继续补报，请核实中断期间的用量", nodeName)})
 	case protocol.EventConfigError:
 		h.mu.Lock()
 		if h.sessions[s.nodeID] == s {

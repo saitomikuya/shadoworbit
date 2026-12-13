@@ -80,4 +80,3 @@ export function billingClock(zone: string) {
     return formatter.format(new Date(Date.parse(value) + offset * 60_000));
   };
 }
-

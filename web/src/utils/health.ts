@@ -29,4 +29,3 @@ export function channelHealth(enabled: boolean, healthy: boolean, connected: boo
   if (!connected) return '暂无数据';
   return healthy ? '正常' : '异常';
 }
-

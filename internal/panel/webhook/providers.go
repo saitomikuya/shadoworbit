@@ -167,6 +167,8 @@ func formatEventTypeLabel(eventType string) string {
 		return "内核版本更新"
 	case EventConfigError:
 		return "节点配置异常"
+	case EventMeterError:
+		return "流量采集异常"
 	case EventTrafficWarning:
 		return "节点流量预警"
 	case EventTrafficPaused:
