@@ -347,6 +347,7 @@ export const api = {
     if (query.from) params.set('from', query.from);
     if (query.to) params.set('to', query.to);
     if (query.before) params.set('before', query.before);
+    if (query.include_summary) params.set('include_summary', 'true');
     if (query.limit && query.limit > 0) params.set('limit', String(query.limit));
     if (query.merge !== undefined) params.set('merge', String(query.merge));
     if (query.merge_gap_minutes && query.merge_gap_minutes > 0) {

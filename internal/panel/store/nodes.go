@@ -338,6 +338,7 @@ type queryRower interface {
 // UpdateNode updates configuration and metadata fields of a node while preserving
 // runtime telemetry and cycle traffic counters.
 func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
+	defer s.history.invalidate()
 	return updateNodeWithQuerier(ctx, s.db, node)
 }
 
@@ -345,6 +346,7 @@ func (s *Store) UpdateNode(ctx context.Context, node *Node) error {
 // produce the updated node state, persists it via the transaction handle, and
 // returns the committed node row.
 func (s *Store) UpdateNodeTx(ctx context.Context, id int64, fn func(existing *Node) (*Node, error)) (*Node, error) {
+	defer s.history.invalidate()
 	if id <= 0 {
 		return nil, fmt.Errorf("%w: invalid node id", ErrInvalidArgument)
 	}
@@ -425,10 +427,10 @@ func updateNodeWithQuerier(ctx context.Context, q queryRower, node *Node) error 
 	ddnsEnabledInt := boolToInt(node.DDNSEnabled)
 
 	var (
-		keptIPv4, keptIPv6           string
-		keptDDNSIPv4, keptDDNSIPv6   string
-		keptDDNSSyncAt               sql.NullString
-		keptDDNSSyncErr              string
+		keptIPv4, keptIPv6         string
+		keptDDNSIPv4, keptDDNSIPv6 string
+		keptDDNSSyncAt             sql.NullString
+		keptDDNSSyncErr            string
 	)
 	err = q.QueryRowContext(ctx, `
 UPDATE nodes SET
@@ -542,6 +544,7 @@ WHERE id = ?`,
 
 // DeleteNode deletes a node, its daily traffic logs, and per-node system_settings atomically.
 func (s *Store) DeleteNode(ctx context.Context, id int64) error {
+	defer s.history.invalidate()
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM traffic_logs_daily WHERE target_type = 'node' AND target_id = ?`, id); err != nil {
 			return mapSQLiteErr(err)

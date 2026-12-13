@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"modernc.org/sqlite"
@@ -31,10 +33,14 @@ var (
 
 // Store wraps a single-writer SQLite database handle with WAL and FK enforcement.
 type Store struct {
-	db        *sql.DB
-	isMemory  bool
-	closeOnce sync.Once
-	closeErr  error
+	reader     *sql.DB
+	history    historyCache
+	writeNanos atomic.Int64
+	writes     atomic.Int64
+	db         *sql.DB
+	isMemory   bool
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 // Open opens (or creates) a SQLite database at dbPath, verifies pragmas,
@@ -76,7 +82,59 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, err
 	}
 
+	// Only analytical reads use this pool. Keep migrations, the
+	// in-memory DSN, and all writes on the original serialized connection.
+	if !isMem {
+		size := 2
+		if raw := os.Getenv("SHADOWORBIT_READERS"); raw != "" {
+			n, e := strconv.Atoi(raw)
+			if e != nil || n < 0 || n > 8 {
+				_ = db.Close()
+				return nil, errors.New("SHADOWORBIT_READERS must be 0..8")
+			}
+			size = n
+		}
+		if size > 0 {
+			u, _ := url.Parse(dsn)
+			u.RawQuery = "mode=ro&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+			pool, e := sql.Open("sqlite", u.String())
+			if e == nil {
+				pool.SetMaxOpenConns(size)
+				pool.SetMaxIdleConns(size)
+				e = pool.PingContext(ctx)
+			}
+			if e != nil {
+				if pool != nil {
+					_ = pool.Close()
+				}
+				_ = db.Close()
+				return nil, fmt.Errorf("open read-only pool: %w", e)
+			}
+			s.reader = pool
+		}
+	}
+	s.history.build = make(chan struct{}, 1)
 	return s, nil
+}
+
+func (s *Store) readDB() *sql.DB {
+	if s.reader != nil {
+		return s.reader
+	}
+	return s.db
+}
+
+// DBTimings contains aggregate timings only, never queries or arguments.
+func (s *Store) DBTimings() map[string]int64 {
+	w := s.db.Stats()
+	out := map[string]int64{"writer_waits": w.WaitCount, "writer_wait_ms": w.WaitDuration.Milliseconds(), "transactions": s.writes.Load(), "transaction_ms": s.writeNanos.Load() / 1e6, "history_loads": s.history.loads.Load(), "history_hits": s.history.hits.Load()}
+	if s.reader != nil {
+		r := s.reader.Stats()
+		out["reader_waits"] = r.WaitCount
+		out["reader_wait_ms"] = r.WaitDuration.Milliseconds()
+		out["readers"] = int64(r.MaxOpenConnections)
+	}
+	return out
 }
 
 func buildDSN(dbPath string) (string, bool, error) {
@@ -164,6 +222,9 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		if s.reader != nil {
+			_ = s.reader.Close()
+		}
 		if !s.isMemory {
 			chkCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 			if conn, err := s.db.Conn(chkCtx); err == nil {
@@ -189,6 +250,9 @@ func (s *Store) DB() *sql.DB {
 }
 
 func (s *Store) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	start := time.Now()
+	defer func() { s.writeNanos.Add(time.Since(start).Nanoseconds()); s.writes.Add(1) }()
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin tx: %w", err)

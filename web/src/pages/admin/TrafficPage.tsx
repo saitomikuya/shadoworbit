@@ -1,34 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, ChevronDown, Info, RefreshCw, TrendingUp } from 'lucide-react';
-import { api, ApiError } from '../../api/client';
+import { api } from '../../api/client';
 import type {
   NodeDTO,
   TrafficUsageChartBucket,
-  TrafficUsageLog,
-  TrafficUsageSummary,
   UserDTO,
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
-import {
-  formatBytes,
-  formatDateTimeMinute,
-  localDateTimeToRFC3339,
-  toLocalDateTimeOffset,
-} from '../../utils/format';
+import { formatBytes } from '../../utils/format';
+import { billingClock, useTrafficHistory } from './useTrafficHistory';
 
-const PAGE_SIZE = 100;
+const preset = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 function formatBucketLabel(bucket: string, granularity: 'hour' | 'day'): string {
   if (granularity === 'hour' && bucket.length >= 13) {
-    // "2026-11-29T08" -> convert UTC hour to local MM-DD HH:00
-    const d = new Date(`${bucket}:00:00Z`);
-    if (!Number.isNaN(d.getTime())) {
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      const hh = String(d.getHours()).padStart(2, '0');
-      return `${m}-${day} ${hh}:00`;
-    }
     return bucket.slice(5).replace('T', ' ') + ':00';
   }
   return bucket.length >= 10 ? bucket.slice(5) : bucket;
@@ -43,7 +29,7 @@ function TrafficTrendChart({
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const maxVal = useMemo(
-    () => Math.max(1, ...buckets.map((b) => b.total_bytes)),
+    () => buckets.reduce((max, b) => Math.max(max, b.total_bytes), 1),
     [buckets]
   );
 
@@ -64,22 +50,26 @@ function TrafficTrendChart({
         <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
-            下载 / Snell
+            下载
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" />
             上传
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+            Snell 估算
           </span>
         </div>
         <div className="min-h-[18px] font-mono text-[11px] text-slate-600 dark:text-slate-300">
           {hovered ? (
             <span>
               {formatBucketLabel(hovered.bucket, granularity)} · 合计{' '}
-              <strong>{formatBytes(hovered.total_bytes)}</strong>（↓{formatBytes(hovered.rx_bytes)} / ↑
-              {formatBytes(hovered.tx_bytes)}）
+              <strong>{formatBytes(hovered.total_bytes)}</strong>（↓{formatBytes(hovered.rx_bytes - hovered.admin_bytes)} / ↑
+              {formatBytes(hovered.tx_bytes)} · 估 {formatBytes(hovered.admin_bytes)}）
             </span>
           ) : (
-            <span className="text-slate-400">悬停柱状条查看各时段明细</span>
+            <span className="text-slate-400">轻触或悬停查看明细</span>
           )}
         </div>
       </div>
@@ -87,12 +77,13 @@ function TrafficTrendChart({
       <div className="relative flex h-40 items-end gap-1 rounded-lg bg-slate-50/70 px-2 pt-3 pb-1 dark:bg-slate-800/40">
         {buckets.map((b, idx) => {
           const totalH = Math.max(b.total_bytes > 0 ? 4 : 0, (b.total_bytes / maxVal) * 100);
-          const rxRatio = b.total_bytes > 0 ? (b.rx_bytes / b.total_bytes) * 100 : 0;
+          const rxRatio = b.total_bytes > 0 ? ((b.rx_bytes - b.admin_bytes) / b.total_bytes) * 100 : 0;
           const txRatio = b.total_bytes > 0 ? (b.tx_bytes / b.total_bytes) * 100 : 0;
           const isHovered = hoveredIdx === idx;
           return (
             <div
               key={b.bucket}
+              onPointerDown={() => setHoveredIdx(idx)}
               onMouseEnter={() => setHoveredIdx(idx)}
               onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
               className="group flex h-full min-w-0 flex-1 flex-col justify-end"
@@ -103,6 +94,9 @@ function TrafficTrendChart({
                 }`}
                 style={{ height: `${totalH}%` }}
               >
+                {b.admin_bytes > 0 && (
+                  <div className="w-full bg-amber-500" style={{ height: `${(b.admin_bytes / b.total_bytes) * 100}%` }} />
+                )}
                 {txRatio > 0 && (
                   <div
                     className="w-full bg-indigo-500 dark:bg-indigo-400"
@@ -136,23 +130,31 @@ function TrafficTrendChart({
 
 export function TrafficPage() {
   const toast = useToast();
-  const [entries, setEntries] = useState<TrafficUsageLog[]>([]);
-  const [summary, setSummary] = useState<TrafficUsageSummary | null>(null);
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
   const [users, setUsers] = useState<UserDTO[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [nextBefore, setNextBefore] = useState('');
-  const [totalStored, setTotalStored] = useState<number | null>(null);
-  const [maxEntries, setMaxEntries] = useState<number>(10000);
-
-  const [nodeId, setNodeId] = useState<string>('');
-  const [userId, setUserId] = useState<string>('');
-  const [fromTime, setFromTime] = useState<string>(() => toLocalDateTimeOffset(-7 * 86400 * 1000));
-  const [toTime, setToTime] = useState<string>(() => toLocalDateTimeOffset(60 * 1000));
-
-  const abortRef = useRef<AbortController | null>(null);
+  const [nodeId, setNodeId] = useState('');
+  const [userId, setUserId] = useState('');
+  const [fromTime, setFromTime] = useState(() => preset(-7 * 1440));
+  const [toTime, setToTime] = useState(() => preset(1));
+  const [merge, setMerge] = useState(true);
+  const query = useMemo(() => ({
+    node_id: nodeId ? Number(nodeId) : undefined,
+    user_id: userId !== '' ? Number(userId) : undefined,
+    from: fromTime || undefined,
+    to: toTime || undefined,
+    merge,
+  }), [nodeId, userId, fromTime, toTime, merge]);
+  const { page, loading, loadingMore, failed, loadLogs, handleLoadMore } = useTrafficHistory(query);
+  const entries = page?.items ?? [];
+  const summary = page?.summary;
+  const hasMore = page?.has_more;
+  const totalStored = page?.total_stored ?? null;
+  const maxEntries = page?.max_entries;
+  const [zone, setZone] = useState('');
+  useEffect(() => {
+    if (page?.billing_zone) setZone(page.billing_zone);
+  }, [page?.billing_zone]);
+  const formatDateTimeMinute = useMemo(() => billingClock(zone || 'UTC'), [zone]);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -160,105 +162,17 @@ export function TrafficPage() {
       setNodes(n);
       setUsers(u);
     } catch {
-      // ignore meta error
+      toast.error('暂时无法获取筛选选项');
     }
-  }, []);
-
-  const buildFilterQuery = useCallback(() => {
-    const parsedNodeId = nodeId ? Number(nodeId) : undefined;
-    const parsedUserId = userId !== '' ? Number(userId) : undefined;
-    const fromISO = fromTime.trim() ? localDateTimeToRFC3339(fromTime) : null;
-    const toISO = toTime.trim() ? localDateTimeToRFC3339(toTime) : null;
-    return {
-      node_id: parsedNodeId && parsedNodeId > 0 ? parsedNodeId : undefined,
-      user_id:
-        parsedUserId !== undefined && !Number.isNaN(parsedUserId) && parsedUserId >= 0
-          ? parsedUserId
-          : undefined,
-      from: fromISO || undefined,
-      to: toISO || undefined,
-    };
-  }, [fromTime, nodeId, toTime, userId]);
-
-  const loadLogs = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
-    try {
-      const baseQuery = buildFilterQuery();
-      const [logsRes, summaryRes] = await Promise.all([
-        api.getTrafficLogs(
-          {
-            ...baseQuery,
-            merge: true,
-            limit: PAGE_SIZE,
-          },
-          controller.signal
-        ),
-        api.getTrafficSummary(baseQuery, controller.signal),
-      ]);
-      if (controller.signal.aborted) return;
-      setEntries(logsRes.items || []);
-      setHasMore(Boolean(logsRes.has_more));
-      setNextBefore(logsRes.next_before || '');
-      setTotalStored(logsRes.total_stored ?? 0);
-      setMaxEntries(logsRes.max_entries ?? 10000);
-      setSummary(summaryRes);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      toast.error(err instanceof ApiError ? err.message : '加载流量日志失败');
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-      }
-    }
-  }, [buildFilterQuery, toast]);
-
-  const handleLoadMore = async () => {
-    if (!hasMore || !nextBefore || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const baseQuery = buildFilterQuery();
-      const res = await api.getTrafficLogs({
-        ...baseQuery,
-        before: nextBefore,
-        merge: true,
-        limit: PAGE_SIZE,
-      });
-      const more = res.items || [];
-      setEntries((prev) => [...prev, ...more]);
-      const nextCursor = res.next_before || '';
-      const canContinue = Boolean(res.has_more) && nextCursor !== '' && nextCursor !== nextBefore;
-      setHasMore(canContinue);
-      setNextBefore(nextCursor);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '加载更多记录失败');
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  }, [toast]);
 
   useEffect(() => {
     void loadMeta();
   }, [loadMeta]);
 
-  useEffect(() => {
-    void loadLogs();
-    return () => abortRef.current?.abort();
-  }, [loadLogs]);
-
-  const hasSnellAdmin = useMemo(
-    () =>
-      entries.some((e) => e.user_id === 0) ||
-      Boolean(summary?.top_users.some((u) => u.id === 0)),
-    [entries, summary]
-  );
-
   const applyPresetHours = (hours: number) => {
-    setFromTime(toLocalDateTimeOffset(-hours * 3600 * 1000));
-    setToTime(toLocalDateTimeOffset(60 * 1000));
+    setFromTime(preset(-hours * 60));
+    setToTime(preset(1));
   };
 
   return (
@@ -280,9 +194,10 @@ export function TrafficPage() {
       <div className="card space-y-3 p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label className="mb-1 block text-xs font-medium">筛选节点</label>
+            <label htmlFor="traffic-nodeId" className="mb-1 block text-xs font-medium">筛选节点</label>
             <select
               className="input-field"
+              id="traffic-nodeId"
               value={nodeId}
               onChange={(e) => setNodeId(e.target.value)}
             >
@@ -296,9 +211,10 @@ export function TrafficPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">筛选用户</label>
+            <label htmlFor="traffic-userId" className="mb-1 block text-xs font-medium">筛选用户</label>
             <select
               className="input-field"
+              id="traffic-userId"
               value={userId}
               onChange={(e) => setUserId(e.target.value)}
             >
@@ -313,21 +229,23 @@ export function TrafficPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">开始时间</label>
+            <label htmlFor="traffic-fromTime" className="mb-1 block text-xs font-medium">开始时间</label>
             <input
               type="datetime-local"
               className="input-field text-xs"
-              value={fromTime}
+              id="traffic-fromTime"
+              value={formatDateTimeMinute(fromTime).replace(' ', 'T')}
               onChange={(e) => setFromTime(e.target.value)}
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">结束时间</label>
+            <label htmlFor="traffic-toTime" className="mb-1 block text-xs font-medium">结束时间</label>
             <input
               type="datetime-local"
               className="input-field text-xs"
-              value={toTime}
+              id="traffic-toTime"
+              value={formatDateTimeMinute(toTime).replace(' ', 'T')}
               onChange={(e) => setToTime(e.target.value)}
             />
           </div>
@@ -360,7 +278,7 @@ export function TrafficPage() {
           </div>
 
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            {totalStored === null ? (
+            {failed ? <span>日志状态暂不可用</span> : totalStored === null ? (
               <span className="inline-block h-4 w-48 animate-pulse rounded bg-slate-200 align-middle dark:bg-slate-800" />
             ) : (
               <>
@@ -375,13 +293,31 @@ export function TrafficPage() {
             )}
           </div>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+          <div>
+            计费时区 {zone || '读取中'}
+            {page?.earliest && <> · 已保留 {formatDateTimeMinute(page.earliest)} 至 {formatDateTimeMinute(page.latest)}</>}
+          </div>
+          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={merge} onChange={(event) => setMerge(event.target.checked)} />
+            合并同一节点和用户间隔不超过 5 分钟的记录
+          </label>
+        </div>
+        {page && page.total_stored >= page.max_entries && (
+          <p className="text-sm text-amber-800 dark:text-amber-300">已达到保留上限。更早的分钟明细可能已清理，图表仅统计保留范围。</p>
+        )}
       </div>
-
+      {failed ? (
+        <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-5">
+          暂时无法读取流量明细
+          <button type="button" className="btn-secondary" onClick={loadLogs}>重新加载</button>
+        </div>
+      ) : <>
       {/* Summary KPIs */}
       <div className="space-y-2">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 sm:gap-4">
           {loading ? (
-            [0, 1, 2].map((i) => (
+            [0, 1, 2, 3].map((i) => (
               <div key={i} className="card space-y-2 p-4">
                 <div className="h-3.5 w-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
                 <div className="h-7 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
@@ -390,21 +326,26 @@ export function TrafficPage() {
           ) : (
             <>
               <div className="card p-4">
-                <span className="text-xs font-medium text-slate-500">筛选范围下载 / Snell 总计</span>
+                <span className="text-xs font-medium text-slate-500">普通用户下载</span>
                 <p className="mt-1 font-mono text-xl font-bold text-emerald-600 dark:text-emerald-400">
-                  {formatBytes(summary?.total_rx_bytes ?? 0)}
+                  {formatBytes((summary?.total_rx_bytes ?? 0) - (summary?.admin_bytes ?? 0))}
                 </p>
               </div>
               <div className="card p-4">
-                <span className="text-xs font-medium text-slate-500">筛选范围上传 (SS2022)</span>
+                <span className="text-xs font-medium text-slate-500">普通用户上传</span>
                 <p className="mt-1 font-mono text-xl font-bold text-indigo-600 dark:text-indigo-400">
                   {formatBytes(summary?.total_tx_bytes ?? 0)}
                 </p>
               </div>
               <div className="card p-4">
+                <span className="text-xs font-medium text-slate-500">管理员估算 · Snell</span>
+                <p className="mt-1 font-mono text-xl font-bold text-amber-700 dark:text-amber-400">
+                  {formatBytes(summary?.admin_bytes ?? 0)}
+                </p>
+              </div>
+              <div className="card p-4">
                 <span className="text-xs font-medium text-slate-500">
-                  双向合计（已展示 {entries.length}
-                  {hasMore ? '+' : ''} 个时段）
+                  筛选合计 · {entries.length}/{page?.matched} {merge ? '段' : '条'}
                 </span>
                 <p className="mt-1 font-mono text-xl font-bold text-slate-900 dark:text-white">
                   {formatBytes(summary?.total_bytes ?? 0)}
@@ -413,10 +354,10 @@ export function TrafficPage() {
             </>
           )}
         </div>
-        {hasSnellAdmin && !loading && (
+        {!loading && (
           <p className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
             <Info className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            管理员 (Snell) 内核仅上报双向合计总流量，不区分上传/下载，明细表中已合并展示为“总流量”。
+            普通用户取 sing-box 上下行统计，管理员按 Snell 进程读写量估算。节点按网卡计量，含协议开销和其他流量。请以供应商账单核对费用。
           </p>
         )}
       </div>
@@ -712,6 +653,7 @@ export function TrafficPage() {
           )}
         </>
       )}
+      </>}
     </div>
   );
 }

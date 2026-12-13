@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -859,11 +860,19 @@ func parseTrafficLogTimeBound(raw string, endOfDay bool) (string, error) {
 		return "", nil
 	}
 	if len(trimmed) == 10 {
-		if _, err := time.Parse("2006-01-02", trimmed); err == nil {
+		if t, err := time.ParseInLocation(time.DateOnly, trimmed, time.Local); err == nil {
 			if endOfDay {
-				return trimmed + "T23:59:59Z", nil
+				t = t.AddDate(0, 0, 1).Add(-time.Second)
 			}
-			return trimmed + "T00:00:00Z", nil
+			return t.UTC().Format(time.RFC3339), nil
+		}
+	}
+	// Native datetime-local inputs have no offset. Interpret them in the
+	// billing calendar, including its daylight saving rules.
+	if len(trimmed) == 16 {
+		const layout = "2006-01-02T15:04"
+		if t, err := time.ParseInLocation(layout, trimmed, time.Local); err == nil && t.Format(layout) == trimmed {
+			return t.UTC().Format(time.RFC3339), nil
 		}
 	}
 	if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
@@ -910,6 +919,9 @@ func parseTrafficUsageFilter(r *http.Request, includePagination bool) (store.Tra
 		return filter, err
 	}
 	filter.To = toBound
+	if fromBound != "" && toBound != "" && fromBound > toBound {
+		return filter, errors.New("from must not follow to")
+	}
 
 	if includePagination {
 		if rawMerge := strings.TrimSpace(q.Get("merge")); rawMerge != "" {
@@ -927,11 +939,15 @@ func parseTrafficUsageFilter(r *http.Request, includePagination bool) (store.Tra
 			filter.MergeGapMinutes = gap
 		}
 		if rawBefore := strings.TrimSpace(q.Get("before")); rawBefore != "" {
-			beforeBound, err := parseTrafficLogTimeBound(rawBefore, false)
-			if err != nil {
-				return filter, err
+			if strings.HasPrefix(rawBefore, "v1.") {
+				filter.Before = rawBefore
+			} else {
+				beforeBound, err := parseTrafficLogTimeBound(rawBefore, false)
+				if err != nil {
+					return filter, err
+				}
+				filter.Before = beforeBound
 			}
-			filter.Before = beforeBound
 		}
 		if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
 			lim, err := strconv.Atoi(rawLimit)
@@ -952,35 +968,23 @@ func (s *server) handleListTrafficLogs(w http.ResponseWriter, r *http.Request, _
 		return
 	}
 
-	items, hasMore, nextBefore, err := s.store.QueryTrafficUsageLogsPage(r.Context(), filter)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	page, err := s.store.QueryTrafficView(ctx, filter, r.URL.Query().Get("include_summary") == "true")
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to query traffic logs")
-		return
-	}
-	if items == nil {
-		items = []store.TrafficUsageLog{}
-	}
-
-	totalStored, err := s.store.CountTrafficUsageLogs(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to count traffic logs")
-		return
-	}
-
-	maxEntries := store.DefaultTrafficLogMaxEntries
-	if rawMax, err := s.store.GetSettingOrDefault(r.Context(), "traffic_log_max_entries", strconv.Itoa(store.DefaultTrafficLogMaxEntries)); err == nil {
-		if parsed, err := strconv.Atoi(strings.TrimSpace(rawMax)); err == nil && parsed > 0 {
-			maxEntries = parsed
+		switch {
+		case errors.Is(err, store.ErrExpiredCursor):
+			writeError(w, http.StatusConflict, "traffic snapshot expired, reload the first page")
+		case errors.Is(err, store.ErrInvalidArgument):
+			writeError(w, http.StatusBadRequest, "invalid cursor")
+		case errors.Is(err, context.DeadlineExceeded):
+			writeError(w, http.StatusGatewayTimeout, "narrow the traffic time range")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to query traffic logs")
 		}
+		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"items":        items,
-		"max_entries":  maxEntries,
-		"total_stored": totalStored,
-		"has_more":     hasMore,
-		"next_before":  nextBefore,
-	})
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *server) handleTrafficSummary(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
@@ -989,7 +993,9 @@ func (s *server) handleTrafficSummary(w http.ResponseWriter, r *http.Request, _ 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	summary, err := s.store.QueryTrafficUsageSummary(r.Context(), filter)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	summary, err := s.store.QueryTrafficUsageSummary(ctx, filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to query traffic summary")
 		return
@@ -1068,17 +1074,17 @@ func (s *server) handleListDailyTraffic(w http.ResponseWriter, r *http.Request, 
 // --- Settings ---
 
 type safeSettingsDTO struct {
-	SiteTitle               string `json:"site_title"`
-	Announcement            string `json:"announcement"`
-	PercentageOnly          bool   `json:"percentage_only"`
-	AdminSubToken           string `json:"admin_sub_token"`
-	AlertCooldownMinutes    int    `json:"alert_cooldown_minutes"`
-	WarningThresholdPercent int    `json:"warning_threshold_percent"`
-	OfflineTimeoutSeconds   int    `json:"offline_timeout_seconds"`
-	DefaultUpstreamDNS      string `json:"default_upstream_dns"`
-	DefaultLocalDNSPort     int    `json:"default_local_dns_port"`
-	AgentDockerImage        string `json:"agent_docker_image"`
-	GitHubProxy             string `json:"github_proxy"`
+	SiteTitle                  string `json:"site_title"`
+	Announcement               string `json:"announcement"`
+	PercentageOnly             bool   `json:"percentage_only"`
+	AdminSubToken              string `json:"admin_sub_token"`
+	AlertCooldownMinutes       int    `json:"alert_cooldown_minutes"`
+	WarningThresholdPercent    int    `json:"warning_threshold_percent"`
+	OfflineTimeoutSeconds      int    `json:"offline_timeout_seconds"`
+	DefaultUpstreamDNS         string `json:"default_upstream_dns"`
+	DefaultLocalDNSPort        int    `json:"default_local_dns_port"`
+	AgentDockerImage           string `json:"agent_docker_image"`
+	GitHubProxy                string `json:"github_proxy"`
 	TrafficLogMaxEntries       int    `json:"traffic_log_max_entries"`
 	AlertUserExpired           bool   `json:"alert_user_expired"`
 	AlertUserQuotaExhausted    bool   `json:"alert_user_quota_exhausted"`

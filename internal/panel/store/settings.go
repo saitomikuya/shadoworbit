@@ -36,6 +36,9 @@ func (s *Store) GetSettingOrDefault(ctx context.Context, key, def string) (strin
 
 // SetSetting inserts or updates key in system_settings.
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	if key == "traffic_log_max_entries" {
+		defer s.history.invalidate()
+	}
 	if key == "" {
 		return fmt.Errorf("%w: setting key cannot be empty", ErrInvalidArgument)
 	}
@@ -118,6 +121,9 @@ func (s *Store) GetAllSettings(ctx context.Context) (map[string]string, error) {
 
 // SetSettingsBatch atomically upserts multiple settings inside a single transaction.
 func (s *Store) SetSettingsBatch(ctx context.Context, values map[string]string) error {
+	if _, ok := values["traffic_log_max_entries"]; ok {
+		defer s.history.invalidate()
+	}
 	if len(values) == 0 {
 		return nil
 	}

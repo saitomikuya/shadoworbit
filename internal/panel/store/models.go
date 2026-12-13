@@ -180,6 +180,7 @@ type TrafficUsageLogFilter struct {
 
 // TrafficUsageChartBucket represents one time-bucketed traffic total (hourly or daily).
 type TrafficUsageChartBucket struct {
+	AdminBytes int64  `json:"admin_bytes"`
 	Bucket     string `json:"bucket"`
 	RxBytes    int64  `json:"rx_bytes"`
 	TxBytes    int64  `json:"tx_bytes"`
@@ -198,6 +199,7 @@ type TrafficUsageBreakdownItem struct {
 
 // TrafficUsageSummary holds aggregated time-series buckets and top contributors for a traffic query.
 type TrafficUsageSummary struct {
+	AdminBytes   int64                       `json:"admin_bytes"`
 	Granularity  string                      `json:"granularity"`
 	TotalRxBytes int64                       `json:"total_rx_bytes"`
 	TotalTxBytes int64                       `json:"total_tx_bytes"`

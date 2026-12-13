@@ -173,6 +173,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 
 // UpdateUser updates mutable user settings (username, enabled, quota, reset day, expire_at).
 func (s *Store) UpdateUser(ctx context.Context, user *User) error {
+	defer s.history.invalidate()
 	_, _, err := s.UpdateUserWithNodes(ctx, user, nil)
 	return err
 }
@@ -181,6 +182,7 @@ func (s *Store) UpdateUser(ctx context.Context, user *User) error {
 // replaces user_node_access within the same SQLite transaction. Any error rolls back all changes
 // with zero DB side effects. When nodeIDs is non-nil, it returns the previous and new node IDs.
 func (s *Store) UpdateUserWithNodes(ctx context.Context, user *User, nodeIDs *[]int64) ([]int64, []int64, error) {
+	defer s.history.invalidate()
 	if user == nil || user.ID <= 0 {
 		return nil, nil, fmt.Errorf("%w: invalid user", ErrInvalidArgument)
 	}
@@ -240,6 +242,7 @@ WHERE id = ?`,
 
 // DeleteUser deletes a user, their daily and minute traffic logs, and per-user system_settings atomically.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	defer s.history.invalidate()
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM traffic_logs_daily WHERE target_type = 'user' AND target_id = ?`, id); err != nil {
 			return mapSQLiteErr(err)

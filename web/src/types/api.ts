@@ -449,6 +449,11 @@ export interface TrafficUsageLog {
 }
 
 export interface TrafficUsageLogsResponse {
+  earliest: string;
+  latest: string;
+  matched: number;
+  billing_zone: string;
+  summary?: TrafficUsageSummary;
   items: TrafficUsageLog[];
   max_entries: number;
   total_stored: number;
@@ -457,6 +462,7 @@ export interface TrafficUsageLogsResponse {
 }
 
 export interface TrafficUsageLogQuery {
+  include_summary?: boolean;
   node_id?: number;
   user_id?: number;
   from?: string;
@@ -468,6 +474,7 @@ export interface TrafficUsageLogQuery {
 }
 
 export interface TrafficUsageChartBucket {
+  admin_bytes: number;
   bucket: string;
   rx_bytes: number;
   tx_bytes: number;
@@ -484,6 +491,7 @@ export interface TrafficUsageBreakdownItem {
 }
 
 export interface TrafficUsageSummary {
+  admin_bytes: number;
   granularity: 'hour' | 'day';
   total_rx_bytes: number;
   total_tx_bytes: number;

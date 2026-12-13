@@ -1,7 +1,6 @@
 package store
 
 import (
-	"container/heap"
 	"context"
 	"database/sql"
 	"errors"
@@ -503,6 +502,9 @@ ON CONFLICT(node_id, user_id, log_minute) DO UPDATE SET
 	if err != nil {
 		return nil, err
 	}
+	if len(userDeltas) > 0 || adminSnellBytes > 0 {
+		s.history.invalidate()
+	}
 	return res, nil
 }
 
@@ -667,6 +669,9 @@ func (s *Store) PruneTrafficUsageLogs(ctx context.Context, maxEntries int) (int6
 	if err != nil {
 		return 0, err
 	}
+	if pruned > 0 {
+		s.history.invalidate()
+	}
 	return pruned, nil
 }
 
@@ -697,6 +702,9 @@ func (s *Store) PruneConfiguredTrafficUsageLogs(ctx context.Context) (int64, err
 	if err != nil {
 		return 0, err
 	}
+	if pruned > 0 {
+		s.history.invalidate()
+	}
 	return pruned, nil
 }
 
@@ -705,57 +713,13 @@ type mergeGroupKey struct {
 	userID int64
 }
 
-type activeMergeSession struct {
-	row       TrafficUsageLog
-	startTime time.Time
-	hasTime   bool
-}
-
-type trafficLogMinHeap []TrafficUsageLog
-
-func trafficLogBetter(a, b TrafficUsageLog) bool {
-	if a.EndTime != b.EndTime {
-		return a.EndTime > b.EndTime
-	}
-	if a.StartTime != b.StartTime {
-		return a.StartTime > b.StartTime
-	}
-	return a.ID > b.ID
-}
-
-func (h trafficLogMinHeap) Len() int           { return len(h) }
-func (h trafficLogMinHeap) Less(i, j int) bool { return trafficLogBetter(h[j], h[i]) }
-func (h trafficLogMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *trafficLogMinHeap) Push(x any)        { *h = append(*h, x.(TrafficUsageLog)) }
-func (h *trafficLogMinHeap) Pop() any {
-	old := *h
-	n := len(old)
-	item := old[n-1]
-	*h = old[:n-1]
-	return item
-}
-
-func pushTopMergedSession(top *trafficLogMinHeap, outLimit int, item TrafficUsageLog) {
-	if outLimit <= 0 {
-		return
-	}
-	if top.Len() < outLimit {
-		heap.Push(top, item)
-		return
-	}
-	if trafficLogBetter(item, (*top)[0]) {
-		(*top)[0] = item
-		heap.Fix(top, 0)
-	}
-}
-
 type trafficNodeMeta struct {
 	name      string
 	regionTag string
 }
 
-func (s *Store) loadTrafficLogMaps(ctx context.Context) (map[int64]trafficNodeMeta, map[int64]string, error) {
-	nodeRows, err := s.db.QueryContext(ctx, `SELECT id, name, region_tag FROM nodes`)
+func loadTrafficLogMaps(ctx context.Context, tx *sql.Tx) (map[int64]trafficNodeMeta, map[int64]string, error) {
+	nodeRows, err := tx.QueryContext(ctx, `SELECT id, name, region_tag FROM nodes`)
 	if err != nil {
 		return nil, nil, mapSQLiteErr(err)
 	}
@@ -774,7 +738,7 @@ func (s *Store) loadTrafficLogMaps(ctx context.Context) (map[int64]trafficNodeMe
 		return nil, nil, mapSQLiteErr(err)
 	}
 
-	userRows, err := s.db.QueryContext(ctx, `SELECT id, username FROM users`)
+	userRows, err := tx.QueryContext(ctx, `SELECT id, username FROM users`)
 	if err != nil {
 		return nil, nil, mapSQLiteErr(err)
 	}
@@ -801,434 +765,6 @@ func (s *Store) loadTrafficLogMaps(ctx context.Context) (map[int64]trafficNodeMe
 func (s *Store) QueryTrafficUsageLogs(ctx context.Context, filter TrafficUsageLogFilter) ([]TrafficUsageLog, error) {
 	items, _, _, err := s.QueryTrafficUsageLogsPage(ctx, filter)
 	return items, err
-}
-
-// QueryTrafficUsageLogsPage returns a page of traffic logs plus cursor pagination metadata.
-func (s *Store) QueryTrafficUsageLogsPage(ctx context.Context, filter TrafficUsageLogFilter) ([]TrafficUsageLog, bool, string, error) {
-	nodeMap, userMap, err := s.loadTrafficLogMaps(ctx)
-	if err != nil {
-		return nil, false, "", err
-	}
-
-	if filter.NodeID > 0 {
-		if _, ok := nodeMap[filter.NodeID]; !ok {
-			return []TrafficUsageLog{}, false, "", nil
-		}
-	}
-	if filter.UserID != nil && *filter.UserID > 0 {
-		if _, ok := userMap[*filter.UserID]; !ok {
-			return []TrafficUsageLog{}, false, "", nil
-		}
-	}
-
-	var (
-		clauses []string
-		args    []any
-	)
-	if filter.NodeID > 0 {
-		clauses = append(clauses, "l.node_id = ?")
-		args = append(args, filter.NodeID)
-	}
-	if filter.UserID != nil {
-		clauses = append(clauses, "l.user_id = ?")
-		args = append(args, *filter.UserID)
-	}
-	if filter.From != "" {
-		clauses = append(clauses, "l.log_minute >= ?")
-		args = append(args, filter.From)
-	}
-	if filter.To != "" {
-		clauses = append(clauses, "l.log_minute <= ?")
-		args = append(args, filter.To)
-	}
-	if filter.Before != "" {
-		clauses = append(clauses, "l.log_minute < ?")
-		args = append(args, filter.Before)
-	}
-
-	outLimit := filter.Limit
-	if outLimit <= 0 {
-		outLimit = 500
-	}
-	if outLimit > 5000 {
-		outLimit = 5000
-	}
-	fetchLimit := outLimit + 1
-
-	query := `
-SELECT l.id, l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes, l.updated_at
-FROM traffic_usage_logs l`
-	if len(clauses) > 0 {
-		query += " WHERE " + strings.Join(clauses, " AND ")
-	}
-	query += " ORDER BY l.log_minute DESC, l.id DESC"
-	if !filter.Merge {
-		// Fetch a modest extra buffer in case rare orphan rows exist before valid ones.
-		query += " LIMIT ?"
-		args = append(args, fetchLimit+32)
-	}
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, false, "", mapSQLiteErr(err)
-	}
-	defer rows.Close()
-
-	if !filter.Merge {
-		out := make([]TrafficUsageLog, 0, min(outLimit, 64))
-		hasMore := false
-		for rows.Next() {
-			var row TrafficUsageLog
-			if err := rows.Scan(
-				&row.ID, &row.NodeID, &row.UserID, &row.LogMinute,
-				&row.RxBytes, &row.TxBytes, &row.UpdatedAt,
-			); err != nil {
-				return nil, false, "", mapSQLiteErr(err)
-			}
-			nMeta, ok := nodeMap[row.NodeID]
-			if !ok {
-				continue
-			}
-			row.NodeName = nMeta.name
-			row.RegionTag = nMeta.regionTag
-			if row.UserID == 0 {
-				row.Username = "管理员 (Snell)"
-			} else {
-				uname, uOk := userMap[row.UserID]
-				if !uOk {
-					continue
-				}
-				row.Username = uname
-			}
-			if len(out) >= outLimit {
-				hasMore = true
-				break
-			}
-			out = append(out, row)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, false, "", mapSQLiteErr(err)
-		}
-		var nextBefore string
-		if hasMore && len(out) > 0 {
-			nextBefore = out[len(out)-1].LogMinute
-		}
-		return out, hasMore, nextBefore, nil
-	}
-
-	gapMinutes := filter.MergeGapMinutes
-	if gapMinutes <= 0 {
-		gapMinutes = DefaultTrafficLogMergeGapMinutes
-	}
-	if gapMinutes > MaxTrafficLogMergeGapMinutes {
-		gapMinutes = MaxTrafficLogMergeGapMinutes
-	}
-	maxGap := time.Duration(gapMinutes) * time.Minute
-
-	active := make(map[mergeGroupKey]*activeMergeSession)
-	top := make(trafficLogMinHeap, 0, min(fetchLimit, 64))
-	var lastSweepMinute string
-
-	for rows.Next() {
-		var row TrafficUsageLog
-		if err := rows.Scan(
-			&row.ID, &row.NodeID, &row.UserID, &row.LogMinute,
-			&row.RxBytes, &row.TxBytes, &row.UpdatedAt,
-		); err != nil {
-			return nil, false, "", mapSQLiteErr(err)
-		}
-		nMeta, ok := nodeMap[row.NodeID]
-		if !ok {
-			continue
-		}
-		row.NodeName = nMeta.name
-		row.RegionTag = nMeta.regionTag
-		if row.UserID == 0 {
-			row.Username = "管理员 (Snell)"
-		} else {
-			uname, uOk := userMap[row.UserID]
-			if !uOk {
-				continue
-			}
-			row.Username = uname
-		}
-
-		rTime, rHasTime := parseTrafficLogTime(row.LogMinute)
-		gk := mergeGroupKey{nodeID: row.NodeID, userID: row.UserID}
-		if act, ok := active[gk]; ok {
-			shouldMerge := false
-			if act.hasTime && rHasTime {
-				diff := act.startTime.Sub(rTime)
-				shouldMerge = diff >= 0 && diff <= maxGap
-			} else if row.LogMinute == act.row.StartTime {
-				shouldMerge = true
-			}
-			if shouldMerge {
-				act.row.RxBytes += row.RxBytes
-				act.row.TxBytes += row.TxBytes
-				act.row.StartTime = row.LogMinute
-				act.startTime = rTime
-				act.hasTime = rHasTime
-			} else {
-				pushTopMergedSession(&top, fetchLimit, act.row)
-				row.StartTime = row.LogMinute
-				row.EndTime = row.LogMinute
-				active[gk] = &activeMergeSession{
-					row:       row,
-					startTime: rTime,
-					hasTime:   rHasTime,
-				}
-			}
-		} else {
-			row.StartTime = row.LogMinute
-			row.EndTime = row.LogMinute
-			active[gk] = &activeMergeSession{
-				row:       row,
-				startTime: rTime,
-				hasTime:   rHasTime,
-			}
-		}
-
-		if rHasTime && row.LogMinute != lastSweepMinute {
-			lastSweepMinute = row.LogMinute
-			for k, act := range active {
-				if act.hasTime && act.startTime.Sub(rTime) > maxGap && act.row.StartTime > row.LogMinute {
-					pushTopMergedSession(&top, fetchLimit, act.row)
-					delete(active, k)
-				}
-			}
-			if top.Len() >= fetchLimit {
-				kth := top[0]
-				if kth.EndTime > row.LogMinute {
-					anyActiveCanBeat := false
-					for _, act := range active {
-						if act.row.EndTime >= kth.EndTime {
-							anyActiveCanBeat = true
-							break
-						}
-					}
-					if !anyActiveCanBeat {
-						break
-					}
-				}
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, "", mapSQLiteErr(err)
-	}
-
-	for _, act := range active {
-		pushTopMergedSession(&top, fetchLimit, act.row)
-	}
-
-	merged := []TrafficUsageLog(top)
-	sort.Slice(merged, func(i, j int) bool {
-		return trafficLogBetter(merged[i], merged[j])
-	})
-
-	hasMore := false
-	if len(merged) > outLimit {
-		hasMore = true
-		merged = merged[:outLimit]
-	}
-	var nextBefore string
-	if hasMore && len(merged) > 0 {
-		oldest := merged[len(merged)-1]
-		if oldest.StartTime != "" {
-			nextBefore = oldest.StartTime
-		} else {
-			nextBefore = oldest.LogMinute
-		}
-	}
-	return merged, hasMore, nextBefore, nil
-}
-
-// QueryTrafficUsageSummary aggregates traffic logs into hourly or daily buckets plus top node/user rankings.
-func (s *Store) QueryTrafficUsageSummary(ctx context.Context, filter TrafficUsageLogFilter) (*TrafficUsageSummary, error) {
-	nodeMap, userMap, err := s.loadTrafficLogMaps(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	granularity := "day"
-	bucketLen := 10
-	if filter.From != "" && filter.To != "" {
-		if fTime, fOk := parseTrafficLogTime(filter.From); fOk {
-			if tTime, tOk := parseTrafficLogTime(filter.To); tOk && tTime.Sub(fTime) <= 48*time.Hour {
-				granularity = "hour"
-				bucketLen = 13
-			}
-		}
-	}
-
-	summary := &TrafficUsageSummary{
-		Granularity: granularity,
-		Buckets:     []TrafficUsageChartBucket{},
-		TopNodes:    []TrafficUsageBreakdownItem{},
-		TopUsers:    []TrafficUsageBreakdownItem{},
-	}
-
-	if filter.NodeID > 0 {
-		if _, ok := nodeMap[filter.NodeID]; !ok {
-			return summary, nil
-		}
-	}
-	if filter.UserID != nil && *filter.UserID > 0 {
-		if _, ok := userMap[*filter.UserID]; !ok {
-			return summary, nil
-		}
-	}
-
-	var (
-		clauses []string
-		args    []any
-	)
-	args = append(args, bucketLen)
-	if filter.NodeID > 0 {
-		clauses = append(clauses, "node_id = ?")
-		args = append(args, filter.NodeID)
-	}
-	if filter.UserID != nil {
-		clauses = append(clauses, "user_id = ?")
-		args = append(args, *filter.UserID)
-	}
-	if filter.From != "" {
-		clauses = append(clauses, "log_minute >= ?")
-		args = append(args, filter.From)
-	}
-	if filter.To != "" {
-		clauses = append(clauses, "log_minute <= ?")
-		args = append(args, filter.To)
-	}
-
-	query := `
-SELECT substr(log_minute, 1, ?) AS bucket, node_id, user_id, SUM(rx_bytes), SUM(tx_bytes)
-FROM traffic_usage_logs`
-	if len(clauses) > 0 {
-		query += " WHERE " + strings.Join(clauses, " AND ")
-	}
-	query += " GROUP BY bucket, node_id, user_id"
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, mapSQLiteErr(err)
-	}
-	defer rows.Close()
-
-	bucketMap := make(map[string]*TrafficUsageChartBucket)
-	nodeAgg := make(map[int64]*TrafficUsageBreakdownItem)
-	userAgg := make(map[int64]*TrafficUsageBreakdownItem)
-
-	for rows.Next() {
-		var (
-			bucket  string
-			nodeID  int64
-			userID  int64
-			rxBytes int64
-			txBytes int64
-		)
-		if err := rows.Scan(&bucket, &nodeID, &userID, &rxBytes, &txBytes); err != nil {
-			return nil, mapSQLiteErr(err)
-		}
-		nMeta, nOk := nodeMap[nodeID]
-		if !nOk {
-			continue
-		}
-		var uname string
-		if userID == 0 {
-			uname = "管理员 (Snell)"
-		} else {
-			var uOk bool
-			uname, uOk = userMap[userID]
-			if !uOk {
-				continue
-			}
-		}
-
-		total := rxBytes + txBytes
-		summary.TotalRxBytes += rxBytes
-		summary.TotalTxBytes += txBytes
-		summary.TotalBytes += total
-
-		bItem, bOk := bucketMap[bucket]
-		if !bOk {
-			bItem = &TrafficUsageChartBucket{Bucket: bucket}
-			bucketMap[bucket] = bItem
-		}
-		bItem.RxBytes += rxBytes
-		bItem.TxBytes += txBytes
-		bItem.TotalBytes += total
-
-		nItem, nAggOk := nodeAgg[nodeID]
-		if !nAggOk {
-			nItem = &TrafficUsageBreakdownItem{
-				ID:        nodeID,
-				Name:      nMeta.name,
-				RegionTag: nMeta.regionTag,
-			}
-			nodeAgg[nodeID] = nItem
-		}
-		nItem.RxBytes += rxBytes
-		nItem.TxBytes += txBytes
-		nItem.TotalBytes += total
-
-		uItem, uAggOk := userAgg[userID]
-		if !uAggOk {
-			uItem = &TrafficUsageBreakdownItem{
-				ID:   userID,
-				Name: uname,
-			}
-			userAgg[userID] = uItem
-		}
-		uItem.RxBytes += rxBytes
-		uItem.TxBytes += txBytes
-		uItem.TotalBytes += total
-	}
-	if err := rows.Err(); err != nil {
-		return nil, mapSQLiteErr(err)
-	}
-
-	buckets := make([]TrafficUsageChartBucket, 0, len(bucketMap))
-	for _, b := range bucketMap {
-		buckets = append(buckets, *b)
-	}
-	sort.Slice(buckets, func(i, j int) bool {
-		return buckets[i].Bucket < buckets[j].Bucket
-	})
-	summary.Buckets = buckets
-
-	topNodes := make([]TrafficUsageBreakdownItem, 0, len(nodeAgg))
-	for _, item := range nodeAgg {
-		topNodes = append(topNodes, *item)
-	}
-	sort.Slice(topNodes, func(i, j int) bool {
-		if topNodes[i].TotalBytes != topNodes[j].TotalBytes {
-			return topNodes[i].TotalBytes > topNodes[j].TotalBytes
-		}
-		return topNodes[i].ID < topNodes[j].ID
-	})
-	if len(topNodes) > 8 {
-		topNodes = topNodes[:8]
-	}
-	summary.TopNodes = topNodes
-
-	topUsers := make([]TrafficUsageBreakdownItem, 0, len(userAgg))
-	for _, item := range userAgg {
-		topUsers = append(topUsers, *item)
-	}
-	sort.Slice(topUsers, func(i, j int) bool {
-		if topUsers[i].TotalBytes != topUsers[j].TotalBytes {
-			return topUsers[i].TotalBytes > topUsers[j].TotalBytes
-		}
-		return topUsers[i].ID < topUsers[j].ID
-	})
-	if len(topUsers) > 8 {
-		topUsers = topUsers[:8]
-	}
-	summary.TopUsers = topUsers
-
-	return summary, nil
 }
 
 func parseTrafficLogTime(raw string) (time.Time, bool) {
@@ -1346,6 +882,7 @@ func mergeTrafficUsageLogs(rows []TrafficUsageLog, gapMinutes, outLimit int) []T
 
 // RecordAdminSnellTraffic atomically records Snell admin channel traffic for nodeID.
 func (s *Store) RecordAdminSnellTraffic(ctx context.Context, nodeID int64, deltaBytes int64, at time.Time) error {
+	defer s.history.invalidate()
 	if nodeID <= 0 || deltaBytes <= 0 {
 		return fmt.Errorf("%w: node_id and positive delta_bytes are required", ErrInvalidArgument)
 	}
