@@ -70,12 +70,16 @@ export function DialogSurface({children, onDismiss, label, labelledBy, described
     return () => {
       window.visualViewport?.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('scroll', resize);
-      const wasTop = stack[stack.length - 1] === dialog;
       stack.splice(stack.indexOf(dialog), 1);
       dialog.close();
       if (!stack.length) document.body.style.overflow = previousOverflow;
       document.dispatchEvent(new Event('dialogstackchange'));
-      if (wasTop && restore?.isConnected) restore.focus({preventScroll: true});
+      // Nested discard can unmount both dialogs in one React commit. Wait until
+      // the surviving top layer is known before restoring a connected control.
+      queueMicrotask(() => {
+        const top = stack[stack.length - 1];
+        if (restore?.isConnected && (!top || top.contains(restore))) restore.focus({preventScroll: true});
+      });
     };
   }, []);
 
