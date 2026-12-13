@@ -1331,7 +1331,7 @@ func TestTier4_Scenario11_DeploymentDockerCIRunbookConsistency(t *testing.T) {
 
 	// Dockerfile.panel multi-stage + 8080 + /app/data
 	pLower := strings.ToLower(t4_stripDockerfileComments(panelDF))
-	for _, req := range []string{"node", "npm", "golang", "1.24", "cgo_enabled=0", "./cmd/panel", "8080", "/app/data"} {
+	for _, req := range []string{"node", "npm", "golang", "1.26.12", "cgo_enabled=0", "./cmd/panel", "8080", "/app/data"} {
 		if !strings.Contains(pLower, req) {
 			t.Fatalf("deploy/Dockerfile.panel missing %q", req)
 		}

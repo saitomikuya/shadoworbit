@@ -58,3 +58,15 @@ func (s *Scheduler) Diagnostics() (d Diagnostics) {
 	}
 	return
 }
+
+// Ready distinguishes a stalled scheduler from a healthy but idle service.
+// External provider outages do not block a successful local sweep.
+func (s *Scheduler) Ready() bool {
+	s.lifecycleMu.Lock()
+	running := s.started && !s.stopped && s.ctx != nil && s.ctx.Err() == nil
+	s.lifecycleMu.Unlock()
+	m := &s.sweeps
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return running && !m.failed && !m.last.IsZero() && time.Since(m.last) < max(5*time.Second, 3*s.sweepInterval)
+}

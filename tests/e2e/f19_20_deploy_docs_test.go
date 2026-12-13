@@ -276,7 +276,7 @@ func TestF19_Tier1_DockerfilePanelMultiStageAndRuntimeContract(t *testing.T) {
 		t.Fatalf("deploy/Dockerfile.panel must be multi-stage (>=2 FROM), got %d", fromCount)
 	}
 	for _, req := range []string{
-		"node", "npm", "golang", "1.24", "cgo_enabled=0",
+		"node", "npm", "golang", "1.26.12", "cgo_enabled=0",
 		"./cmd/panel", "ca-certificates", "tzdata", "/app", "8080",
 	} {
 		if !strings.Contains(lower, req) {
@@ -621,8 +621,8 @@ func TestF20_Tier1_WorkflowRunsGoVetGoTestRaceAndWebBuild(t *testing.T) {
 		}
 	}
 	combined := all.String()
-	if !strings.Contains(combined, "1.24") {
-		t.Fatalf("GitHub Actions workflows missing Go 1.24 version")
+	if !strings.Contains(combined, "1.26.12") {
+		t.Fatalf("GitHub Actions workflows missing Go 1.26.12 version")
 	}
 	if !hasGoVet {
 		t.Fatalf("GitHub Actions workflows missing `go vet ./...` step")

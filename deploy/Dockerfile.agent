@@ -1,4 +1,4 @@
-ARG GO_VERSION=1.26-bookworm
+ARG GO_VERSION=1.26.12-bookworm
 ARG DEBIAN_VERSION=bookworm-slim
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS builder

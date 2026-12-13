@@ -66,7 +66,7 @@ func TestF01_Tier1_ModuleAndBinaryBuildContract(t *testing.T) {
 	goMod := string(goModBytes)
 	for _, required := range []string{
 		"module snell-panel",
-		"go 1.24",
+		"go 1.26",
 		"modernc.org/sqlite",
 		"github.com/coder/websocket",
 		"github.com/miekg/dns",

@@ -398,6 +398,8 @@ CREATE TRIGGER clear_group_history AFTER DELETE ON lb_groups
 BEGIN DELETE FROM dns_changes WHERE scope='group' AND target_id=OLD.id; END;`},
 }
 
+func LatestSchema() int { return migrations[len(migrations)-1].version }
+
 // Migrate applies all pending schema migrations idempotently.
 func (s *Store) Migrate(ctx context.Context) error {
 	const createMigrationsTable = `
@@ -420,6 +422,10 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		if err := rows.Scan(&v); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("store: scan schema_migrations: %w", err)
+		}
+		if v > LatestSchema() {
+			_ = rows.Close()
+			return fmt.Errorf("store: unsupported schema %d (this build supports through %d)", v, LatestSchema())
 		}
 		applied[v] = true
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 	"snell-panel/internal/panel/api"
 	"snell-panel/internal/panel/auth"
+	"snell-panel/internal/panel/backup"
 	"snell-panel/internal/panel/hub"
 	"snell-panel/internal/panel/scheduler"
 	"snell-panel/internal/panel/store"
@@ -36,13 +38,15 @@ var (
 
 // Config holds Panel Server runtime configuration.
 type Config struct {
-	ListenAddr             string
-	DBPath                 string
-	AdminInitialPass       string
-	JWTSecret              string
-	GitHubAPIURL           string
-	WebhookBlockPrivateIPs bool
-	ShowVersion            bool
+	Backup, Restore, VerifyBackup, GenerateKey string
+	Recipient, Identity                        string
+	ListenAddr                                 string
+	DBPath                                     string
+	AdminInitialPass                           string
+	JWTSecret                                  string
+	GitHubAPIURL                               string
+	WebhookBlockPrivateIPs                     bool
+	ShowVersion                                bool
 }
 
 // ParseConfig parses flags and environment variables for the Panel Server.
@@ -96,6 +100,12 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 	fsFlag.StringVar(&cfg.JWTSecret, "jwt-secret", cfg.JWTSecret, "optional JWT signing secret")
 	fsFlag.StringVar(&cfg.GitHubAPIURL, "github-api-url", cfg.GitHubAPIURL, "optional GitHub API base URL override")
 	fsFlag.BoolVar(&cfg.WebhookBlockPrivateIPs, "webhook-block-private-ips", cfg.WebhookBlockPrivateIPs, "block webhook requests to private or loopback IPs")
+	fsFlag.StringVar(&cfg.Backup, "backup", "", "write an encrypted consistent SQLite snapshot to a new file")
+	fsFlag.StringVar(&cfg.Restore, "restore", "", "restore this backup to a new -db path")
+	fsFlag.StringVar(&cfg.VerifyBackup, "verify-backup", "", "decrypt and validate this backup without publishing any data")
+	fsFlag.StringVar(&cfg.GenerateKey, "backup-keygen", "", "write a new age identity and print only its public recipient")
+	fsFlag.StringVar(&cfg.Recipient, "age-recipient", getenv("BACKUP_RECIPIENT"), "public age recipient")
+	fsFlag.StringVar(&cfg.Identity, "age-identity", getenv("BACKUP_IDENTITY_FILE"), "private age identity file path")
 	fsFlag.BoolVar(&cfg.ShowVersion, "version", false, "print version information and exit")
 
 	if err := fsFlag.Parse(args); err != nil {
@@ -136,6 +146,39 @@ func runWithReadyAndFS(ctx context.Context, cfg Config, staticFS fs.FS, stdout i
 	}
 
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	var actions int
+	for _, path := range []string{cfg.Backup, cfg.Restore, cfg.VerifyBackup, cfg.GenerateKey} {
+		if path != "" {
+			actions++
+		}
+	}
+	if actions > 1 {
+		return errors.New("select one backup operation at a time")
+	}
+	if actions == 1 {
+		var m backup.Manifest
+		var err error
+		switch {
+		case cfg.GenerateKey != "":
+			public, e := backup.Keygen(cfg.GenerateKey)
+			if e != nil {
+				return e
+			}
+			_, err = fmt.Fprintln(stdout, public)
+			return err
+		case cfg.Backup != "":
+			m, err = backup.Create(ctx, cfg.DBPath, cfg.Backup, cfg.Recipient, version, commit)
+		case cfg.VerifyBackup != "":
+			m, err = backup.Open(ctx, cfg.VerifyBackup, cfg.Identity, "")
+		case cfg.Restore != "":
+			m, err = backup.Open(ctx, cfg.Restore, cfg.Identity, cfg.DBPath)
+		}
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(m)
+	}
 
 	st, err := store.Open(ctx, cfg.DBPath)
 	if err != nil {

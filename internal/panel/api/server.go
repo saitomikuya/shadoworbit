@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,6 +101,7 @@ func NewServer(deps Dependencies) http.Handler {
 func (s *server) registerRoutes(mux *http.ServeMux) {
 	// Health check
 	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("/readyz", s.handleReady)
 
 	// Auth
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -426,6 +428,24 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *server) handleReady(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	var ok int
+	// Check the live writer and essential auth settings, without disclosing
+	// configuration, queue sizes, database errors or node counts.
+	if !s.sched.Ready() || s.store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM system_settings WHERE key IN ('jwt_secret','admin_password_hash') AND length(value)>0`).Scan(&ok) != nil || ok != 2 {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
