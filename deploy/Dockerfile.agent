@@ -7,7 +7,6 @@ ARG TARGETARCH
 ARG VERSION=dev
 ARG COMMIT=none
 ARG DATE=unknown
-ARG SING_BOX_VERSION=1.14.4
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -17,6 +16,11 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
     -o /out/node-agent ./cmd/agent
 
+# Keep the pinned upstream build reusable across Panel/Agent changes.
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS singbox
+ARG TARGETOS=linux
+ARG TARGETARCH
+ARG SING_BOX_VERSION=1.14.4
 COPY deploy/fetch-kernel.sh /tmp/fetch-kernel.sh
 COPY internal/kernelmeta/SHA256SUMS /tmp/kernel-sums
 RUN set -eu; \
@@ -72,7 +76,8 @@ FROM debian:${DEBIAN_VERSION}
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && apt-get install -y --no-install-recommends tini ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /out/node-agent /out/sing-box /usr/local/bin/
+COPY --from=builder /out/node-agent /usr/local/bin/
+COPY --from=singbox /out/sing-box /usr/local/bin/
 COPY --from=kernels /out/shadow-tls /out/snell-server /usr/local/bin/
 RUN chmod +x /usr/local/bin/node-agent /usr/local/bin/sing-box /usr/local/bin/shadow-tls /usr/local/bin/snell-server \
     && mkdir -p /var/lib/node-agent
@@ -82,4 +87,8 @@ VOLUME ["/var/lib/node-agent"]
 WORKDIR /var/lib/node-agent
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["/usr/local/bin/node-agent", "--healthcheck"]
+ARG VERSION=dev
+ARG COMMIT=none
+LABEL org.opencontainers.image.version=$VERSION \
+      org.opencontainers.image.revision=$COMMIT
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/node-agent"]
