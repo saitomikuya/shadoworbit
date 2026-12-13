@@ -74,6 +74,7 @@ type Options struct {
 	StageBatch            func(ctx context.Context, reliable bool) (protocol.AgentMetrics, func() error, error)
 	StageMetrics          func(ctx context.Context) (protocol.AgentMetrics, func() error, error)
 	OnConfigSync          func(ctx context.Context, cfg protocol.ServerConfigSync)
+	InspectDNS            func(protocol.DNSInspect) protocol.DNSInspection
 	OnServiceCtl          func(ctx context.Context, cmd protocol.ServerServiceCtl)
 	OnKernelUpdate        func(ctx context.Context, cmd protocol.ServerKernelUpdate)
 }
@@ -501,6 +502,17 @@ func (c *Client) runSession(
 				continue
 			}
 			receivedFrame.Store(true)
+			if env.Type == protocol.MsgTypeServerDNSInspect {
+				var req protocol.DNSInspect
+				if c.opts.InspectDNS != nil && env.DecodePayload(&req) == nil && req.Normalize() {
+					data, err := protocol.MarshalEnvelope(protocol.MsgTypeAgentDNSInspection, env.ReqID, c.opts.InspectDNS(req))
+					if err != nil || writeText(sessCtx, data) != nil {
+						sessCancel()
+						return
+					}
+				}
+				continue
+			}
 			if env.Type == protocol.MsgTypeServerMetricsAck {
 				select {
 				case acks <- env.ReqID:

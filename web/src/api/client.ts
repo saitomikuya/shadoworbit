@@ -8,6 +8,7 @@ import type {
   DailyTrafficEntry,
   DailyTrafficQuery,
   DNSRuleGroup,
+  DNSInspection,
   DNSRuleGroupRequest,
   HuaweiCloudTestResponse,
   HuaweiCloudZone,
@@ -253,6 +254,8 @@ export const api = {
   },
 
   // DNS Rule Groups
+  inspectDNS: (id: number, body: {domain: string; type: string; evict: boolean}, signal: AbortSignal) =>
+    request<DNSInspection>(`/api/v1/admin/nodes/${id}/dns/inspect`, {method: 'POST', body, signal}),
   listDnsRules: (signal?: AbortSignal) => summaryList<DNSRuleGroup>('/api/v1/admin/dns-rules', signal),
   createDnsRule: (payload: DNSRuleGroupRequest) =>
     request<DNSRuleGroup>('/api/v1/admin/dns-rules', { method: 'POST', body: payload }),

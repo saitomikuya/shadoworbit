@@ -135,6 +135,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/calibrate-traffic", s.requireAdminJWT(s.handleCalibrateNodeTraffic))
 	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/service-ctl", s.requireAdminJWT(s.handleNodeServiceCtl))
 	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/sync", s.requireAdminJWT(s.handleSyncNode))
+	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/dns/inspect", s.requireAdminJWT(s.handleInspectDNS))
 	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/ddns/sync", s.requireAdminJWT(s.handleSyncNodeDDNS))
 	mux.HandleFunc("GET /api/v1/admin/nodes/{id}/install-cmd", s.requireAdminJWT(s.handleNodeInstallCmd))
 

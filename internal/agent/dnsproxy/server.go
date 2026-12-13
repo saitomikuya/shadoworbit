@@ -217,6 +217,13 @@ func (s *Server) updateConfigLocked(cfg Config) error {
 		return err
 	}
 
+	// User-only config revisions should not flush a warm resolver. An
+	// explicit manual reload (revision 0) retains its force-flush semantics.
+	if prev.cfg.Revision > 0 && cfg.Revision > 0 && prev.unlockEnabled == next.unlockEnabled && prev.unlockServer == next.unlockServer && slices.Equal(prev.upstreams, next.upstreams) && slices.Equal(prev.cfg.Rules, next.cfg.Rules) && prev.cfg.CacheMaxEntries == next.cfg.CacheMaxEntries && prev.cfg.CacheMinTTL == next.cfg.CacheMinTTL && prev.cfg.CacheMaxTTL == next.cfg.CacheMaxTTL && prev.cfg.CacheNegativeTTL == next.cfg.CacheNegativeTTL {
+		next.cache = prev.cache
+		next.counts = prev.counts
+	}
+
 	if !s.running || s.active == nil {
 		s.snap.Store(next)
 		return nil
@@ -309,6 +316,7 @@ func (s *Server) ApplyProtocolConfig(cfg protocol.DNSConfig) error {
 
 	next := Config{
 		ListenHost:       host,
+		Revision:         cfg.Revision,
 		ListenPort:       port,
 		UnlockEnabled:    cfg.UnlockEnabled,
 		UnlockServer:     cfg.UnlockServer,
@@ -512,58 +520,43 @@ func (s *Server) serveDNSWithContext(baseCtx context.Context, w dns.ResponseWrit
 	if addr := w.RemoteAddr(); addr != nil && strings.HasPrefix(addr.Network(), "tcp") {
 		isTCP = true
 	}
-	cacheable := st.cache != nil && len(r.Question) == 1 && !r.CheckingDisabled
-
-	if st.unlockEnabled && st.matcher.MatchDomain(q.Name) {
-		if isBlockedUnlockQtype(q.Qtype) {
-			resp := buildEmptyNODATA(r)
-			_ = w.WriteMsg(resp)
-			return
-		}
-		if st.unlockServer != "" {
-			if baseCtx.Err() != nil {
-				writeServFail(w, r)
-				return
-			}
-			var cacheKey dnsCacheKey
-			if cacheable {
-				cacheKey = makeCacheKey(q, true)
-				if cached, hit := st.cache.Get(cacheKey, time.Now()); hit {
-					cached.Question = slices.Clone(r.Question)
-					finalizeAndWrite(w, r, cached, isTCP)
-					return
-				}
-			}
-			resp, err := exchangeUpstream(baseCtx, r, st.unlockServer, isTCP, st.timeout)
-			if err != nil || resp == nil {
-				writeServFail(w, r)
-				return
-			}
-			if cacheable {
-				st.cache.Set(cacheKey, resp, time.Now())
-			}
-			finalizeAndWrite(w, r, resp, isTCP)
-			return
-		}
+	st.counts.queries.Add(1)
+	route, _ := st.route(q)
+	if route == "empty" {
+		_ = w.WriteMsg(buildEmptyNODATA(r))
+		return
 	}
-
+	// Never share answers varying by client EDNS options or DNSSEC flags.
+	cacheable := st.cache != nil && len(r.Question) == 1 && !r.CheckingDisabled
+	if opt := r.IsEdns0(); opt != nil && (opt.Do() || len(opt.Option) != 0) {
+		cacheable = false
+	}
 	var cacheKey dnsCacheKey
+	var generation uint64
 	if cacheable {
-		cacheKey = makeCacheKey(q, false)
+		cacheKey = makeCacheKey(q, route == "special")
+		generation = st.cache.version()
 		if cached, hit := st.cache.Get(cacheKey, time.Now()); hit {
+			st.counts.hits.Add(1)
 			cached.Question = slices.Clone(r.Question)
 			finalizeAndWrite(w, r, cached, isTCP)
 			return
 		}
+		st.counts.misses.Add(1)
 	}
 
+	upstreams := st.upstreams
+	if route == "special" {
+		upstreams = []string{st.unlockServer}
+	}
 	var lastResp *dns.Msg
-	for _, upstream := range st.upstreams {
+	for _, upstream := range upstreams {
 		if baseCtx.Err() != nil {
 			writeServFail(w, r)
 			return
 		}
 		resp, err := exchangeUpstream(baseCtx, r, upstream, isTCP, st.timeout)
+		st.observe(err, resp)
 		if baseCtx.Err() != nil {
 			writeServFail(w, r)
 			return
@@ -573,7 +566,7 @@ func (s *Server) serveDNSWithContext(baseCtx context.Context, w dns.ResponseWrit
 		}
 		if !isFailoverRcode(resp.Rcode) {
 			if cacheable {
-				st.cache.Set(cacheKey, resp, time.Now())
+				st.cache.setIfCurrent(cacheKey, resp, time.Now(), generation)
 			}
 			finalizeAndWrite(w, r, resp, isTCP)
 			return

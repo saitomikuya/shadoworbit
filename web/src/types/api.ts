@@ -279,6 +279,13 @@ export interface CalibrateTrafficRequest {
   cycle_tx_bytes: number;
 }
 
+export interface DNSInspection {
+  revision: number; capacity: number; entries: number;
+  queries: number; hits: number; misses: number; timeouts: number; errors: number;
+  matched: boolean; route: '' | 'normal' | 'special' | 'empty';
+  cached: boolean; expires_in: number; evicted: boolean;
+}
+
 export interface DNSRuleGroup {
   id: number;
   name: string;

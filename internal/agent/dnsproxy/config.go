@@ -25,6 +25,7 @@ var (
 
 // Config defines settings for the built-in miekg/dns loopback unlock dispatcher.
 type Config struct {
+	Revision         int64
 	ListenHost       string
 	ListenPort       int
 	UnlockEnabled    bool
@@ -53,6 +54,7 @@ func DefaultConfig() Config {
 }
 
 type runtimeState struct {
+	counts        *dnsCounters
 	cfg           Config
 	unlockEnabled bool
 	unlockServer  string
@@ -117,9 +119,6 @@ func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
 		if normalized.CacheMaxTTL <= 0 {
 			normalized.CacheMaxTTL = DefaultCacheMaxTTL
 		}
-		if normalized.CacheMaxTTL < normalized.CacheMinTTL {
-			normalized.CacheMaxTTL = normalized.CacheMinTTL
-		}
 		if normalized.CacheNegativeTTL <= 0 {
 			normalized.CacheNegativeTTL = DefaultCacheNegativeTTL
 		}
@@ -127,6 +126,7 @@ func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
 	}
 
 	return &runtimeState{
+		counts:        new(dnsCounters),
 		cfg:           normalized,
 		unlockEnabled: normalized.UnlockEnabled,
 		unlockServer:  unlockAddr,

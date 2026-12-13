@@ -185,6 +185,7 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 	}
 
 	effectiveDNS := cloneProtocolDNS(nextCfg.DNS)
+	effectiveDNS.Revision = nextCfg.ConfigRevision
 	if effectiveDNS.LocalPort == 0 && c.configuredDNSPort > 0 {
 		effectiveDNS.LocalPort = c.configuredDNSPort
 	}

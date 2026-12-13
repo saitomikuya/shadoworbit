@@ -1824,6 +1824,7 @@ func TestDNSCache_HitExpiryNegativeLRUAndReloadFlush(t *testing.T) {
 			resp.RecursionAvailable = true
 			if r.Question[0].Name == "missing.example.com." {
 				resp.Rcode = dns.RcodeNameError
+				resp.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60}, Ns: "ns.example.com.", Mbox: "admin.example.com.", Minttl: 30}}
 				_ = w.WriteMsg(resp)
 				return
 			}

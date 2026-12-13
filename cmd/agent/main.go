@@ -705,6 +705,7 @@ func runWithOptions(
 				ConfigRevision:  coord.CurrentRevision(),
 			}
 		},
+		InspectDNS:            dnsSrv.Inspect,
 		RefreshPublicIP:       col.DetectPublicIPs,
 		CurrentConfigRevision: coord.CurrentRevision,
 		StageBatch: func(mctx context.Context, reliable bool) (protocol.AgentMetrics, func() error, error) {

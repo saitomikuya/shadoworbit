@@ -532,6 +532,50 @@ func TestTier4_Scenario03_StreamingDNSUnlockDualChannelAndNodata(t *testing.T) {
 	if len(unlockSrv.Queries()) != 0 || len(normalSrv.Queries()) != 0 {
 		t.Fatalf("blocked qtypes leaked to upstreams: unlock=%+v normal=%+v", unlockSrv.Queries(), normalSrv.Queries())
 	}
+	path := fmt.Sprintf("/api/v1/admin/nodes/%d/dns/inspect", node.ID)
+	type view struct {
+		Revision int64  `json:"revision"`
+		Route    string `json:"route"`
+		Cached   bool   `json:"cached"`
+		Evicted  bool   `json:"evicted"`
+		Hits     int    `json:"hits"`
+	}
+	inspect := func(domain, kind string, evict bool) view {
+		t.Helper()
+		var v view
+		st, raw, err := client.DoJSON(context.Background(), http.MethodPost, path, jwt, map[string]any{"domain": domain, "type": kind, "evict": evict}, &v)
+		if st != 200 || err != nil || v.Revision < 1 {
+			t.Fatalf("DNS inspection status %d err %v", st, err)
+		}
+		if strings.Contains(string(raw), domain) || strings.Contains(string(raw), unlockSrv.Addr()) {
+			t.Fatal("inspection exposed domain or upstream")
+		}
+		return v
+	}
+	if st, _, _ := client.DoJSON(context.Background(), http.MethodPost, path, "", map[string]any{}, nil); st != 401 {
+		t.Fatalf("expected 401, got %d", st)
+	}
+	if v := inspect("netflix.com", "AAAA", false); v.Route != "empty" || v.Cached {
+		t.Fatal("expected local empty AAAA route")
+	}
+	if v := inspect("netflix.com", "A", false); !v.Cached || v.Route != "special" {
+		t.Fatalf("expected cached A record: %+v", v)
+	}
+	if v := inspect("netflix.com", "A", true); !v.Evicted {
+		t.Fatal("did not evict A")
+	}
+	if inspect("netflix.com", "A", false).Cached || !inspect("example.org", "A", false).Cached {
+		t.Fatal("single entry eviction failed")
+	}
+	if len(unlockSrv.Queries())+len(normalSrv.Queries()) != 0 {
+		t.Fatal("preview generated upstream query")
+	}
+	_ = t4_dnsExchange(t, dnsAddr, "udp", "netflix.com.", dns.TypeA)
+	_ = t4_dnsExchange(t, dnsAddr, "udp", "netflix.com.", dns.TypeA)
+	if len(unlockSrv.Queries()) != 1 || inspect("netflix.com", "A", false).Hits < 1 {
+		t.Fatal("did not refetch exactly once")
+	}
+
 }
 
 // Scenario 4: Agent disconnect -> /proc/net/dev + gRPC WAL buffering + host reboot counter reset -> reconnect flush

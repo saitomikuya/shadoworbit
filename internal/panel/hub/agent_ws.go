@@ -32,6 +32,7 @@ type outboundFrame struct {
 }
 
 type agentSession struct {
+	inspection           atomic.Pointer[inspectWaiter]
 	id                   uint64
 	nodeID               int64
 	conn                 *websocket.Conn
@@ -473,6 +474,8 @@ func (h *Hub) handleAgentFrame(s *agentSession, data []byte) {
 	switch env.Type {
 	case protocol.MsgTypeAgentHello:
 		h.handleAgentHello(s, env)
+	case protocol.MsgTypeAgentDNSInspection:
+		s.inspectReply(env)
 	case protocol.MsgTypeAgentMetrics:
 		h.handleAgentMetrics(s, env)
 	case protocol.MsgTypeAgentEvent:

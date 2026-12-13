@@ -11,7 +11,7 @@ import (
 
 const (
 	DefaultCacheMaxEntries  = 4096
-	DefaultCacheMinTTL      = 10 * time.Second
+	DefaultCacheMinTTL      = 0 * time.Second // TTL floor is an admission limit, never a lifetime extension.
 	DefaultCacheMaxTTL      = 600 * time.Second
 	DefaultCacheNegativeTTL = 30 * time.Second
 )
@@ -31,6 +31,7 @@ type dnsCacheEntry struct {
 }
 
 type dnsCache struct {
+	generation uint64
 	mu         sync.Mutex
 	maxEntries int
 	minTTL     time.Duration
@@ -49,9 +50,6 @@ func newDNSCache(maxEntries int, minTTL, maxTTL, negTTL time.Duration) *dnsCache
 	}
 	if maxTTL <= 0 {
 		maxTTL = DefaultCacheMaxTTL
-	}
-	if maxTTL < minTTL {
-		maxTTL = minTTL
 	}
 	if negTTL <= 0 {
 		negTTL = DefaultCacheNegativeTTL
@@ -95,13 +93,14 @@ func (c *dnsCache) Get(key dnsCacheKey, now time.Time) (*dns.Msg, bool) {
 	}
 
 	c.ll.MoveToFront(elem)
-	cloned := entry.msg.Copy()
+	msg := entry.msg
 	elapsedSec := uint32(0)
 	if elapsed := now.Sub(entry.storedAt); elapsed > 0 {
 		elapsedSec = uint32(elapsed / time.Second)
 	}
 	c.mu.Unlock()
 
+	cloned := msg.Copy() // Immutable after insertion. Deep copy outside the LRU lock.
 	if elapsedSec > 0 {
 		decrementSectionTTLs(cloned.Answer, elapsedSec)
 		decrementSectionTTLs(cloned.Ns, elapsedSec)
@@ -111,6 +110,18 @@ func (c *dnsCache) Get(key dnsCacheKey, now time.Time) (*dns.Msg, bool) {
 }
 
 func (c *dnsCache) Set(key dnsCacheKey, resp *dns.Msg, now time.Time) {
+	if c != nil {
+		c.setIfCurrent(key, resp, now, c.version())
+	}
+}
+
+func (c *dnsCache) version() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+func (c *dnsCache) setIfCurrent(key dnsCacheKey, resp *dns.Msg, now time.Time, generation uint64) {
 	if c == nil || resp == nil || resp.Truncated {
 		return
 	}
@@ -136,6 +147,9 @@ func (c *dnsCache) Set(key dnsCacheKey, resp *dns.Msg, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.generation != generation {
+		return
+	}
 	if elem, ok := c.items[key]; ok {
 		elem.Value = entry
 		c.ll.MoveToFront(elem)
@@ -161,6 +175,7 @@ func (c *dnsCache) Clear() {
 		return
 	}
 	c.mu.Lock()
+	c.generation++
 	c.ll.Init()
 	clear(c.items)
 	c.mu.Unlock()
@@ -181,11 +196,11 @@ func (c *dnsCache) computeTTL(resp *dns.Msg) time.Duration {
 			}
 		}
 		if !hasTTL || minRRTTL == 0 {
-			return c.minTTL
+			return 0
 		}
 		d := time.Duration(minRRTTL) * time.Second
 		if d < c.minTTL {
-			return c.minTTL
+			return 0
 		}
 		if d > c.maxTTL {
 			return c.maxTTL
@@ -193,34 +208,18 @@ func (c *dnsCache) computeTTL(resp *dns.Msg) time.Duration {
 		return d
 	}
 
-	// Negative / empty NODATA response: honor SOA minimum or record TTL bounded to [min(5s, negTTL), negTTL].
-	var negCandidate uint32
-	hasSOA := false
+	// Without a valid SOA there is no reliable negative lifetime. Never
+	// extend a short upstream minimum or negatively cache a transient empty answer.
+	d := c.negTTL
+	found := false
 	for _, rr := range resp.Ns {
 		if soa, ok := rr.(*dns.SOA); ok && soa != nil {
-			cand := soa.Hdr.Ttl
-			if soa.Minttl > 0 && (cand == 0 || soa.Minttl < cand) {
-				cand = soa.Minttl
-			}
-			if !hasSOA || cand < negCandidate {
-				negCandidate = cand
-				hasSOA = true
-			}
+			found = true
+			d = min(d, time.Duration(min(soa.Hdr.Ttl, soa.Minttl))*time.Second)
 		}
 	}
-	d := c.negTTL
-	if hasSOA && negCandidate > 0 {
-		d = time.Duration(negCandidate) * time.Second
-	}
-	minNeg := 5 * time.Second
-	if c.negTTL < minNeg {
-		minNeg = c.negTTL
-	}
-	if d < minNeg {
-		d = minNeg
-	}
-	if d > c.negTTL {
-		d = c.negTTL
+	if !found {
+		return 0
 	}
 	return d
 }

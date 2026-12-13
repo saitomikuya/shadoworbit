@@ -5,6 +5,7 @@ import type { DNSRuleGroup } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { DNSInspector } from './DNSInspector';
 import { formatDateTime } from '../../utils/format';
 
 export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
@@ -132,6 +133,8 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
         <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">^abc.com</code> 仅精确匹配主域名 ·{' '}
         <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">*.abc.com</code> 仅匹配子域名（不含根域名）。
       </div>
+
+      <DNSInspector />
 
       {groups.length === 0 && !loading ? (
         <div className="card flex flex-col items-center justify-center py-16 text-center">

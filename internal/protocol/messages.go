@@ -108,6 +108,7 @@ type SSConfig struct {
 
 // DNSConfig defines the built-in miekg/dns loopback unlock dispatcher settings.
 type DNSConfig struct {
+	Revision      int64    `json:"-"` // Set by the Agent from the enclosing config revision.
 	UnlockEnabled bool     `json:"unlock_enabled"`
 	UnlockServer  string   `json:"unlock_server"`
 	Rules         []string `json:"rules"`
