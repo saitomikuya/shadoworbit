@@ -1,20 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { formatBytes } from '../utils/format';
 
-type Unit = 'B' | 'MB' | 'GB' | 'TB';
+type Unit = 'B' | 'MiB' | 'GiB' | 'TiB';
 
 const UNIT_FACTORS: Record<Unit, number> = {
   B: 1,
-  MB: 1024 * 1024,
-  GB: 1024 * 1024 * 1024,
-  TB: 1024 * 1024 * 1024 * 1024,
+  MiB: 1024 * 1024,
+  GiB: 1024 * 1024 * 1024,
+  TiB: 1024 * 1024 * 1024 * 1024,
 };
 
 function bestUnit(bytes: number): Unit {
-  if (bytes === 0) return 'GB';
-  if (bytes % UNIT_FACTORS.TB === 0) return 'TB';
-  if (bytes % UNIT_FACTORS.GB === 0 || bytes >= UNIT_FACTORS.GB) return 'GB';
-  if (bytes % UNIT_FACTORS.MB === 0 || bytes >= UNIT_FACTORS.MB) return 'MB';
+  if (bytes === 0) return 'GiB';
+  if (bytes % UNIT_FACTORS.TiB === 0) return 'TiB';
+  if (bytes % UNIT_FACTORS.GiB === 0 || bytes >= UNIT_FACTORS.GiB) return 'GiB';
+  if (bytes % UNIT_FACTORS.MiB === 0 || bytes >= UNIT_FACTORS.MiB) return 'MiB';
   return 'B';
 }
 
@@ -36,6 +36,7 @@ export function ByteSizeInput({
   hint?: string;
   zeroText?: string;
 }) {
+  const id = useId();
   const [unit, setUnit] = useState<Unit>(() => bestUnit(value));
   const [draft, setDraft] = useState<string>(() => formatDraft(value, bestUnit(value)));
   const lastEmittedRef = useRef<number>(value);
@@ -93,11 +94,13 @@ export function ByteSizeInput({
 
   return (
     <div>
-      <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+      <label htmlFor={id} className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
         {label}
       </label>
       <div className="flex gap-2">
         <input
+          id={id}
+          aria-describedby={id + "-hint"}
           type="number"
           min={0}
           step="any"
@@ -107,18 +110,19 @@ export function ByteSizeInput({
           onBlur={handleBlur}
         />
         <select
+          aria-label={label + "单位"}
           className="input-field w-24 shrink-0"
           value={unit}
           onChange={(e) => handleUnitChange(e.target.value as Unit)}
         >
-          <option value="GB">GB</option>
-          <option value="TB">TB</option>
-          <option value="MB">MB</option>
+          <option value="GiB">GiB</option>
+          <option value="TiB">TiB</option>
+          <option value="MiB">MiB</option>
           <option value="B">字节</option>
         </select>
       </div>
-      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-        {value === 0 ? zeroText : `精确值: ${value.toLocaleString()} B (${formatBytes(value)})`}
+      <p id={id + "-hint"} className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+        {value === 0 ? zeroText : `精确值 ${value.toLocaleString()} B (${formatBytes(value)})`}
         {hint ? ` · ${hint}` : ''}
       </p>
     </div>

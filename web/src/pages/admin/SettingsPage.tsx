@@ -475,7 +475,7 @@ export function SettingsPage() {
                 onChange={(e) => setForm({ ...form, percentage_only: e.target.checked })}
                 className="h-4 w-4 rounded border-slate-300 text-indigo-600"
               />
-              仅百分比隐私模式（在公开状态页隐藏具体 GB/TB 流量数值）
+              仅百分比隐私模式（在公开状态页隐藏具体 GiB/TiB 流量数值）
             </label>
           </div>
 

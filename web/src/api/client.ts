@@ -196,7 +196,7 @@ export function buildUserSubUrl(
 
 export const api = {
   // Public
-  getPublicStatus: () => request<PublicStatusSnapshot>('/api/v1/public/status', { auth: false }),
+  getPublicStatus: (signal?: AbortSignal) => request<PublicStatusSnapshot>('/api/v1/public/status', { auth: false, signal }),
 
   // Auth
   login: (payload: LoginRequest) =>
@@ -217,6 +217,8 @@ export const api = {
 
   // Nodes
   listNodes: (signal?: AbortSignal) => summaryList<NodeDTO>('/api/v1/admin/nodes', signal),
+  setMaintenance: (id: number, body: {clear: true} | {until: string; reason: string; mute_alerts: boolean}) =>
+    request<{active:boolean}>(`/api/v1/admin/nodes/${id}/maintenance`, { method: 'PUT', body }),
   getNode: (id: number, signal?: AbortSignal) => request<NodeDTO>(`/api/v1/admin/nodes/${id}`, {signal}),
   createNode: (payload: NodeUpsertRequest & {grant_mode: 'all' | 'selected' | 'none'; grant_user_ids?: number[]}) =>
     request<NodeDTO>('/api/v1/admin/nodes', { method: 'POST', body: payload }),

@@ -34,6 +34,11 @@ export const CANONICAL_WEBHOOK_EVENTS = [
 ] as const;
 
 export interface PublicNodeView {
+  limit_type: 'limit' | 'threshold' | 'unlimited';
+  core_a_enabled: boolean;
+  core_b_enabled: boolean;
+  maintenance_until: string;
+  maintenance_reason: string;
   id: number;
   name: string;
   region_tag: string;
@@ -58,6 +63,8 @@ export interface PublicNodeView {
 }
 
 export interface PublicStatusSnapshot {
+  epoch: string;
+  revision: number;
   site_title: string;
   announcement: string;
   percentage_only: boolean;
@@ -113,6 +120,7 @@ export interface AgentVersions {
 }
 
 export interface NodeDTO {
+  maintenance?: { until: string; reason: string; mute_alerts: boolean };
   id: number;
   name: string;
   region_tag: string;
