@@ -1189,11 +1189,14 @@ func TestTier4_Scenario10_PublicZeroLeakLiveWSAndAdminSPAWorkflow(t *testing.T) 
 	defer pubWS.CloseNow()
 
 	_ = StartAgent(env, AgentConfig{
-		PanelURL:     panel.WSBaseURL(),
-		NodeToken:    node.EffectiveToken(),
-		SnellBin:     kernels.SnellBin,
-		ShadowTLSBin: kernels.ShadowTLSBin,
-		SingBoxBin:   kernels.SingBoxBin,
+		// The 40% assertion refers to calibrated counters. Never sample the runner’s NIC.
+		Iface:          "eth0",
+		ProcNetDevPath: WriteProcNetDevFixture(t, "eth0", 1000, 1000),
+		PanelURL:       panel.WSBaseURL(),
+		NodeToken:      node.EffectiveToken(),
+		SnellBin:       kernels.SnellBin,
+		ShadowTLSBin:   kernels.ShadowTLSBin,
+		SingBoxBin:     kernels.SingBoxBin,
 	})
 
 	secrets := []string{
@@ -1232,10 +1235,11 @@ func TestTier4_Scenario10_PublicZeroLeakLiveWSAndAdminSPAWorkflow(t *testing.T) 
 	// Live /api/v1/public/ws reaches online with percentage_only & zero leaks
 	rctx, rcancel := context.WithTimeout(ctx, 15*time.Second)
 	defer rcancel()
+	var last PublicStatusSnapshotDTO
 	for {
 		_, frame, err := pubWS.Read(rctx)
 		if err != nil {
-			t.Fatalf("public WS read failed before live online frame: %v", err)
+			t.Fatalf("public WS did not converge: %v (last redacted snapshot %+v)", err, last)
 		}
 		for _, sec := range secrets {
 			if strings.Contains(string(frame), sec) {
@@ -1244,12 +1248,14 @@ func TestTier4_Scenario10_PublicZeroLeakLiveWSAndAdminSPAWorkflow(t *testing.T) 
 		}
 		var snap PublicStatusSnapshotDTO
 		if json.Unmarshal(frame, &snap) == nil && len(snap.Nodes) == 1 {
+			last = snap
 			n := snap.Nodes[0]
-			if n.Status == "online" && n.CoreAHealthy && n.CoreBHealthy &&
-				snap.PercentageOnly && n.PercentageOnly &&
-				n.TrafficPercent >= 39.9 && n.TrafficPercent <= 40.1 {
-				if n.TrafficUsedBytes != 0 || n.TrafficLimitBytes != 0 {
-					t.Fatalf("unexpected raw traffic bytes leaked in public WS node view: %+v", n)
+			if !snap.PercentageOnly || !n.PercentageOnly || n.TrafficUsedBytes != 0 || n.TrafficLimitBytes != 0 {
+				t.Fatal("unredacted public status frame in percentage-only mode")
+			}
+			if n.Status == "online" && n.CoreAHealthy && n.CoreBHealthy {
+				if n.TrafficPercent < 39.9 || n.TrafficPercent > 40.1 {
+					t.Fatalf("calibration moved despite fixed NIC: %.2f%%", n.TrafficPercent)
 				}
 				break
 			}

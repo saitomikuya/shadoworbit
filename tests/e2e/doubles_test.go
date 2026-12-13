@@ -1435,7 +1435,7 @@ func StartMockGitHubServer(t *testing.T, opts MockGitHubOptions) *MockGitHubServ
 					for _, a := range rel.Assets {
 						assetsJSON = append(assetsJSON, map[string]any{
 							"name":                 a.Name,
-							"browser_download_url": m.srv.URL + "/download/" + a.Name,
+							"browser_download_url": "http://" + r.Host + "/download/" + a.Name,
 							"size":                 len(m.assets[a.Name]),
 						})
 					}

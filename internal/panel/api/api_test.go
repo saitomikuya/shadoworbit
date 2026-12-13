@@ -1092,24 +1092,33 @@ func TestSettingsUpdateBroadcastsPublicWS(t *testing.T) {
 		t.Fatalf("PUT /settings failed: %d %s", st, string(rawUpd))
 	}
 
-	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
-	_, pushedMsg, err := conn.Read(readCtx)
-	readCancel()
-	if err != nil {
-		t.Fatalf("expected immediate public ws broadcast after settings update: %v", err)
-	}
-	for _, forbidden := range []string{"203.0.113.88", "secret-ws-psk", "jwt_secret", "admin_sub_token"} {
-		if strings.Contains(string(pushedMsg), forbidden) {
-			t.Fatalf("pushed public ws frame leaked forbidden data %q: %s", forbidden, string(pushedMsg))
+	// A pending node broadcast may already be in the socket. Check privacy
+	// on every frame, then wait for the exact committed settings.
+	awaitSettings := func(announcement string, percentage bool) {
+		t.Helper()
+		readCtx, cancelRead := context.WithTimeout(ctx, 2*time.Second)
+		defer cancelRead()
+		var snap protocol.PublicStatusSnapshot
+		for {
+			_, msg, err := conn.Read(readCtx)
+			if err != nil {
+				t.Fatalf("reading settings broadcast: %v, last title %q", err, snap.SiteTitle)
+			}
+			for _, forbidden := range []string{"203.0.113.88", "secret-ws-psk", "jwt_secret", "admin_sub_token"} {
+				if strings.Contains(string(msg), forbidden) {
+					t.Fatal("forbidden field in public settings broadcast")
+				}
+			}
+			snap = protocol.PublicStatusSnapshot{}
+			if err := json.Unmarshal(msg, &snap); err != nil {
+				t.Fatal(err)
+			}
+			if snap.SiteTitle == "Live Updated Panel" && snap.Announcement == announcement && snap.PercentageOnly == percentage {
+				return
+			}
 		}
 	}
-	var pushedSnap protocol.PublicStatusSnapshot
-	if err := json.Unmarshal(pushedMsg, &pushedSnap); err != nil {
-		t.Fatalf("unmarshal pushed snapshot: %v", err)
-	}
-	if pushedSnap.SiteTitle != "Live Updated Panel" || pushedSnap.Announcement != "Maintenance at 04:00 UTC" || !pushedSnap.PercentageOnly {
-		t.Fatalf("unexpected pushed snapshot after settings update: %+v", pushedSnap)
-	}
+	awaitSettings("Maintenance at 04:00 UTC", true)
 
 	// Update via public_percentage_only=false and clear announcement
 	st, _, rawUpd2 := env.do(http.MethodPut, "/api/v1/admin/settings", env.jwt, map[string]any{
@@ -1120,19 +1129,7 @@ func TestSettingsUpdateBroadcastsPublicWS(t *testing.T) {
 		t.Fatalf("second PUT /settings failed: %d %s", st, string(rawUpd2))
 	}
 
-	readCtx2, readCancel2 := context.WithTimeout(ctx, 2*time.Second)
-	_, pushedMsg2, err := conn.Read(readCtx2)
-	readCancel2()
-	if err != nil {
-		t.Fatalf("expected immediate public ws broadcast after second settings update: %v", err)
-	}
-	var pushedSnap2 protocol.PublicStatusSnapshot
-	if err := json.Unmarshal(pushedMsg2, &pushedSnap2); err != nil {
-		t.Fatalf("unmarshal second pushed snapshot: %v", err)
-	}
-	if pushedSnap2.Announcement != "" || pushedSnap2.PercentageOnly {
-		t.Fatalf("expected cleared announcement and percentage_only=false, got %+v", pushedSnap2)
-	}
+	awaitSettings("", false)
 }
 
 func TestTier5_AdminCRUDAndCoverageEndpoints(t *testing.T) {
