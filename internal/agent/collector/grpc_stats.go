@@ -319,3 +319,19 @@ func (c *Collector) closeGRPC() {
 		c.grpcTarget = ""
 	}
 }
+
+// ProbeStats opens a fresh connection to the replacement process. Never
+// reset counters or reuse the collector's baseline during a health check.
+func ProbeStats(ctx context.Context, port int) error {
+	conn, err := grpc.NewClient(fmt.Sprintf("passthrough:///127.0.0.1:%d", port), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var resp []byte
+	if err := conn.Invoke(ctx, statsQueryMethod, encodeQueryStatsRequest(statsUserPattern, false), &resp, grpc.ForceCodec(rawProtoCodec{}), grpc.WaitForReady(true)); err != nil {
+		return err
+	}
+	_, err = decodeQueryStatsResponse(resp)
+	return err
+}

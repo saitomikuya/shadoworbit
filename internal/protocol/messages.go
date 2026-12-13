@@ -10,14 +10,15 @@ type AgentVersions struct {
 
 // AgentHello is sent by the agent after WS handshake (type: "agent.hello").
 type AgentHello struct {
-	OS             string        `json:"os"`
-	Arch           string        `json:"arch"`
-	CPUCores       int           `json:"cpu_cores"`
-	TotalRAMBytes  uint64        `json:"total_ram_bytes"`
-	PublicIPv4     string        `json:"public_ipv4"`
-	PublicIPv6     string        `json:"public_ipv6"`
-	Versions       AgentVersions `json:"versions"`
-	ConfigRevision int64         `json:"config_revision"`
+	VerifiedUpdates bool          `json:"verified_updates,omitempty"`
+	OS              string        `json:"os"`
+	Arch            string        `json:"arch"`
+	CPUCores        int           `json:"cpu_cores"`
+	TotalRAMBytes   uint64        `json:"total_ram_bytes"`
+	PublicIPv4      string        `json:"public_ipv4"`
+	PublicIPv6      string        `json:"public_ipv6"`
+	Versions        AgentVersions `json:"versions"`
+	ConfigRevision  int64         `json:"config_revision"`
 }
 
 // UserTrafficDelta holds per-user incremental traffic from sing-box Stats API.
@@ -61,6 +62,7 @@ type AgentMetrics struct {
 
 // AgentEvent reports async lifecycle, config, or kernel update events (type: "agent.event").
 type AgentEvent struct {
+	UpdateID       string `json:"update_id,omitempty"`
 	Event          string `json:"event"`
 	ConfigRevision int64  `json:"config_revision"`
 	Kernel         string `json:"kernel"`
@@ -123,6 +125,8 @@ type ServerConfigSync struct {
 
 // ServerKernelUpdate instructs the agent to update/rollback a kernel binary (type: "server.kernel_update").
 type ServerKernelUpdate struct {
+	UpdateID    string `json:"update_id,omitempty"`
+	Arch        string `json:"arch,omitempty"`
 	Kernel      string `json:"kernel"`
 	Version     string `json:"version"`
 	DownloadURL string `json:"download_url"`

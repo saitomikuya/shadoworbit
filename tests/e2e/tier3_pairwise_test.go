@@ -1098,6 +1098,7 @@ func TestTier3_F05_F10_UserLifecycleHotSyncsSingBoxOnly(t *testing.T) {
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	node := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -1233,6 +1234,7 @@ func TestTier3_F07_F11_TrafficCountModesWithAgentDeltasTriggerPause(t *testing.T
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 1000, 1000)
 
@@ -1362,6 +1364,7 @@ func TestTier3_F08_F13_KernelCenterUpdateAndFaultyBinaryRollback(t *testing.T) {
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	node := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -1388,7 +1391,7 @@ func TestTier3_F08_F13_KernelCenterUpdateAndFaultyBinaryRollback(t *testing.T) {
 
 	t3_waitUntil(t, 12*time.Second, "node online with all 3 kernels", func() bool {
 		_, n, _, err := client.GetNode(jwt, node.ID)
-		return err == nil && n.Status == "online" && kernels.LiveProcessCount("sing-box") == 1
+		return err == nil && n.VerifiedUpdates && n.Status == "online" && kernels.LiveProcessCount("sing-box") == 1
 	})
 
 	// Sync GitHub releases in Kernel Center
@@ -1441,6 +1444,21 @@ func TestTier3_F08_F13_KernelCenterUpdateAndFaultyBinaryRollback(t *testing.T) {
 		return nodeDetail.Status == "online" && strings.Contains(nodeDetail.ReportedVersions.SingBox, "1.11.4")
 	})
 
+	// Process recovery can precede the terminal WS result. Never start
+	// another batch while the Panel still waits for the previous Agent.
+	t3_waitUntil(t, 10*time.Second, "rollback confirmed by Panel", func() bool {
+		var view struct {
+			Rollout struct {
+				Active bool `json:"active"`
+				Failed []struct {
+					Status string `json:"status"`
+				} `json:"failed"`
+			} `json:"rollout"`
+		}
+		st, _, err := client.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/kernels/rollout", jwt, nil, &view)
+		return err == nil && st == 200 && !view.Rollout.Active && len(view.Rollout.Failed) == 1 && view.Rollout.Failed[0].Status == "failed"
+	})
+
 	// Dispatch valid 1.12.0 binary -> succeeds, survives 3s observeHealth, and updates reported version
 	if st, raw, err := client.TriggerKernelUpdate(jwt, []int64{node.ID}, "sing-box", "1.12.0", gh.AssetURL(goodAsset), gh.AssetSHA256(goodAsset)); err != nil || st >= 300 {
 		t.Fatalf("TriggerKernelUpdate good failed: st=%d err=%v body=%s", st, err, string(raw))
@@ -1490,6 +1508,7 @@ func TestTier3_F08_F14_KernelRollbackAlertAndResolvedWebhook(t *testing.T) {
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -1524,7 +1543,7 @@ func TestTier3_F08_F14_KernelRollbackAlertAndResolvedWebhook(t *testing.T) {
 	})
 	t3_waitUntil(t, 12*time.Second, "node online", func() bool {
 		_, n, _, err := client.GetNode(jwt, node.ID)
-		return err == nil && n.Status == "online" && kernels.LiveProcessCount("sing-box") == 1
+		return err == nil && n.VerifiedUpdates && n.Status == "online" && kernels.LiveProcessCount("sing-box") == 1
 	})
 
 	// 1. Trigger faulty update -> rollback + failure webhook

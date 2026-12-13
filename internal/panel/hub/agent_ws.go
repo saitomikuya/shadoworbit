@@ -42,6 +42,7 @@ type agentSession struct {
 	pending              *outboundFrame
 	merged               *atomic.Uint64
 	superseded           atomic.Bool
+	verifiedUpdates      atomic.Bool
 	connectedFromOffline atomic.Bool
 	// Legacy senders generate a fresh ID for every sample. Retain a small
 	// recent set scoped to the single reader; negotiated agents use SQLite.
@@ -207,6 +208,7 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 	tel.RxBPS, tel.TxBPS, tel.UptimeSeconds = 0, 0, 0
 	tel.MemUsedBytes, tel.MemTotalBytes, tel.CPUPercent, tel.DiskUsedPercent = 0, 0, 0, 0
 	tel.Health = protocol.AgentHealth{}
+	tel.VerifiedUpdates = false
 	tel.MeterDelayed, tel.PendingBatches = false, 0
 	tel.Online = true
 	tel.LastSeenAt = now
@@ -528,6 +530,8 @@ func (h *Hub) handleAgentHello(s *agentSession, env protocol.Envelope) {
 		tel.Online = true
 		tel.OS = hello.OS
 		tel.Arch = hello.Arch
+		tel.VerifiedUpdates = hello.VerifiedUpdates
+		s.verifiedUpdates.Store(hello.VerifiedUpdates)
 		tel.CPUCores = hello.CPUCores
 		tel.TotalRAMBytes = hello.TotalRAMBytes
 		if hello.PublicIPv4 != "" {
@@ -852,6 +856,12 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 		}
 		h.mu.Unlock()
 
+		h.callbackMu.RLock()
+		done := h.onKernelResult
+		h.callbackMu.RUnlock()
+		if done != nil && h.getSession(s.nodeID) == s {
+			done(s.nodeID, ev)
+		}
 		statusNorm := strings.ToLower(strings.TrimSpace(ev.Status))
 		switch statusNorm {
 		case protocol.EventStatusSuccess, "update_success":

@@ -143,6 +143,7 @@ func t4_readWAL(walPath string) (t4_walFile, error) {
 }
 
 type t4_nodeExtDTO struct {
+	VerifiedUpdates        bool             `json:"verified_updates"`
 	ID                     int64            `json:"id"`
 	Status                 string           `json:"status"`
 	ReportedConfigRevision int64            `json:"reported_config_revision"`
@@ -230,6 +231,7 @@ func TestTier4_Scenario01_BootstrapPasswordOnboardingAndSync(t *testing.T) {
 		t.Fatalf("expected old bootstrap password rejected with 401, got %d", oldSt)
 	}
 	jwt := client.MustLogin(t, "admin", "S4_StrongAdminPass!2026")
+	client.isolateDNS(t, jwt)
 
 	// 2. Create DNS rule group and onboard node
 	stGrp, grp, rawGrp, err := client.CreateDNSRuleGroup(jwt, "S4-Stream", []string{"netflix.com"})
@@ -304,6 +306,7 @@ func TestTier4_Scenario02_UserHotSyncPreservesSnellAdminChannel(t *testing.T) {
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	node := t4_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -630,6 +633,7 @@ func TestTier4_Scenario05_StopAllThresholdSubRemovalWebhookAndBillingReset(t *te
 	panel := StartPanel(env, PanelConfig{TZ: "UTC"})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 1000, 1000)
 
@@ -747,6 +751,7 @@ func TestTier4_Scenario06_StopSSOnlyKeepsAdminSnellAndRemovesUserSS(t *testing.T
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 1000, 1000)
 
@@ -851,6 +856,7 @@ func TestTier4_Scenario07_CipherSwitchPreservesUserCredentialsAcrossClients(t *t
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	ipsk16 := t4_b64Key16("s4-cipher-16byte")
@@ -958,6 +964,7 @@ func TestTier4_Scenario08_KernelUpdateCrashRollbackAlertAndResolvedRecovery(t *t
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -992,7 +999,8 @@ func TestTier4_Scenario08_KernelUpdateCrashRollbackAlertAndResolvedRecovery(t *t
 		SingBoxBin:   kernels.SingBoxBin,
 	})
 	t4_waitUntil(t, 12*time.Second, "node online & sing-box listening", func() bool {
-		return t4_getNodeExt(t, client, jwt, node.ID).Status == "online" && kernels.LiveProcessCount("sing-box") == 1
+		n := t4_getNodeExt(t, client, jwt, node.ID)
+		return n.VerifiedUpdates && n.Status == "online" && kernels.LiveProcessCount("sing-box") == 1
 	})
 	t4_waitTCPReady(t, fmt.Sprintf("127.0.0.1:%d", ssTCP), 5*time.Second)
 
@@ -1033,6 +1041,7 @@ func TestTier4_Scenario09_MultiUserQuotaExpiryCutoffHeadersAndWebhook(t *testing
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
+	client.isolateDNS(t, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -1146,6 +1155,7 @@ func TestTier4_Scenario10_PublicZeroLeakLiveWSAndAdminSPAWorkflow(t *testing.T) 
 	panel := StartPanel(env, PanelConfig{AdminPass: "S4_CANARY_PASS_2026"})
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", "S4_CANARY_PASS_2026")
+	client.isolateDNS(t, jwt)
 	adminSubTok := t4_getAdminSubToken(t, client, jwt)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 

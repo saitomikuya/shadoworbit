@@ -71,7 +71,7 @@ func BuildDownloadCandidates(reqURL *url.URL, proxyPrefix string) []*url.URL {
 		return []*url.URL{reqURL}
 	}
 	scheme := strings.ToLower(parsedProxy.Scheme)
-	if (scheme != "http" && scheme != "https") || parsedProxy.Host == "" {
+	if (scheme != "http" && scheme != "https") || parsedProxy.Host == "" || parsedProxy.User != nil {
 		return []*url.URL{reqURL}
 	}
 	mirroredRaw := strings.TrimRight(prefix, "/") + "/" + reqURL.String()

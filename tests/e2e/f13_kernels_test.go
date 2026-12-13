@@ -17,7 +17,7 @@ import (
 
 func f13_boolPtr(v bool) *bool { return &v }
 
-func f13_dialAgentHelloAndSync(t *testing.T, ctx context.Context, client *PanelClient, nodeToken, arch string) *websocket.Conn {
+func f13_dialAgentHelloAndSync(t *testing.T, ctx context.Context, client *PanelClient, jwt string, nodeID int64, nodeToken, arch string) *websocket.Conn {
 	t.Helper()
 	conn, wsStatus, err := client.DialAgentWS(ctx, nodeToken)
 	if err != nil {
@@ -26,10 +26,11 @@ func f13_dialAgentHelloAndSync(t *testing.T, ctx context.Context, client *PanelC
 	t.Cleanup(func() { _ = conn.CloseNow() })
 
 	if err := SendWSEnvelope(ctx, conn, "agent.hello", "f13-hello", AgentHelloPayload{
-		OS:            "linux",
-		Arch:          arch,
-		CPUCores:      2,
-		TotalRAMBytes: 4 * 1024 * 1024 * 1024,
+		VerifiedUpdates: true,
+		OS:              "linux",
+		Arch:            arch,
+		CPUCores:        2,
+		TotalRAMBytes:   4 * 1024 * 1024 * 1024,
 		Versions: AgentVersionsDTO{
 			SingBox:     "1.11.0",
 			SnellServer: "5.0.0",
@@ -46,6 +47,17 @@ func f13_dialAgentHelloAndSync(t *testing.T, ctx context.Context, client *PanelC
 	}
 	if env.Type != "server.config_sync" {
 		t.Fatalf("expected server.config_sync on hello, got %q (%s)", env.Type, string(raw))
+	}
+	// Initial config can arrive before the Agent's hello has been processed.
+	for {
+		if code, n, _, err := client.GetNode(jwt, nodeID); err == nil && code == http.StatusOK && n.VerifiedUpdates {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("agent capability was never registered")
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	return conn
 }
@@ -351,7 +363,7 @@ func TestF13_Tier1_SingleNodeKernelUpdateDispatchesWSPayload(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	conn := f13_dialAgentHelloAndSync(t, ctx, client, node.EffectiveToken(), "amd64")
+	conn := f13_dialAgentHelloAndSync(t, ctx, client, jwt, node.ID, node.EffectiveToken(), "amd64")
 
 	dlURL := gh.AssetURL("sing-box-1.11.4-linux-amd64.tar.gz")
 	sha := gh.AssetSHA256("sing-box-1.11.4-linux-amd64.tar.gz")
@@ -400,7 +412,7 @@ func TestF13_Tier1_BatchKernelUpdateDispatchesToAllConnectedNodes(t *testing.T) 
 			t.Fatalf("CreateNode(%s) failed: st=%d err=%v body=%s", name, stN, err, string(rawN))
 		}
 		nodeIDs = append(nodeIDs, node.ID)
-		conns = append(conns, f13_dialAgentHelloAndSync(t, ctx, client, node.EffectiveToken(), "amd64"))
+		conns = append(conns, f13_dialAgentHelloAndSync(t, ctx, client, jwt, node.ID, node.EffectiveToken(), "amd64"))
 	}
 
 	dlURL := gh.AssetURL("shadow-tls-linux-amd64")
@@ -414,6 +426,12 @@ func TestF13_Tier1_BatchKernelUpdateDispatchesToAllConnectedNodes(t *testing.T) 
 		got := f13_readUntilKernelUpdate(t, ctx, c, 5*time.Second)
 		if got.Kernel != "shadow-tls" || got.Version != "0.2.25" || got.DownloadURL != dlURL || got.SHA256 != sha {
 			t.Fatalf("node[%d] server.kernel_update mismatch: got=%+v", i, got)
+		}
+		if got.UpdateID == "" {
+			t.Fatal("missing batch ID")
+		}
+		if err := SendWSEnvelope(ctx, c, "agent.event", "ok", AgentEventPayload{Event: "kernel_update_result", Status: "update_success", Kernel: got.Kernel, Version: got.Version, UpdateID: got.UpdateID}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -493,7 +511,7 @@ func TestF13_Tier2_UpdateRejectsInvalidKernelURLAndSHA256(t *testing.T) {
 	// Positive control: prove POST /api/v1/admin/kernels/update is mounted and dispatches valid update
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	conn := f13_dialAgentHelloAndSync(t, ctx, client, node.EffectiveToken(), "amd64")
+	conn := f13_dialAgentHelloAndSync(t, ctx, client, jwt, node.ID, node.EffectiveToken(), "amd64")
 	stValid, rawValid, errValid := client.TriggerKernelUpdate(jwt, []int64{node.ID}, "sing-box", "1.11.4", "https://example.com/sing-box.tar.gz", validSHA)
 	if errValid != nil || stValid < 200 || stValid >= 300 {
 		t.Fatalf("positive-control TriggerKernelUpdate expected 2xx, got st=%d err=%v body=%s", stValid, errValid, string(rawValid))
@@ -547,7 +565,7 @@ func TestF13_Tier2_BatchUpdatePartialOnlineAndOfflineNode(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	conn := f13_dialAgentHelloAndSync(t, ctx, client, onlineNode.EffectiveToken(), "amd64")
+	conn := f13_dialAgentHelloAndSync(t, ctx, client, jwt, onlineNode.ID, onlineNode.EffectiveToken(), "amd64")
 
 	dlURL := "https://example.com/snell-server-v5.0.0.zip"
 	sha := strings.Repeat("b", 64)
@@ -691,7 +709,7 @@ func TestF13_Tier2_AgentKernelUpdateEventFeedbackDoesNotPanic(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	conn := f13_dialAgentHelloAndSync(t, ctx, client, node.EffectiveToken(), "amd64")
+	conn := f13_dialAgentHelloAndSync(t, ctx, client, jwt, node.ID, node.EffectiveToken(), "amd64")
 
 	// Send progress then update_failed event from agent
 	for _, ev := range []AgentEventPayload{

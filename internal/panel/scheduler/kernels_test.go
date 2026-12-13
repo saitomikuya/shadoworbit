@@ -205,6 +205,8 @@ func TestDispatchKernelUpdate_ValidationAndPartialOnlineOffline(t *testing.T) {
 	defer func() { _ = h.Close() }()
 	sched := scheduler.NewScheduler(st, h, nil)
 
+	sched.WireHub()
+	defer sched.Stop()
 	// Validation errors.
 	badReqs := []scheduler.KernelUpdateRequest{
 		{NodeIDs: nil, Kernel: protocol.KernelSnellServer, Version: "v5.0.0"},
@@ -226,8 +228,9 @@ func TestDispatchKernelUpdate_ValidationAndPartialOnlineOffline(t *testing.T) {
 	conn, _ := dialAgent(t, h, tokOnline)
 	_ = readEnvelope(t, conn, 3*time.Second) // initial config_sync
 	sendEnvelope(t, conn, protocol.MsgTypeAgentHello, "h-arm64", protocol.AgentHello{
-		OS:   "linux",
-		Arch: "aarch64",
+		OS:              "linux",
+		Arch:            "aarch64",
+		VerifiedUpdates: true,
 	})
 	waitUntil(t, 2*time.Second, func() bool {
 		tel, ok := h.GetTelemetry(nOnline.ID)
@@ -274,6 +277,14 @@ func TestDispatchKernelUpdate_ValidationAndPartialOnlineOffline(t *testing.T) {
 	if cmd.GitHubProxy != "" {
 		t.Fatalf("expected empty GitHubProxy by default, got %q", cmd.GitHubProxy)
 	}
+
+	if len(cmd.SHA256) != 64 || cmd.Arch != "arm64" || cmd.UpdateID == "" {
+		t.Fatal("missing architecture pin or operation id")
+	}
+	sendEnvelope(t, conn, protocol.MsgTypeAgentEvent, "done", protocol.AgentEvent{
+		Event: protocol.EventKernelUpdateResult, UpdateID: cmd.UpdateID, Kernel: cmd.Kernel, Version: cmd.Version, Status: "update_success",
+	})
+	waitUntil(t, 2*time.Second, func() bool { return !sched.KernelRollout().Active }, "completed previous update")
 
 	// Verify github_proxy setting is propagated when configured.
 	if err := st.SetSetting(ctx, "github_proxy", "https://ghfast.top/"); err != nil {

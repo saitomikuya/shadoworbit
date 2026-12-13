@@ -1,6 +1,9 @@
 package main
 
 import (
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
+
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
@@ -1152,6 +1155,7 @@ func TestSingBoxHelperProcess(t *testing.T) {
 
 	if len(args) > 0 && (args[0] == "version" || args[0] == "--version") {
 		fmt.Println(ver)
+		fmt.Println("Tags: with_v2ray_api")
 		os.Exit(0)
 	}
 
@@ -1186,6 +1190,15 @@ func TestSingBoxHelperProcess(t *testing.T) {
 		os.Exit(0)
 	}
 
+	if log := os.Getenv("HELPER_START_LOG"); log != "" && strings.Contains(ver, "1.14.4") && len(args) > 0 && args[0] == "run" {
+		f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprintln(f, "started")
+		f.Close()
+	}
+
 	// Parse sing-box.json TCP listen ports and bind them so Updater.observeHealth succeeds genuinely.
 	var doc struct {
 		Inbounds []struct {
@@ -1215,6 +1228,15 @@ func TestSingBoxHelperProcess(t *testing.T) {
 				os.Exit(1)
 			}
 			defer ln.Close()
+			if addr == doc.Experimental.V2RayAPI.Listen && mode != "no_stats" {
+				srv := grpc.NewServer()
+				srv.RegisterService(&grpc.ServiceDesc{ServiceName: "v2ray.core.app.stats.command.StatsService", HandlerType: (*any)(nil), Methods: []grpc.MethodDesc{{MethodName: "QueryStats", Handler: func(_ any, _ context.Context, decode func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+					return &emptypb.Empty{}, decode(&emptypb.Empty{})
+				}}}}, struct{}{})
+				go func() { _ = srv.Serve(ln) }()
+				defer srv.Stop()
+				continue
+			}
 			go func(l net.Listener) {
 				for {
 					c, err := l.Accept()
@@ -1239,18 +1261,37 @@ func TestSingBoxHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func makeCrossMajorSingBoxScript(t *testing.T, versionOut string, mode string) []byte {
+func makeCrossMajorSingBoxBinary(t *testing.T, versionOut string, mode string) []byte {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []byte(fmt.Sprintf(`#!/bin/sh
-export GO_WANT_CROSS_MAJOR_HELPER=1
-export HELPER_VERSION=%q
-export HELPER_MODE=%q
-exec %q -test.run=^TestSingBoxHelperProcess$ -- "$@"
-`, versionOut, mode, exe))
+	// A real native launcher exercises the deployed architecture check.
+	dir := t.TempDir()
+	src := fmt.Sprintf(`package main
+import("os";"syscall")
+func main(){
+ os.Setenv("GO_WANT_CROSS_MAJOR_HELPER","1")
+ os.Setenv("HELPER_VERSION",%q)
+ os.Setenv("HELPER_MODE",%q)
+ exe:=%q
+ err:=syscall.Exec(exe,append([]string{exe,"-test.run=^TestSingBoxHelperProcess$","--"},os.Args[1:]...),os.Environ())
+ if err!=nil{panic(err)}
+}`, versionOut, mode, exe)
+	file := filepath.Join(dir, "main.go")
+	target := filepath.Join(dir, "run")
+	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", target, file).CombinedOutput(); err != nil {
+		t.Fatalf("launcher: %v %s", err, out)
+	}
+	buf, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf
 }
 
 func testFullSupervisorSyncConfig(t *testing.T, ssEnabled bool, ports []int) protocol.ServerConfigSync {
@@ -1293,7 +1334,7 @@ func TestUpdaterSupervisor_CrossMajorSingBoxUpdateAndRollback(t *testing.T) {
 	snellBin, stlsBin, _ := writeFakeKernelScripts(t)
 	binDir := t.TempDir()
 	sbBin := filepath.Join(binDir, "sing-box")
-	if err := os.WriteFile(sbBin, makeCrossMajorSingBoxScript(t, "sing-box version 1.11.4", "legacy"), 0o755); err != nil {
+	if err := os.WriteFile(sbBin, makeCrossMajorSingBoxBinary(t, "sing-box version 1.11.4", "legacy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1349,9 +1390,10 @@ func TestUpdaterSupervisor_CrossMajorSingBoxUpdateAndRollback(t *testing.T) {
 	}
 
 	// 1. Cross-major upgrade 1.11.4 -> 1.14.4 (must re-render sing-box.json to typed DNS!).
-	tg14, sha14 := makeSingleFileTarGz(t, "sing-box-1.14.4/sing-box", makeCrossMajorSingBoxScript(t, "sing-box version 1.14.4", "typed"))
-	tg11, sha11 := makeSingleFileTarGz(t, "sing-box-1.11.4/sing-box", makeCrossMajorSingBoxScript(t, "sing-box version 1.11.4", "legacy"))
-	tgCrash, shaCrash := makeSingleFileTarGz(t, "sing-box-1.15.0-bad/sing-box", makeCrossMajorSingBoxScript(t, "sing-box version 1.15.0-bad", "crash_300ms"))
+	tg14, sha14 := makeSingleFileTarGz(t, "sing-box-1.14.4/sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.4", "typed"))
+	tg11, sha11 := makeSingleFileTarGz(t, "sing-box-1.11.4/sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.11.4", "legacy"))
+	tgNoStats, shaNoStats := makeSingleFileTarGz(t, "sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.8", "no_stats"))
+	tgCrash, shaCrash := makeSingleFileTarGz(t, "sing-box-1.15.0-bad/sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.15.0-bad", "crash_300ms"))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -1359,6 +1401,8 @@ func TestUpdaterSupervisor_CrossMajorSingBoxUpdateAndRollback(t *testing.T) {
 			_, _ = w.Write(tg14)
 		case "/sb-1.11.4.tar.gz":
 			_, _ = w.Write(tg11)
+		case "/sb-no-stats.tar.gz":
+			_, _ = w.Write(tgNoStats)
 		case "/sb-crash.tar.gz":
 			_, _ = w.Write(tgCrash)
 		default:
@@ -1456,6 +1500,14 @@ func TestUpdaterSupervisor_CrossMajorSingBoxUpdateAndRollback(t *testing.T) {
 		t.Fatalf("expected 1 update_failed result event, got %d: %+v", failedResultCount, recentEvents)
 	}
 
+	// Matching version, valid config, declared tag, healthy process and open TCP
+	// port, but no working RPC. The previous binary must still be restored.
+	if err := upd.ApplyUpdate(context.Background(), protocol.ServerKernelUpdate{
+		Kernel: protocol.KernelSingBox, Version: "1.14.8", DownloadURL: srv.URL + "/sb-no-stats.tar.gz", SHA256: shaNoStats,
+	}); err == nil || !strings.Contains(err.Error(), "statistics RPC") {
+		t.Fatalf("expected live statistics rejection, got %v", err)
+	}
+
 	probedVer, err := sup.ProbeVersion(context.Background(), protocol.KernelSingBox, "")
 	if err != nil || !strings.Contains(probedVer, "1.14.4") {
 		t.Fatalf("expected sing-box rolled back to 1.14.4, got %q (err=%v)", probedVer, err)
@@ -1469,7 +1521,7 @@ func TestUpdaterSupervisor_DisabledAndUnconfiguredKernelUpdate(t *testing.T) {
 	snellBin, stlsBin, _ := writeFakeKernelScripts(t)
 	binDir := t.TempDir()
 	sbBin := filepath.Join(binDir, "sing-box")
-	if err := os.WriteFile(sbBin, makeCrossMajorSingBoxScript(t, "sing-box version 1.11.4", "legacy"), 0o755); err != nil {
+	if err := os.WriteFile(sbBin, makeCrossMajorSingBoxBinary(t, "sing-box version 1.11.4", "legacy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1514,8 +1566,8 @@ func TestUpdaterSupervisor_DisabledAndUnconfiguredKernelUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tg12, sha12 := makeSingleFileTarGz(t, "sing-box", makeCrossMajorSingBoxScript(t, "sing-box version 1.12.0", "typed"))
-	tg14, sha14 := makeSingleFileTarGz(t, "sing-box", makeCrossMajorSingBoxScript(t, "sing-box version 1.14.4", "typed"))
+	tg12, sha12 := makeSingleFileTarGz(t, "sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.12.0", "typed"))
+	tg14, sha14 := makeSingleFileTarGz(t, "sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.4", "typed"))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/1.12.0.tar.gz" {
 			_, _ = w.Write(tg12)
@@ -1591,11 +1643,11 @@ func TestConcurrentConfigSyncDuringKernelUpdateHealthWindow(t *testing.T) {
 	snellBin, stlsBin, _ := writeFakeKernelScripts(t)
 	binDir := t.TempDir()
 	sbBin := filepath.Join(binDir, "sing-box")
-	if err := os.WriteFile(sbBin, makeCrossMajorSingBoxScript(t, "sing-box version 1.14.5", "typed"), 0o755); err != nil {
+	if err := os.WriteFile(sbBin, makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.5", "typed"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	tg14, sha14 := makeSingleFileTarGz(t, "sing-box-1.14.4/sing-box", makeCrossMajorSingBoxScript(t, "sing-box version 1.14.4", "typed"))
+	tg14, sha14 := makeSingleFileTarGz(t, "sing-box-1.14.4/sing-box", makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.4", "typed"))
 	artifactSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/sb-1.14.4.tar.gz" {
 			_, _ = w.Write(tg14)
@@ -1731,15 +1783,17 @@ func TestConcurrentConfigSyncDuringKernelUpdateHealthWindow(t *testing.T) {
 	defer wsSrv.Close()
 
 	dataDir := t.TempDir()
+	innerTCPPort := reserveFreePorts(t, 1)[0]
 	agentCfg := Config{
-		PanelURL:     wsSrv.URL,
-		NodeToken:    "nd_live_bug_a8_test_token_1234",
-		DataDir:      dataDir,
-		SnellBin:     snellBin,
-		ShadowTLSBin: stlsBin,
-		SingBoxBin:   sbBin,
-		LocalDNSPort: localDNSPort,
-		StatsPort:    statsPort,
+		SSInnerTCPPort: innerTCPPort,
+		PanelURL:       wsSrv.URL,
+		NodeToken:      "nd_live_bug_a8_test_token_1234",
+		DataDir:        dataDir,
+		SnellBin:       snellBin,
+		ShadowTLSBin:   stlsBin,
+		SingBoxBin:     sbBin,
+		LocalDNSPort:   localDNSPort,
+		StatsPort:      statsPort,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1849,24 +1903,13 @@ func TestConcurrentServiceCtlAndContextCancellationDuringKernelUpdate(t *testing
 		snellBin, stlsBin, _ := writeFakeKernelScripts(t)
 		binDir := t.TempDir()
 		sbBin := filepath.Join(binDir, "sing-box")
-		if err := os.WriteFile(sbBin, makeCrossMajorSingBoxScript(t, "sing-box version 1.14.5", "typed"), 0o755); err != nil {
+		if err := os.WriteFile(sbBin, makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.5", "typed"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
 		startLog := filepath.Join(t.TempDir(), "sb-1.14.4-starts.log")
-		sb14Script := []byte(fmt.Sprintf(`#!/bin/sh
-if [ "$1" = "run" ]; then
-  echo "started" >> %q
-fi
-export GO_WANT_CROSS_MAJOR_HELPER=1
-export HELPER_VERSION="sing-box version 1.14.4"
-export HELPER_MODE="typed"
-exec %q -test.run=^TestSingBoxHelperProcess$ -- "$@"
-`, startLog, exe))
+		t.Setenv("HELPER_START_LOG", startLog)
+		sb14Script := makeCrossMajorSingBoxBinary(t, "sing-box version 1.14.4", "typed")
 		tg14, sha14 := makeSingleFileTarGz(t, "sing-box-1.14.4/sing-box", sb14Script)
 
 		artifactSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1982,15 +2025,17 @@ exec %q -test.run=^TestSingBoxHelperProcess$ -- "$@"
 		defer wsSrv.Close()
 
 		dataDir := t.TempDir()
+		innerTCPPort := reserveFreePorts(t, 1)[0]
 		agentCfg := Config{
-			PanelURL:     wsSrv.URL,
-			NodeToken:    "nd_live_svcctl_test_token_1234",
-			DataDir:      dataDir,
-			SnellBin:     snellBin,
-			ShadowTLSBin: stlsBin,
-			SingBoxBin:   sbBin,
-			LocalDNSPort: ports[0],
-			StatsPort:    ports[1],
+			SSInnerTCPPort: innerTCPPort,
+			PanelURL:       wsSrv.URL,
+			NodeToken:      "nd_live_svcctl_test_token_1234",
+			DataDir:        dataDir,
+			SnellBin:       snellBin,
+			ShadowTLSBin:   stlsBin,
+			SingBoxBin:     sbBin,
+			LocalDNSPort:   ports[0],
+			StatsPort:      ports[1],
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())

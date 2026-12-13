@@ -183,6 +183,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/admin/kernels/snell-versions", s.requireAdminJWT(s.handleAddSnellVersion))
 	mux.HandleFunc("DELETE /api/v1/admin/kernels/snell-versions", s.requireAdminJWT(s.handleDeleteSnellVersion))
 	mux.HandleFunc("DELETE /api/v1/admin/kernels/snell-versions/{version}", s.requireAdminJWT(s.handleDeleteSnellVersion))
+	mux.HandleFunc("GET /api/v1/admin/kernels/rollout", s.requireAdminJWT(s.handleKernelRollout))
 	mux.HandleFunc("POST /api/v1/admin/kernels/update", s.requireAdminJWT(s.handleKernelUpdate))
 
 	// Admin Webhooks

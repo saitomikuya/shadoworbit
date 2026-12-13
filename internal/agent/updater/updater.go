@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"snell-panel/internal/kernelmeta"
 	"snell-panel/internal/protocol"
 )
 
@@ -41,6 +42,10 @@ var ErrKernelInactive = errors.New("updater: kernel is inactive")
 
 // KernelController abstracts supervisor lifecycle hooks for a managed kernel binary.
 type KernelController interface {
+	CheckUpdateSource(req protocol.ServerKernelUpdate) error
+	CheckExecutable(path string) error
+	CheckStagedConfig(ctx context.Context, req protocol.ServerKernelUpdate, path, probedVersion string) error
+	CheckUpdatedKernel(ctx context.Context, kernel string) error
 	BinaryPath(kernel string) (string, error)
 	RestartKernel(ctx context.Context, kernel string) error
 	IsKernelHealthy(kernel string) bool
@@ -157,6 +162,12 @@ func New(opts Options) (*Updater, error) {
 	}
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = &http.Client{
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 || !kernelmeta.ValidURL(req.URL.String()) {
+					return errors.New("untrusted update redirect")
+				}
+				return nil
+			},
 			Transport: &http.Transport{
 				Proxy: http.ProxyFromEnvironment,
 				DialContext: (&net.Dialer{
@@ -186,6 +197,13 @@ func New(opts Options) (*Updater, error) {
 // ApplyUpdate downloads, verifies, extracts, probes, swaps, restarts, and monitors
 // a kernel binary for HealthObserveDuration, rolling back to <binary>.bak on any failure.
 func (u *Updater) ApplyUpdate(ctx context.Context, req protocol.ServerKernelUpdate) error {
+	// Keep progress correlated, including cancellations waiting for the lock.
+	op := &Updater{opts: u.opts, tmpDir: u.tmpDir, sem: u.sem}
+	op.opts.OnEvent = func(ev protocol.AgentEvent) { ev.UpdateID = req.UpdateID; u.emit(ev) }
+	return op.apply(ctx, req)
+}
+
+func (u *Updater) apply(ctx context.Context, req protocol.ServerKernelUpdate) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -224,7 +242,7 @@ func (u *Updater) ApplyUpdate(ctx context.Context, req protocol.ServerKernelUpda
 	}
 	defer os.RemoveAll(workDir)
 
-	// 1. Download & optional SHA-256 verification.
+	// 1. Verify the archive with the policy accepted by the controller.
 	u.emitProgress(req.Kernel, req.Version, "downloading", "")
 	effectiveProxy := strings.TrimSpace(req.GitHubProxy)
 	if effectiveProxy == "" {
@@ -256,9 +274,16 @@ func (u *Updater) ApplyUpdate(ctx context.Context, req protocol.ServerKernelUpda
 		}
 	}()
 
+	if err := u.opts.Controller.CheckExecutable(stagePath); err != nil {
+		u.emitResult(req.Kernel, StatusUpdateFailed, req.Version, "kernel architecture check failed", err.Error())
+		return err
+	}
 	u.emitProgress(req.Kernel, req.Version, "probing", "")
 	probeCtx, probeCancel := context.WithTimeout(ctx, u.opts.ProbeTimeout)
 	probedVersion, err := u.opts.Controller.ProbeVersion(probeCtx, req.Kernel, stagePath)
+	if err == nil {
+		err = probeCtx.Err()
+	}
 	probeCancel()
 	if err != nil {
 		u.emitResult(req.Kernel, StatusUpdateFailed, req.Version, "kernel version probe failed", err.Error())
@@ -276,6 +301,17 @@ func (u *Updater) ApplyUpdate(ctx context.Context, req protocol.ServerKernelUpda
 		if unlockApply != nil {
 			defer unlockApply()
 		}
+	}
+
+	checkCtx, cancelCheck := context.WithTimeout(ctx, u.opts.ProbeTimeout)
+	err = u.opts.Controller.CheckStagedConfig(checkCtx, req, stagePath, probedVersion)
+	if err == nil {
+		err = checkCtx.Err()
+	}
+	cancelCheck()
+	if err != nil {
+		u.emitResult(req.Kernel, StatusUpdateFailed, req.Version, "kernel preflight failed", err.Error())
+		return err
 	}
 
 	// Backup existing binary (if present) and atomically swap new binary into place.
@@ -324,6 +360,15 @@ func (u *Updater) ApplyUpdate(ctx context.Context, req protocol.ServerKernelUpda
 	if err := u.observeHealth(ctx, req.Kernel); err != nil {
 		return u.rollbackAndFail(ctx, req, targetBinary, swapInfo, fmt.Errorf("post-update health check failed: %w", err))
 	}
+	verifyCtx, cancelVerify := context.WithTimeout(ctx, u.opts.ProbeTimeout)
+	err = u.opts.Controller.CheckUpdatedKernel(verifyCtx, req.Kernel)
+	if err == nil {
+		err = verifyCtx.Err()
+	}
+	cancelVerify()
+	if err != nil {
+		return u.rollbackAndFail(ctx, req, targetBinary, swapInfo, err)
+	}
 	endGuard()
 
 	resolvedVersion := strings.TrimSpace(req.Version)
@@ -355,6 +400,10 @@ func (u *Updater) validateRequest(req protocol.ServerKernelUpdate) (*url.URL, []
 
 	expectedSHA256, hasSHA256, err := parseExpectedSHA256(req.SHA256)
 	if err != nil {
+		return nil, nil, false, "", err
+	}
+
+	if err := u.opts.Controller.CheckUpdateSource(req); err != nil {
 		return nil, nil, false, "", err
 	}
 

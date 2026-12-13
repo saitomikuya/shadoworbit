@@ -316,6 +316,8 @@ export const api = {
       `/api/v1/admin/kernels/snell-versions/${encodeURIComponent(version)}`,
       { method: 'DELETE' }
     ),
+  kernelRollout: (signal?: AbortSignal) =>
+    request<{rollout: KernelUpdateBatchResult | null}>('/api/v1/admin/kernels/rollout', {signal}),
   updateKernels: (payload: KernelUpdateRequest) =>
     request<KernelUpdateBatchResult>('/api/v1/admin/kernels/update', {
       method: 'POST',

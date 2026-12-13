@@ -178,6 +178,7 @@ export interface NodeDTO extends DNSStatusFields {
   sent_config_revision: number;
   failed_config_revision: number;
   confirmed_meter: boolean;
+  verified_updates?: boolean;
   pending_batches: number;
   meter_delayed: boolean;
   reported_versions: AgentVersions;
@@ -390,6 +391,7 @@ export interface KernelAsset {
   name: string;
   download_url: string;
   sha256?: string;
+  digest_source?: 'project' | 'upstream' | 'missing';
   size: number;
 }
 
@@ -404,6 +406,7 @@ export interface SnellVersionEntry {
   version: string;
   major: string;
   built_in: boolean;
+  sha256?: Record<string, string>;
   urls: Record<string, string>;
 }
 
@@ -429,11 +432,15 @@ export interface KernelUpdateRequest {
 
 export interface KernelUpdateNodeResult {
   node_id: number;
-  status: 'dispatched' | 'offline' | 'failed';
+  status: 'waiting' | 'dispatched' | 'verified' | 'inactive' | 'offline' | 'failed' | 'halted';
   error?: string;
 }
 
 export interface KernelUpdateBatchResult {
+  id: string;
+  active: boolean;
+  kernel: KernelName;
+  version: string;
   dispatched: number[];
   failed: KernelUpdateNodeResult[];
   results: KernelUpdateNodeResult[];

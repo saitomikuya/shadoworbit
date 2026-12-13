@@ -569,14 +569,14 @@ func TestF08_Tier2_CorruptArchiveOrFailedVersionProbeAborts(t *testing.T) {
 	origSHA := f08_fileSHA256(t, kernels.SingBoxBin)
 	sbPIDBefore := kernels.RunningPIDs("sing-box")[0]
 
-	badScript := []byte("#!/bin/sh\necho version-probe-error >&2\nexit 1\n")
+	badProbe := BuildMockKernelVariant(t, "sing-box", "fixture-version-probe-failure", false)
 	assetName := "sing-box-probe-fail.tar.gz"
 	gh := StartMockGitHubServer(t, MockGitHubOptions{
 		ServeCorruptBytes: true,
 		Releases: []MockGitHubRelease{{
 			Owner: "SagerNet", Repo: "sing-box", TagName: "v1.12.8",
 			Assets: []MockGitHubAsset{{
-				Name: assetName, Archive: true, BinaryName: "sing-box", Payload: badScript,
+				Name: assetName, Archive: true, BinaryName: "sing-box", Payload: badProbe,
 			}},
 		}},
 	})
@@ -586,7 +586,7 @@ func TestF08_Tier2_CorruptArchiveOrFailedVersionProbeAborts(t *testing.T) {
 		Kernel:      "sing-box",
 		Version:     "1.12.8-corrupt",
 		DownloadURL: gh.AssetURL(assetName),
-		SHA256:      "",
+		SHA256:      fmt.Sprintf("%x", sha256.Sum256([]byte("corrupted-non-archive-bytes"))),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +624,7 @@ func TestF08_Tier2_CorruptArchiveOrFailedVersionProbeAborts(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if !got2 || !f08_isUpdateFailed(ev2.Status) {
+	if !got2 || !f08_isUpdateFailed(ev2.Status) || !strings.Contains(ev2.Message, "version probe") {
 		t.Fatalf("expected failure on failed version probe, got ok=%v ev=%+v", got2, ev2)
 	}
 
@@ -703,7 +703,7 @@ func TestF08_Tier2_HTTP404DownloadFailureLeavesKernelUntouched(t *testing.T) {
 		Kernel:      "sing-box",
 		Version:     "1.12.9",
 		DownloadURL: gh.URL() + "/download/does-not-exist.tar.gz",
-		SHA256:      "",
+		SHA256:      strings.Repeat("0", 64),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -711,7 +711,7 @@ func TestF08_Tier2_HTTP404DownloadFailureLeavesKernelUntouched(t *testing.T) {
 	ev, ok := srv.WaitForEvent(10*time.Second, func(e AgentEventPayload) bool {
 		return e.Event == "kernel_update_result" && e.Kernel == "sing-box"
 	})
-	if !ok || !f08_isUpdateFailed(ev.Status) {
+	if !ok || !f08_isUpdateFailed(ev.Status) || !strings.Contains(ev.Detail, "404") {
 		t.Fatalf("expected update failure on HTTP 404, got ok=%v ev=%+v", ok, ev)
 	}
 	if gotSHA := f08_fileSHA256(t, kernels.SingBoxBin); gotSHA != origSHA {

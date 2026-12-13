@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"snell-panel/internal/panel/hub"
+	"snell-panel/internal/kernelmeta"
 	"snell-panel/internal/panel/store"
 	"snell-panel/internal/protocol"
 )
@@ -46,14 +46,17 @@ func builtInSnellList() []SnellVersionEntry {
 	out := make([]SnellVersionEntry, 0, len(builtInSnellVersions))
 	for _, entry := range builtInSnellVersions {
 		urls := make(map[string]string, len(entry.URLs))
+		pins := make(map[string]string, len(entry.URLs))
 		for k, v := range entry.URLs {
 			urls[k] = v
+			pins[k] = kernelmeta.Pin(v)
 		}
 		out = append(out, SnellVersionEntry{
 			Version: entry.Version,
 			Major:   entry.Major,
 			BuiltIn: true,
 			URLs:    urls,
+			SHA256:  pins,
 		})
 	}
 	return out
@@ -75,6 +78,23 @@ type ghAsset struct {
 	Digest             string `json:"digest"`
 }
 
+func annotateAssets(releases []KernelRelease) {
+	for _, rel := range releases {
+		for arch, asset := range rel.Assets {
+			switch {
+			case kernelmeta.Pin(asset.DownloadURL) != "":
+				asset.DigestSource = "project"
+				asset.SHA256 = kernelmeta.Pin(asset.DownloadURL)
+			case kernelmeta.ValidDigest(asset.SHA256):
+				asset.DigestSource = "upstream"
+			default:
+				asset.DigestSource = "missing"
+			}
+			rel.Assets[arch] = asset
+		}
+	}
+}
+
 // ListKernels reads the cached GitHub kernel releases and built-in/custom snell-server
 // version maps from system_settings.
 func (s *Scheduler) ListKernels(ctx context.Context) (*KernelCatalog, error) {
@@ -94,6 +114,8 @@ func (s *Scheduler) ListKernels(ctx context.Context) (*KernelCatalog, error) {
 		return nil, err
 	}
 
+	annotateAssets(cache.SingBox)
+	annotateAssets(cache.ShadowTLS)
 	return &KernelCatalog{
 		SyncedAt:    cache.SyncedAt,
 		SingBox:     cache.SingBox,
@@ -140,6 +162,8 @@ func (s *Scheduler) SyncKernels(ctx context.Context) (*KernelCatalog, error) {
 		return nil, err
 	}
 
+	annotateAssets(cache.SingBox)
+	annotateAssets(cache.ShadowTLS)
 	return &KernelCatalog{
 		SyncedAt:    cache.SyncedAt,
 		SingBox:     cache.SingBox,
@@ -200,8 +224,8 @@ func (s *Scheduler) AddCustomSnellVersion(ctx context.Context, version string, u
 			return nil, fmt.Errorf("%w: unsupported arch %q", ErrInvalidArgument, rawArch)
 		}
 		cleanURL := strings.TrimSpace(rawURL)
-		if !isValidHTTPURL(cleanURL) {
-			return nil, fmt.Errorf("%w: invalid download url %q", ErrInvalidArgument, rawURL)
+		if !kernelmeta.ValidURL(cleanURL) {
+			return nil, fmt.Errorf("%w: 请使用不含登录信息的 HTTPS 下载地址", ErrInvalidArgument)
 		}
 		if _, dup := normURLs[arch]; dup {
 			return nil, fmt.Errorf("%w: duplicate normalized arch %q", ErrInvalidArgument, arch)
@@ -331,8 +355,8 @@ func (s *Scheduler) DispatchKernelUpdate(ctx context.Context, req KernelUpdateRe
 	}
 
 	explicitURL := strings.TrimSpace(req.DownloadURL)
-	if explicitURL != "" && !isValidHTTPURL(explicitURL) {
-		return nil, fmt.Errorf("%w: invalid download_url %q", ErrInvalidArgument, req.DownloadURL)
+	if explicitURL != "" && !kernelmeta.ValidURL(explicitURL) {
+		return nil, fmt.Errorf("%w: 下载地址须为不含登录信息的 HTTPS 地址", ErrInvalidArgument)
 	}
 
 	seen := make(map[int64]struct{}, len(req.NodeIDs))
@@ -360,77 +384,7 @@ func (s *Scheduler) DispatchKernelUpdate(ctx context.Context, req KernelUpdateRe
 	githubProxy, _ := s.store.GetSettingOrDefault(ctx, "github_proxy", "")
 	githubProxy = strings.TrimSpace(githubProxy)
 
-	res := &KernelUpdateBatchResult{
-		Dispatched: []int64{},
-		Failed:     []KernelUpdateNodeResult{},
-		Results:    []KernelUpdateNodeResult{},
-	}
-
-	for _, nid := range uniqueNodeIDs {
-		node, err := s.store.GetNodeByID(ctx, nid)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				nr := KernelUpdateNodeResult{NodeID: nid, Status: "failed", Error: "node not found"}
-				res.Failed = append(res.Failed, nr)
-				res.Results = append(res.Results, nr)
-				continue
-			}
-			return nil, err
-		}
-
-		downloadURL := explicitURL
-		resolvedSHA := sha
-		if downloadURL == "" {
-			arch := s.resolveNodeArch(node)
-			var autoSHA string
-			var found bool
-			downloadURL, autoSHA, found = resolveCatalogDownload(catalog, req.Kernel, version, arch)
-			if !found {
-				nr := KernelUpdateNodeResult{
-					NodeID: nid,
-					Status: "failed",
-					Error:  fmt.Sprintf("no %s %s artifact found for arch %s", req.Kernel, version, arch),
-				}
-				res.Failed = append(res.Failed, nr)
-				res.Results = append(res.Results, nr)
-				continue
-			}
-			if resolvedSHA == "" {
-				resolvedSHA = autoSHA
-			}
-		}
-
-		if s.hub == nil {
-			nr := KernelUpdateNodeResult{NodeID: nid, Status: "offline", Error: hub.ErrNodeOffline.Error()}
-			res.Failed = append(res.Failed, nr)
-			res.Results = append(res.Results, nr)
-			continue
-		}
-
-		cmd := protocol.ServerKernelUpdate{
-			Kernel:      req.Kernel,
-			Version:     version,
-			DownloadURL: downloadURL,
-			SHA256:      resolvedSHA,
-			GitHubProxy: githubProxy,
-		}
-		err = s.hub.SendKernelUpdate(ctx, nid, cmd)
-		switch {
-		case err == nil:
-			res.Dispatched = append(res.Dispatched, nid)
-			res.Results = append(res.Results, KernelUpdateNodeResult{NodeID: nid, Status: "dispatched"})
-		case errors.Is(err, hub.ErrNodeOffline):
-			nr := KernelUpdateNodeResult{NodeID: nid, Status: "offline", Error: err.Error()}
-			res.Failed = append(res.Failed, nr)
-			res.Results = append(res.Results, nr)
-		default:
-			nr := KernelUpdateNodeResult{NodeID: nid, Status: "failed", Error: err.Error()}
-			res.Failed = append(res.Failed, nr)
-			res.Results = append(res.Results, nr)
-		}
-	}
-
-	return res, nil
+	return s.startRollout(ctx, uniqueNodeIDs, catalog, req.Kernel, version, explicitURL, sha, githubProxy)
 }
 
 func (s *Scheduler) resolveNodeArch(node *store.Node) string {
@@ -444,7 +398,7 @@ func (s *Scheduler) resolveNodeArch(node *store.Node) string {
 	if norm := normalizeTelemetryArch(node.AgentArch); norm != "" {
 		return norm
 	}
-	return "amd64"
+	return ""
 }
 
 func normalizeVersionKey(version string) string {
@@ -478,7 +432,7 @@ func resolveCatalogDownload(catalog *KernelCatalog, kernel, version, arch string
 		for _, entry := range catalog.SnellServer {
 			if versionMatches(entry.Version, entry.Version, normTarget) {
 				if u, ok := entry.URLs[arch]; ok && u != "" {
-					return u, "", true
+					return u, entry.SHA256[arch], true
 				}
 			}
 		}

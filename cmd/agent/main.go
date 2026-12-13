@@ -36,6 +36,7 @@ var (
 
 // Config holds Node Agent runtime configuration.
 type Config struct {
+	SSInnerTCPPort          int
 	PanelURL                string
 	NodeToken               string
 	DataDir                 string
@@ -147,6 +148,7 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 	fs.StringVar(&cfg.SingBoxBin, "sing-box-bin", cfg.SingBoxBin, "sing-box binary path")
 	fs.StringVar(&cfg.SingBoxLogLevel, "sing-box-log-level", cfg.SingBoxLogLevel, "sing-box log level (trace|debug|info|warn|error|fatal|panic)")
 	fs.IntVar(&cfg.LocalDNSPort, "local-dns-port", cfg.LocalDNSPort, "loopback DNS dispatcher port")
+	fs.IntVar(&cfg.SSInnerTCPPort, "ss-inner-tcp-port", 0, "loopback port for the private SS listener (0 = automatic)")
 	fs.IntVar(&cfg.StatsPort, "stats-port", cfg.StatsPort, "sing-box V2Ray Stats gRPC port")
 	fs.IntVar(&cfg.DNSCacheSize, "dns-cache-size", cfg.DNSCacheSize, "DNS proxy cache capacity (0 disables)")
 	fs.StringVar(&publicIPRefreshRaw, "public-ip-refresh-interval", publicIPRefreshRaw, "background public IP refresh interval (e.g. 3m, off)")
@@ -195,6 +197,9 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 
 	if strings.TrimSpace(cfg.NodeToken) == "" {
 		return Config{}, errors.New("NODE_TOKEN cannot be empty")
+	}
+	if cfg.SSInnerTCPPort < 0 || cfg.SSInnerTCPPort > 65535 || cfg.SSInnerTCPPort != 0 && (cfg.SSInnerTCPPort == cfg.LocalDNSPort || cfg.SSInnerTCPPort == cfg.StatsPort) {
+		return Config{}, errors.New("invalid or duplicate ss-inner-tcp-port")
 	}
 	if err := validateConfigPorts(cfg.LocalDNSPort, cfg.StatsPort); err != nil {
 		return Config{}, err
@@ -568,6 +573,7 @@ func runWithOptions(
 
 	var col *collector.Collector
 	sup, err := supervisor.New(supervisor.Options{
+		SSInnerTCPPort:  cfg.SSInnerTCPPort,
 		DataDir:         cfg.DataDir,
 		SnellBin:        cfg.SnellBin,
 		ShadowTLSBin:    cfg.ShadowTLSBin,
@@ -688,14 +694,15 @@ func runWithOptions(
 			versions.Agent = version
 
 			return protocol.AgentHello{
-				OS:             osName,
-				Arch:           arch,
-				CPUCores:       cpuCores,
-				TotalRAMBytes:  totalRAM,
-				PublicIPv4:     ipv4,
-				PublicIPv6:     ipv6,
-				Versions:       versions,
-				ConfigRevision: coord.CurrentRevision(),
+				VerifiedUpdates: true,
+				OS:              osName,
+				Arch:            arch,
+				CPUCores:        cpuCores,
+				TotalRAMBytes:   totalRAM,
+				PublicIPv4:      ipv4,
+				PublicIPv6:      ipv6,
+				Versions:        versions,
+				ConfigRevision:  coord.CurrentRevision(),
 			}
 		},
 		RefreshPublicIP:       col.DetectPublicIPs,

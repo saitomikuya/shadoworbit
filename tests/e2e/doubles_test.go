@@ -1020,11 +1020,12 @@ func main() {
 
 	if isVersionCall(args) {
 		appendInv(cfg, invRecord{Event: "version", Args: args})
-		if cfg.VersionFail {
+		if cfg.VersionFail || bakedVersion == "fixture-version-probe-failure" {
 			fmt.Fprintln(os.Stderr, "mock version failure")
 			os.Exit(1)
 		}
 		fmt.Println(cfg.Version)
+		if bakedRole == "sing-box" { fmt.Println("Tags: with_v2ray_api") }
 		return
 	}
 

@@ -26,6 +26,7 @@ type nodeDTO struct {
 	Maintenance          *store.Maintenance        `json:"maintenance,omitempty"`
 	SentConfigRevision   int64                     `json:"sent_config_revision"`
 	FailedConfigRevision int64                     `json:"failed_config_revision"`
+	VerifiedUpdates      bool                      `json:"verified_updates"`
 	ConfirmedMeter       bool                      `json:"confirmed_meter"`
 	PendingBatches       int                       `json:"pending_batches"`
 	MeterDelayed         bool                      `json:"meter_delayed"`
@@ -228,6 +229,7 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 	}
 	if tel, ok := s.hub.GetTelemetry(n.ID); ok {
 		dto.MetricsReady = tel.Online && tel.MetricsReady
+		dto.VerifiedUpdates = tel.VerifiedUpdates
 		dto.ConfirmedMeter = tel.ConfirmedMeter
 		dto.SentConfigRevision = tel.SentConfigRevision
 		dto.FailedConfigRevision = tel.FailedConfigRevision

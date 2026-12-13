@@ -433,6 +433,10 @@ func (s *server) handleDeleteSnellVersion(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "version": ver})
 }
 
+func (s *server) handleKernelRollout(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	writeJSON(w, http.StatusOK, map[string]any{"rollout": s.sched.KernelRollout()})
+}
+
 func (s *server) handleKernelUpdate(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
 	var req scheduler.KernelUpdateRequest
 	if err := decodeJSON(r, &req); err != nil {

@@ -23,6 +23,7 @@ type userLifecycleState struct {
 // monthly billing resets, user expiry/quota hot-syncs, and kernel version synchronization.
 type Scheduler struct {
 	dns       *dnsQueue
+	rollout   kernelRollout
 	resources resourceMonitor
 	store     *store.Store
 	hub       *hub.Hub
@@ -112,6 +113,7 @@ func (s *Scheduler) WireHub() {
 		}
 		cancel()
 	}
+	s.hub.SetOnKernelResult(s.kernelResult)
 	s.hub.SetOnTrafficUpdated(func(cbCtx context.Context, node *store.Node, updatedUserIDs []int64) {
 		s.lifecycleMu.Lock()
 		stopped := s.stopped
@@ -159,6 +161,7 @@ func (s *Scheduler) WireHub() {
 
 		if !s.hub.IsOnline(nodeID) {
 			s.forgetResources(nodeID)
+			s.stopRolloutIfOffline(nodeID)
 		}
 		s.queueNodeDNS(nodeID)
 	})
@@ -204,6 +207,10 @@ func (s *Scheduler) Stop() {
 	cancel := s.cancel
 	s.lifecycleMu.Unlock()
 
+	s.rollout.mu.Lock()
+	s.rollout.closed = true
+	s.rollout.halt("面板停止，任务结束")
+	s.rollout.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}

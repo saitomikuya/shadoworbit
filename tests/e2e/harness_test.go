@@ -770,6 +770,7 @@ func StartAgent(env *TestEnv, cfg AgentConfig) *AgentProcess {
 		"-data-dir", cfg.DataDir,
 		"-local-dns-port", strconv.Itoa(cfg.LocalDNSPort),
 		"-stats-port", strconv.Itoa(cfg.StatsPort),
+		"-ss-inner-tcp-port", strconv.Itoa(AllocFreePort(env.T)),
 	}
 	envOverrides := map[string]string{
 		"PANEL_URL":      cfg.PanelURL,
@@ -983,14 +984,15 @@ type AgentVersionsDTO struct {
 }
 
 type AgentHelloPayload struct {
-	OS             string           `json:"os"`
-	Arch           string           `json:"arch"`
-	CPUCores       int              `json:"cpu_cores"`
-	TotalRAMBytes  uint64           `json:"total_ram_bytes"`
-	PublicIPv4     string           `json:"public_ipv4"`
-	PublicIPv6     string           `json:"public_ipv6"`
-	Versions       AgentVersionsDTO `json:"versions"`
-	ConfigRevision int64            `json:"config_revision"`
+	VerifiedUpdates bool             `json:"verified_updates,omitempty"`
+	OS              string           `json:"os"`
+	Arch            string           `json:"arch"`
+	CPUCores        int              `json:"cpu_cores"`
+	TotalRAMBytes   uint64           `json:"total_ram_bytes"`
+	PublicIPv4      string           `json:"public_ipv4"`
+	PublicIPv6      string           `json:"public_ipv6"`
+	Versions        AgentVersionsDTO `json:"versions"`
+	ConfigRevision  int64            `json:"config_revision"`
 }
 
 type UserTrafficDeltaDTO struct {
@@ -1022,6 +1024,7 @@ type AgentMetricsPayload struct {
 }
 
 type AgentEventPayload struct {
+	UpdateID       string `json:"update_id,omitempty"`
 	Event          string `json:"event"`
 	ConfigRevision int64  `json:"config_revision"`
 	Kernel         string `json:"kernel"`
@@ -1077,6 +1080,7 @@ type ServerConfigSyncPayload struct {
 }
 
 type ServerKernelUpdatePayload struct {
+	UpdateID    string `json:"update_id,omitempty"`
 	Kernel      string `json:"kernel"`
 	Version     string `json:"version"`
 	DownloadURL string `json:"download_url"`
@@ -1126,6 +1130,7 @@ type AuthMeResponseDTO struct {
 }
 
 type NodeDTO struct {
+	VerifiedUpdates       bool            `json:"verified_updates"`
 	ID                    int64           `json:"id"`
 	Name                  string          `json:"name"`
 	RegionTag             string          `json:"region_tag"`
@@ -1614,6 +1619,16 @@ func (c *PanelClient) ListDailyTraffic(token string, query string) (int, []Daily
 	}
 	status, raw, err := c.DoJSON(context.Background(), http.MethodGet, path, token, nil, &out)
 	return status, out, raw, err
+}
+
+// Allocate a distinct loopback listener before starting an Agent against a
+// real Panel. Panel config_sync otherwise replaces the Agent's free port.
+func (c *PanelClient) isolateDNS(t *testing.T, jwt string) {
+	t.Helper()
+	port := AllocFreeDualPort(t)
+	if code, _, err := c.UpdateSettings(jwt, map[string]any{"default_local_dns_port": fmt.Sprint(port)}); err != nil || code != http.StatusOK {
+		t.Fatalf("isolate loopback DNS: %d %v", code, err)
+	}
 }
 
 func (c *PanelClient) GetSettings(token string) (int, SystemSettingsDTO, []byte, error) {

@@ -17,11 +17,12 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
     -o /out/node-agent ./cmd/agent
 
+COPY deploy/fetch-kernel.sh /tmp/fetch-kernel.sh
+COPY internal/kernelmeta/SHA256SUMS /tmp/kernel-sums
 RUN set -eu; \
     mkdir -p /tmp/sing-box-src; \
-    curl -fsSL --retry 3 \
-        "https://github.com/SagerNet/sing-box/archive/refs/tags/v${SING_BOX_VERSION}.tar.gz" \
-        | tar -xz --strip-components=1 -C /tmp/sing-box-src; \
+    sh /tmp/fetch-kernel.sh "https://github.com/SagerNet/sing-box/archive/refs/tags/v${SING_BOX_VERSION}.tar.gz" /tmp/sing-box.tar.gz; \
+    tar -xzf /tmp/sing-box.tar.gz --strip-components=1 -C /tmp/sing-box-src; \
     cd /tmp/sing-box-src; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
         go build -trimpath \
@@ -37,6 +38,8 @@ ARG SNELL_VERSION=5.0.0
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl tar unzip \
     && rm -rf /var/lib/apt/lists/*
+COPY deploy/fetch-kernel.sh /tmp/fetch-kernel.sh
+COPY internal/kernelmeta/SHA256SUMS /tmp/kernel-sums
 RUN set -eu; \
     case "${TARGETARCH}" in \
         amd64) \
@@ -53,12 +56,12 @@ RUN set -eu; \
             ;; \
     esac; \
     mkdir -p /out /tmp/kernels; \
-    curl -fsSL --retry 3 \
+    sh /tmp/fetch-kernel.sh \
         "https://github.com/ihciah/shadow-tls/releases/download/v${SHADOW_TLS_VERSION}/shadow-tls-${STLS_ARCH}-unknown-linux-musl" \
-        -o /out/shadow-tls; \
-    curl -fsSL --retry 3 \
+        /out/shadow-tls; \
+    sh /tmp/fetch-kernel.sh \
         "https://dl.nssurge.com/snell/snell-server-v${SNELL_VERSION}-linux-${SNELL_ARCH}.zip" \
-        -o /tmp/kernels/snell-server.zip; \
+        /tmp/kernels/snell-server.zip; \
     unzip -p /tmp/kernels/snell-server.zip snell-server > /out/snell-server; \
     chmod +x /out/shadow-tls /out/snell-server; \
     test -s /out/shadow-tls; \

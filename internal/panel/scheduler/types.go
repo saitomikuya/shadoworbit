@@ -123,11 +123,12 @@ func WithDNSProviderFactory(fn DNSProviderFactory) Option {
 
 // KernelAsset describes a single downloadable Linux kernel binary or archive for a target arch.
 type KernelAsset struct {
-	Arch        string `json:"arch"`
-	Name        string `json:"name"`
-	DownloadURL string `json:"download_url"`
-	SHA256      string `json:"sha256,omitempty"`
-	Size        int64  `json:"size,omitempty"`
+	DigestSource string `json:"digest_source,omitempty"`
+	Arch         string `json:"arch"`
+	Name         string `json:"name"`
+	DownloadURL  string `json:"download_url"`
+	SHA256       string `json:"sha256,omitempty"`
+	Size         int64  `json:"size,omitempty"`
 }
 
 // KernelRelease represents one upstream kernel release and its Linux amd64/arm64 assets.
@@ -140,6 +141,7 @@ type KernelRelease struct {
 
 // SnellVersionEntry represents a built-in or custom snell-server version URL map.
 type SnellVersionEntry struct {
+	SHA256  map[string]string `json:"sha256,omitempty"`
 	Version string            `json:"version"`
 	Major   string            `json:"major,omitempty"`
 	BuiltIn bool              `json:"built_in"`
@@ -173,12 +175,16 @@ type KernelUpdateRequest struct {
 // KernelUpdateNodeResult describes the dispatch outcome for a single node.
 type KernelUpdateNodeResult struct {
 	NodeID int64  `json:"node_id"`
-	Status string `json:"status"` // "dispatched" | "offline" | "failed"
+	Status string `json:"status"` // waiting, dispatched, verified, inactive, offline, failed, halted
 	Error  string `json:"error,omitempty"`
 }
 
 // KernelUpdateBatchResult summarizes a single/batch kernel update dispatch.
 type KernelUpdateBatchResult struct {
+	ID         string                   `json:"id,omitempty"`
+	Kernel     string                   `json:"kernel,omitempty"`
+	Version    string                   `json:"version,omitempty"`
+	Active     bool                     `json:"active"`
 	Dispatched []int64                  `json:"dispatched"`
 	Failed     []KernelUpdateNodeResult `json:"failed"`
 	Results    []KernelUpdateNodeResult `json:"results"`

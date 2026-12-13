@@ -19,6 +19,12 @@ function normVer(v?: string | null): string {
   return cleaned.trim().replace(/^v/i, '').toLowerCase();
 }
 
+const stageNames = {
+  waiting: '等待前序节点', dispatched: '正在更新', verified: '运行验证通过', inactive: '已安装 · 未启动',
+  offline: '节点离线', failed: '更新失败', halted: '已中止',
+};
+const digestLabels = {project: '项目固定', upstream: '上游摘要', missing: '需手填摘要'};
+
 export function KernelsPage() {
   const toast = useToast();
   const [catalog, setCatalog] = useState<KernelCatalog | null>(null);
@@ -44,6 +50,34 @@ export function KernelsPage() {
   const [deleteSnellVer, setDeleteSnellVer] = useState<string | null>(null);
   const [deleteSnellBusy, setDeleteSnellBusy] = useState(false);
   const autoSyncedRef = useRef(false);
+  const [statusError, setStatusError] = useState(false);
+
+  // Reload the active/last rollout after navigation. A later request cannot
+  // overwrite a submission, or cause an old batch to be resumed.
+  useEffect(() => {
+    if (updating || (batchResult && !batchResult.active)) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const {rollout} = await api.kernelRollout(controller.signal);
+        if (controller.signal.aborted) return;
+        setStatusError(false);
+        setBatchResult(rollout);
+        if (rollout && !rollout.active) {
+          api.listNodes().then((list) => setNodes(list)).catch(() => {});
+        }
+        if (!rollout?.active) return;
+      } catch {
+        if (controller.signal.aborted) return;
+        setStatusError(true);
+      }
+      timer = window.setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => {controller.abort(); window.clearTimeout(timer);};
+  }, [updating, batchResult?.id, batchResult?.active]);
+
 
   const openSnellModal = () => {
     setSnellVer('');
@@ -212,6 +246,10 @@ export function KernelsPage() {
       toast.error('请填写目标版本号');
       return;
     }
+    if (downloadUrl.trim() && !/^[a-f0-9]{64}$/i.test(sha256.trim())) {
+      toast.error('自定义下载地址须填写相同架构的 SHA-256');
+      return;
+    }
     setUpdating(true);
     setBatchResult(null);
     try {
@@ -224,7 +262,7 @@ export function KernelsPage() {
       });
       setBatchResult(res);
       if (res.dispatched.length > 0 && res.failed.length === 0) {
-        toast.success(`已向 ${res.dispatched.length} 个节点下发 ${kernel} ${version.trim()} 更新任务`);
+        toast.success(`已开始逐台更新 ${kernel} ${version.trim()}，请查看下方验证结果`);
       } else if (res.dispatched.length > 0) {
         toast.info(
           `已向 ${res.dispatched.length} 个节点下发任务，${res.failed.length} 个节点失败或离线`
@@ -416,15 +454,30 @@ export function KernelsPage() {
             />
           </div>
           <div>
-            <label htmlFor="kernels-sha256" className="mb-1 block text-xs font-medium">SHA-256（可选 64 位十六进制）</label>
+            <label htmlFor="kernels-sha256" className="mb-1 block text-xs font-medium">SHA-256（目录缺失或自定义时必填）</label>
             <input id="kernels-sha256"
               type="text"
               className="input-field font-mono text-xs"
               value={sha256}
               onChange={(e) => setSha256(e.target.value)}
-              placeholder="留空则自动从目录获取"
+              pattern="[0-9a-fA-F]{64}" required={!!downloadUrl.trim()} placeholder="64 位十六进制，按架构核对"
             />
           </div>
+        </div>
+
+        <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+          <p>按选择顺序逐台更新，运行验证通过后才继续。遇到失败、断线、超时或服务未启动时停止。请优先选择一台低流量节点。</p>
+          <p>文件校验 · {downloadUrl.trim() ? '自定义 HTTPS 地址，须手填可信摘要' :
+            ['amd64','arm64'].map((arch) => {
+              const match = (v: string) => normVer(v) === normVer(version);
+              const asset = kernel !== 'snell-server' ? catalog?.[kernel]?.find((x) => match(x.version))?.assets?.[arch] : null;
+              const entry = kernel === 'snell-server' ? catalog?.[kernel]?.find((x) => match(x.version)) : null;
+              const label = asset ? digestLabels[asset.digest_source ?? 'missing'] :
+                entry?.sha256?.[arch] ? '项目固定' : entry?.urls?.[arch] ? '需手填摘要' : '目录无文件';
+              return `${arch} ${label}`;
+            }).join(' · ')}</p>
+          {kernel === 'sing-box' && <p>需包含 with_v2ray_api。替换前检查配置，启动后检查用户统计接口。</p>}
+          {statusError && <p role="alert">暂时无法查询更新结果，正在重试。</p>}
         </div>
 
         {/* Mobile Node Selection List */}
@@ -461,6 +514,7 @@ export function KernelsPage() {
                   </div>
                   <NodeStatusBadge status={n.status} />
                 </div>
+                {!n.verified_updates && <p>等待支持校验的 Agent 上报</p>}
                 <div className="grid grid-cols-3 gap-2 rounded bg-slate-50 p-2 font-mono text-[11px] dark:bg-slate-800/60">
                   <div>
                     <div className="text-[10px] text-slate-400">sing-box</div>
@@ -529,7 +583,7 @@ export function KernelsPage() {
                     <td className="px-3 py-2.5">
                       <NodeStatusBadge status={n.status} />
                     </td>
-                    <td className="px-3 py-2.5 font-mono">{n.agent_arch || '—'}</td>
+                    <td className="px-3 py-2.5 font-mono">{n.agent_arch || '—'}{!n.verified_updates && <div className="font-sans text-xs">待上报升级能力</div>}</td>
                     <td className="px-3 py-2.5 font-mono">
                       <span>{formatKernelVersion(n.reported_versions?.sing_box)}</span>
                       {isOutdated('sing-box', n.reported_versions?.sing_box) && (
@@ -562,16 +616,16 @@ export function KernelsPage() {
         </div>
 
         <div className="flex justify-end">
-          <button type="submit" disabled={updating || selectedNodeIds.length === 0} className="btn-primary">
+          <button type="submit" disabled={updating || batchResult?.active || selectedNodeIds.length === 0} className="btn-primary">
             <Rocket className="h-4 w-4" />
-            {updating ? '正在下发...' : `升级选中节点 (${selectedNodeIds.length})`}
+            {batchResult?.active ? '逐台验证中' : updating ? '正在下发...' : `升级选中节点 (${selectedNodeIds.length})`}
           </button>
         </div>
 
         {batchResult && (
           <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/50">
             <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-              批量下发结果（成功下发 {batchResult.dispatched.length}，失败/离线 {batchResult.failed.length}）
+              {batchResult.kernel} {batchResult.version} · {batchResult.active ? "更新中" : "已结束"}（验证通过 {batchResult.results.filter(r => r.status === "verified").length} / {batchResult.results.length}）
             </div>
             <div className="space-y-1">
               {batchResult.results.map((r) => (
@@ -584,14 +638,14 @@ export function KernelsPage() {
                     {r.error && <span className="text-rose-600 dark:text-rose-400">{r.error}</span>}
                     <span
                       className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                        r.status === 'dispatched'
+                        r.status === 'verified'
                           ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                          : r.status === 'offline'
+                          : ['inactive', 'dispatched', 'offline', 'waiting'].includes(r.status)
                             ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
                             : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
                       }`}
                     >
-                      {r.status === 'dispatched' ? '已下发' : r.status === 'offline' ? '节点离线' : '下发失败'}
+                      {stageNames[r.status]}
                     </span>
                   </div>
                 </div>
@@ -645,7 +699,7 @@ export function KernelsPage() {
                 <div className="mt-1.5 space-y-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   {Object.entries(entry.urls).map(([arch, u]) => (
                     <div key={arch} className="truncate" title={u}>
-                      {arch}: {u}
+                      {arch} · {entry.sha256?.[arch] ? '项目固定' : '需手填摘要'} · {u}
                     </div>
                   ))}
                 </div>
@@ -672,7 +726,7 @@ export function KernelsPage() {
                   <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-mono text-slate-500">
                     {Object.entries(rel.assets || {}).map(([arch, asset]) => (
                       <span key={arch} className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
-                        {arch} ({formatBytes(asset.size)})
+                        {arch} ({formatBytes(asset.size)}) · {digestLabels[asset.digest_source ?? 'missing']}
                       </span>
                     ))}
                   </div>
@@ -700,7 +754,7 @@ export function KernelsPage() {
                   <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-mono text-slate-500">
                     {Object.entries(rel.assets || {}).map(([arch, asset]) => (
                       <span key={arch} className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
-                        {arch} ({formatBytes(asset.size)})
+                        {arch} ({formatBytes(asset.size)}) · {digestLabels[asset.digest_source ?? 'missing']}
                       </span>
                     ))}
                   </div>

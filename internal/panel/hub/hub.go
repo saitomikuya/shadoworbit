@@ -38,6 +38,7 @@ type Hub struct {
 	callbackMu         sync.RWMutex
 	onTrafficUpdated   TrafficUpdatedFunc
 	onNodeStateChanged NodeStateChangedFunc
+	onKernelResult     func(int64, protocol.AgentEvent)
 
 	baseCtx    context.Context
 	cancelBase context.CancelFunc
@@ -124,6 +125,14 @@ func (h *Hub) getOnTrafficUpdated() TrafficUpdatedFunc {
 	fn := h.onTrafficUpdated
 	h.callbackMu.RUnlock()
 	return fn
+}
+
+// SetOnKernelResult delivers terminal results only. No Hub mutex is held
+// while invoking the callback, which may enqueue the next verified update.
+func (h *Hub) SetOnKernelResult(fn func(int64, protocol.AgentEvent)) {
+	h.callbackMu.Lock()
+	h.onKernelResult = fn
+	h.callbackMu.Unlock()
 }
 
 // SetOnNodeStateChanged registers or replaces the callback invoked when a node connects, disconnects, or updates health/IP.

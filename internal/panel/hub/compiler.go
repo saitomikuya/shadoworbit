@@ -329,6 +329,9 @@ func (h *Hub) SendKernelUpdate(ctx context.Context, nodeID int64, cmd protocol.S
 		return ErrNodeOffline
 	}
 
+	if cmd.UpdateID != "" && !sess.verifiedUpdates.Load() {
+		return errors.New("请先更新 Agent 容器并等待首次上报")
+	}
 	frame, err := protocol.MarshalEnvelope(protocol.MsgTypeServerKernelUpdate, h.nextReqID(), cmd)
 	if err != nil {
 		return err

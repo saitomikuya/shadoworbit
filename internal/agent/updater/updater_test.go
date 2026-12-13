@@ -483,6 +483,15 @@ func (c *testController) ListenAddrs(kernel string) []string {
 	return append([]string(nil), c.listenAddrs[kernel]...)
 }
 
+// Fixture downloads intentionally include shell helpers. Real executable and
+// stats checks are covered by supervisor tests and native Agent integration.
+func (c *testController) CheckUpdateSource(protocol.ServerKernelUpdate) error { return nil }
+func (c *testController) CheckExecutable(string) error                        { return nil }
+func (c *testController) CheckStagedConfig(context.Context, protocol.ServerKernelUpdate, string, string) error {
+	return nil
+}
+func (c *testController) CheckUpdatedKernel(context.Context, string) error { return nil }
+
 func (c *testController) ProbeVersion(ctx context.Context, kernel string, binPath string) (string, error) {
 	flag := "--version"
 	if kernel == protocol.KernelSnellServer {
