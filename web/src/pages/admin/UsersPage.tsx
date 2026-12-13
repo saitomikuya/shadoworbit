@@ -1128,8 +1128,8 @@ export function UsersPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">输出模式</label>
-              <select
+              <label htmlFor="users-adminmode" className="mb-1 block text-xs font-medium">输出模式</label>
+              <select id="users-adminmode"
                 className="input-field"
                 value={adminMode}
                 onChange={(e) => {
@@ -1142,8 +1142,8 @@ export function UsersPage() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Admin Surge 模板</label>
-              <select
+              <label htmlFor="users-admintplid" className="mb-1 block text-xs font-medium">Admin Surge 模板</label>
+              <select id="users-admintplid"
                 className="input-field"
                 value={adminTplId}
                 onChange={(e) => {
@@ -1162,9 +1162,9 @@ export function UsersPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">管理员订阅 Token</label>
+            <label htmlFor="users-adminsubtoken" className="mb-1 block text-xs font-medium">管理员订阅 Token</label>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <input
+              <input id="users-adminsubtoken"
                 type="text"
                 className="input-field font-mono text-xs"
                 value={adminSubToken}
@@ -1432,12 +1432,13 @@ export function UsersPage() {
 
       {/* Create/Edit User Modal */}
       <Modal
+        busy={saving}
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title={editingUser === null ? '添加用户' : `编辑用户 — ${editingUser.username}`}
         footer={
           <>
-            <button type="button" onClick={() => setEditOpen(false)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="user-form" disabled={saving} className="btn-primary">
@@ -1449,8 +1450,8 @@ export function UsersPage() {
         <form id="user-form" onSubmit={handleSaveUser} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">用户名 *</label>
-              <input
+              <label htmlFor="users-username" className="mb-1 block text-xs font-medium">用户名 *</label>
+              <input id="users-username"
                 type="text"
                 className="input-field"
                 value={username}
@@ -1459,8 +1460,8 @@ export function UsersPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">月度流量重置日（0 = 关闭，1–31）</label>
-              <NumericInput
+              <label htmlFor="users-resetday" className="mb-1 block text-xs font-medium">月度流量重置日（0 = 关闭，1–31）</label>
+              <NumericInput id="users-resetday"
                 min={0}
                 max={31}
                 className="input-field"
@@ -1480,7 +1481,7 @@ export function UsersPage() {
 
           <div>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-medium">过期时间（可选）</label>
+              <label htmlFor="users-expiration" className="text-xs font-medium">过期时间（可选）</label>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
@@ -1510,7 +1511,7 @@ export function UsersPage() {
                 )}
               </div>
             </div>
-            <input
+            <input id="users-expiration"
               type="datetime-local"
               className="input-field"
               value={expireInput}
@@ -1543,6 +1544,7 @@ export function UsersPage() {
 
       {/* Node Access Matrix Modal */}
       <Modal
+        busy={matrixSaving}
         open={Boolean(matrixUser)}
         onClose={() => setMatrixUser(null)}
         title={`节点访问权限 — ${matrixUser?.username ?? ''}`}
@@ -1550,7 +1552,7 @@ export function UsersPage() {
         maxWidthClass="max-w-2xl"
         footer={
           <>
-            <button type="button" onClick={() => setMatrixUser(null)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="button" onClick={() => void handleSaveMatrix()} disabled={matrixSaving} className="btn-primary">
@@ -1559,23 +1561,26 @@ export function UsersPage() {
           </>
         }
       >
+        <div data-guard-edits>
         <ClusterNodeAccessPicker
           clusters={authAccessChoices.clusters}
           standaloneNodes={authAccessChoices.standaloneNodes}
           selectedIds={matrixNodeIds}
           onChange={setMatrixNodeIds}
         />
+        </div>
       </Modal>
 
       {/* Reset Keys Modal */}
       <Modal
+        busy={keysBusy}
         open={Boolean(keysUser)}
         onClose={() => setKeysUser(null)}
         title={`密钥凭证与重置 — ${keysUser?.username ?? ''}`}
         maxWidthClass="max-w-lg"
         footer={
           <>
-            <button type="button" onClick={() => setKeysUser(null)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               关闭
             </button>
             <button type="button" onClick={() => void handleResetKeys()} disabled={keysBusy} className="btn-danger">
@@ -1639,8 +1644,8 @@ export function UsersPage() {
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium">客户端类型</label>
-                <select
+                <label htmlFor="users-subtarget" className="mb-1 block text-xs font-medium">客户端类型</label>
+                <select id="users-subtarget"
                   className="input-field"
                   value={subTarget}
                   onChange={(e) => {
@@ -1656,8 +1661,8 @@ export function UsersPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">输出模式</label>
-                <select
+                <label htmlFor="users-submode" className="mb-1 block text-xs font-medium">输出模式</label>
+                <select id="users-submode"
                   className="input-field"
                   value={subMode}
                   disabled={subTarget === 'shadowrocket'}
@@ -1671,8 +1676,8 @@ export function UsersPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">规则模板</label>
-                <select
+                <label htmlFor="users-subtplid" className="mb-1 block text-xs font-medium">规则模板</label>
+                <select id="users-subtplid"
                   className="input-field"
                   value={subTplId}
                   disabled={subTarget === 'shadowrocket'}

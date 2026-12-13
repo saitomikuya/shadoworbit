@@ -66,7 +66,7 @@ export function LoginPage() {
 
         <form onSubmit={handleSubmit} className="card mt-8 space-y-5 p-6 sm:p-8">
           {error && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+            <div id="login-error" role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
               {error}
             </div>
           )}
@@ -79,6 +79,7 @@ export function LoginPage() {
               <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 id="login-password"
+                aria-invalid={!!error} aria-describedby={error ? 'login-error' : undefined}
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 autoFocus

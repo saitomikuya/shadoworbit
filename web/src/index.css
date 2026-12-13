@@ -38,3 +38,66 @@
     @apply sticky top-14 z-10 -mx-3 -mt-3 border-b border-slate-200/80 bg-slate-50/95 px-3 py-3 backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/95 sm:-mx-6 sm:-mt-6 sm:px-6 sm:py-4 lg:-mx-8 lg:-mt-8 lg:px-8;
   }
 }
+
+/* Native top-layer dialogs keep the background inert, including nested confirms. */
+.dialog-surface {
+  position: fixed;
+  inset: 0 0 auto;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  width: 100%;
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  overscroll-behavior: contain;
+}
+.dialog-surface[open] { display: flex; align-items: center; justify-content: center; }
+.dialog-surface::backdrop { background: rgb(2 6 23 / 64%); backdrop-filter: blur(3px); }
+.dialog-surface.side-drawer { padding: 0; justify-content: flex-start; }
+.dialog-panel { max-height: min(92dvh,100%); min-width: 0; overflow-wrap: anywhere; }
+.dialog-panel > :first-child, .dialog-panel > footer { flex-shrink: 0; }
+.dialog-panel [data-dialog-content] { overscroll-behavior: contain; scroll-padding: 16px; }
+.dialog-panel footer button { max-width: 100%; white-space: normal; }
+@media (max-height: 480px) {
+  .dialog-panel { overflow-y: auto; }
+  .dialog-panel [data-dialog-content] { flex: none; overflow-y: visible; }
+}
+@media (max-width: 639px) {
+  .dialog-panel { max-height: 100%; }
+  .input-field { font-size: 1rem; }
+  :is(.btn-primary, .btn-secondary, .btn-danger, .input-field, button[aria-label], nav a) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .dialog-panel footer { gap: 6px; padding: 10px 12px; }
+  .dialog-panel footer button { padding-inline: 12px; }
+  label:has(> input:is([type="radio"],[type="checkbox"])) { min-height: 40px; }
+}
+:where(button, input, a, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 3px solid #4338ca;
+  outline-offset: 2px;
+}
+.dark :where(button, input, a, textarea, select, summary, [tabindex]):focus-visible {
+  outline-color: #a5b4fc;
+}
+:is(.btn-secondary, .btn-primary, .btn-danger, .input-field):focus-visible { outline: 3px solid #4338ca; outline-offset: 2px; }
+.dark :is(.btn-secondary, .btn-primary, .btn-danger, .input-field):focus-visible { outline-color: #a5b4fc; }
+
+/* Preserve readable text across white, tinted and raised dark surfaces. */
+html:not(.dark) :is(.text-slate-400, .text-slate-500) { color: #526179; }
+html:not(.dark) :is(.text-emerald-500, .text-emerald-600) { color: #047150; }
+html:not(.dark) :is(.text-amber-500, .text-amber-600) { color: #92400e; }
+html:not(.dark) :is(.text-rose-500, .text-rose-600) { color: #be123c; }
+html:not(.dark) :is(.text-indigo-500, .text-indigo-600) { color: #4338ca; }
+.dark :is(.dark\:text-slate-500, .dark\:text-slate-600, .dark\:text-slate-400) { color: #b3c0d6; }
+.dark .dark\:text-indigo-400 { color: #b5beff; }
+.dark .btn-primary { background-color: #4f46e5; }
+.dark .btn-primary:hover { background-color: #4338ca; }
+.input-field::placeholder { color: #5a6981; opacity: 1; }
+.dark .input-field::placeholder { color: #b3c0d6; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}

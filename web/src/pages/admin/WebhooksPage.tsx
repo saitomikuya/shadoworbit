@@ -386,13 +386,14 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
       )}
 
       <Modal
+        busy={saving}
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingId === null ? '新增通知通道' : '编辑通知通道'}
         maxWidthClass="max-w-2xl"
         footer={
           <>
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="webhook-form" disabled={saving} className="btn-primary">
@@ -404,8 +405,8 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
         <form id="webhook-form" onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">通道名称 *</label>
-              <input
+              <label htmlFor="webhooks-name" className="mb-1 block text-xs font-medium">通道名称 *</label>
+              <input id="webhooks-name"
                 type="text"
                 className="input-field"
                 value={name}
@@ -415,8 +416,8 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">推送平台 (Provider) *</label>
-              <select
+              <label htmlFor="webhooks-provider" className="mb-1 block text-xs font-medium">推送平台 (Provider) *</label>
+              <select id="webhooks-provider"
                 className="input-field"
                 value={provider}
                 onChange={(e) => setProvider(e.target.value as WebhookProvider)}
@@ -431,8 +432,8 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium">Webhook 地址 *</label>
-            <input
+            <label htmlFor="webhooks-url" className="mb-1 block text-xs font-medium">Webhook 地址 *</label>
+            <input id="webhooks-url"
               type="url"
               className="input-field font-mono text-xs"
               value={url}
@@ -453,8 +454,8 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
 
           {(provider === 'feishu' || provider === 'dingtalk') && (
             <div>
-              <label className="mb-1 block text-xs font-medium">签名密钥（可选）</label>
-              <input
+              <label htmlFor="webhooks-secret" className="mb-1 block text-xs font-medium">签名密钥（可选）</label>
+              <input id="webhooks-secret"
                 type="text"
                 className="input-field font-mono text-xs"
                 value={secret}
@@ -466,8 +467,8 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
 
           {provider === 'serverchan' && (
             <div>
-              <label className="mb-1 block text-xs font-medium">附加参数 / 标签（可选）</label>
-              <input
+              <label htmlFor="webhooks-secret-2" className="mb-1 block text-xs font-medium">附加参数 / 标签（可选）</label>
+              <input id="webhooks-secret-2"
                 type="text"
                 className="input-field font-mono text-xs"
                 value={secret}
@@ -502,7 +503,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                           type="text"
                           className="input-field font-mono text-xs"
                           placeholder="Header 名称（如 Authorization）"
-                          value={row.key}
+                          aria-label={'请求头名称 ' + (i + 1)} value={row.key}
                           onChange={(e) =>
                             setCustomHeaders((prev) =>
                               prev.map((r, idx) => (idx === i ? { ...r, key: e.target.value } : r))
@@ -513,7 +514,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                           type="text"
                           className="input-field font-mono text-xs"
                           placeholder="值"
-                          value={row.value}
+                          aria-label={'请求头值 ' + (i + 1)} value={row.value}
                           onChange={(e) =>
                             setCustomHeaders((prev) =>
                               prev.map((r, idx) => (idx === i ? { ...r, value: e.target.value } : r))
@@ -536,10 +537,10 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor="webhooks-customtemplate" className="mb-1 block text-xs font-medium">
                   自定义 JSON 请求体模板（Go <code>text/template</code> 语法，输出须为合法 JSON）
                 </label>
-                <textarea
+                <textarea id="webhooks-customtemplate"
                   rows={4}
                   className="input-field font-mono text-xs"
                   value={customTemplate}

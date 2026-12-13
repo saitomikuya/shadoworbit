@@ -775,6 +775,7 @@ export function LBGroupsPage() {
 
       {/* Create / Edit Group Modal */}
       <Modal
+        busy={saving}
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title={editingId === null ? '新建负载均衡分组' : `编辑负载均衡分组 #${editingId}`}
@@ -782,7 +783,7 @@ export function LBGroupsPage() {
         maxWidthClass="max-w-3xl"
         footer={
           <>
-            <button type="button" onClick={() => setEditOpen(false)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="lb-group-form" disabled={saving} className="btn-primary">
@@ -828,8 +829,8 @@ export function LBGroupsPage() {
           {activeTab === 'basic' && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium">分组名称（订阅显示名）*</label>
-                <input
+                <label htmlFor="lbgroups-name" className="mb-1 block text-xs font-medium">分组名称（订阅显示名）*</label>
+                <input id="lbgroups-name"
                   type="text"
                   className="input-field"
                   value={form.name}
@@ -839,8 +840,8 @@ export function LBGroupsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">地区标签</label>
-                <input
+                <label htmlFor="lbgroups-region_tag" className="mb-1 block text-xs font-medium">地区标签</label>
+                <input id="lbgroups-region_tag"
                   type="text"
                   className="input-field"
                   value={form.region_tag}
@@ -850,7 +851,7 @@ export function LBGroupsPage() {
               </div>
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-medium">华为云公网 Zone</label>
+                  <label htmlFor="group-zone" className="text-xs font-medium">华为云公网 Zone</label>
                   <button
                     type="button"
                     onClick={() => void loadZones()}
@@ -859,7 +860,7 @@ export function LBGroupsPage() {
                     {zonesLoading ? '拉取中...' : '刷新 Zone'}
                   </button>
                 </div>
-                <select
+                <select id="group-zone"
                   className="input-field"
                   value={form.dns_zone_id}
                   onChange={(e) => handleZoneChange(e.target.value)}
@@ -878,8 +879,8 @@ export function LBGroupsPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">子域名前缀（自动拼接）</label>
-                <input
+                <label htmlFor="lbgroups-subdomainprefix" className="mb-1 block text-xs font-medium">子域名前缀（自动拼接）</label>
+                <input id="lbgroups-subdomainprefix"
                   type="text"
                   className="input-field font-mono text-xs"
                   value={subdomainPrefix}
@@ -889,8 +890,8 @@ export function LBGroupsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">绑定完整域名 (FQDN) *</label>
-                <input
+                <label htmlFor="lbgroups-dns_domain" className="mb-1 block text-xs font-medium">绑定完整域名 (FQDN) *</label>
+                <input id="lbgroups-dns_domain"
                   type="text"
                   className="input-field font-mono text-xs"
                   value={form.dns_domain}
@@ -901,8 +902,8 @@ export function LBGroupsPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">DNS TTL（秒）</label>
-                  <NumericInput
+                  <label htmlFor="lbgroups-dns_ttl" className="mb-1 block text-xs font-medium">DNS TTL（秒）</label>
+                  <NumericInput id="lbgroups-dns_ttl"
                     min={1}
                     max={86400}
                     className="input-field"
@@ -912,8 +913,8 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">订阅排序值</label>
-                  <NumericInput
+                  <label htmlFor="lbgroups-sort_order" className="mb-1 block text-xs font-medium">订阅排序值</label>
+                  <NumericInput id="lbgroups-sort_order"
                     className="input-field"
                     value={form.sort_order}
                     onChange={(v) => setForm({ ...form, sort_order: v })}
@@ -936,8 +937,8 @@ export function LBGroupsPage() {
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">负载均衡策略</label>
-                  <select
+                  <label htmlFor="lbgroups-strategy" className="mb-1 block text-xs font-medium">负载均衡策略</label>
+                  <select id="lbgroups-strategy"
                     className="input-field"
                     value={form.strategy}
                     onChange={(e) => setForm({ ...form, strategy: e.target.value as LBStrategy })}
@@ -950,8 +951,8 @@ export function LBGroupsPage() {
 
                 {form.strategy === 'remaining_balance' && (
                   <div>
-                    <label className="mb-1 block text-xs font-medium">切换冷却时间（分钟）</label>
-                    <NumericInput
+                    <label htmlFor="lbgroups-switch_cooldown_minutes" className="mb-1 block text-xs font-medium">切换冷却时间（分钟）</label>
+                    <NumericInput id="lbgroups-switch_cooldown_minutes"
                       min={0}
                       className="input-field"
                       value={form.switch_cooldown_minutes}
@@ -962,8 +963,8 @@ export function LBGroupsPage() {
 
                 {form.strategy === 'failover' && (
                   <div>
-                    <label className="mb-1 block text-xs font-medium">主节点流量切换阈值（%）</label>
-                    <NumericInput
+                    <label htmlFor="lbgroups-failover_threshold_percent" className="mb-1 block text-xs font-medium">主节点流量切换阈值（%）</label>
+                    <NumericInput id="lbgroups-failover_threshold_percent"
                       min={1}
                       max={100}
                       className="input-field"
@@ -995,7 +996,7 @@ export function LBGroupsPage() {
                   <div className="flex items-center gap-2">
                     <select
                       className="input-field py-1 text-xs"
-                      value={templateNodeId}
+                      aria-label="从已有节点导入协议配置" value={templateNodeId}
                       onChange={(e) => setTemplateNodeId(e.target.value)}
                     >
                       <option value="">-- 从已有节点导入协议配置 --</option>
@@ -1111,8 +1112,8 @@ export function LBGroupsPage() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Snell 版本</label>
-                  <select
+                  <label htmlFor="lbgroups-version" className="mb-1 block text-xs font-medium">Snell 版本</label>
+                  <select id="lbgroups-version"
                     className="input-field"
                     value={form.snell_config.version}
                     onChange={(e) =>
@@ -1127,8 +1128,8 @@ export function LBGroupsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">公网 ShadowTLS 监听端口</label>
-                  <NumericInput
+                  <label htmlFor="lbgroups-public_port" className="mb-1 block text-xs font-medium">公网 ShadowTLS 监听端口</label>
+                  <NumericInput id="lbgroups-public_port"
                     min={1}
                     max={65535}
                     className="input-field"
@@ -1142,9 +1143,9 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Snell PSK</label>
+                  <label htmlFor="lbgroups-psk" className="mb-1 block text-xs font-medium">Snell PSK</label>
                   <div className="flex gap-2">
-                    <input
+                    <input id="lbgroups-psk"
                       type="text"
                       className="input-field font-mono text-xs"
                       value={form.snell_config.psk}
@@ -1170,9 +1171,9 @@ export function LBGroupsPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
+                  <label htmlFor="lbgroups-stls_password" className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
                   <div className="flex gap-2">
-                    <input
+                    <input id="lbgroups-stls_password"
                       type="text"
                       className="input-field font-mono text-xs"
                       value={form.snell_config.stls_password}
@@ -1198,8 +1199,8 @@ export function LBGroupsPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
-                  <input
+                  <label htmlFor="lbgroups-stls_sni" className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
+                  <input id="lbgroups-stls_sni"
                     type="text"
                     className="input-field font-mono text-xs"
                     value={form.snell_config.stls_sni}
@@ -1212,8 +1213,8 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">Snell Obfs</label>
-                  <select
+                  <label htmlFor="lbgroups-obfs" className="mb-1 block text-xs font-medium">Snell Obfs</label>
+                  <select id="lbgroups-obfs"
                     className="input-field"
                     value={form.snell_config.obfs}
                     onChange={(e) =>
@@ -1229,8 +1230,8 @@ export function LBGroupsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
-                  <select
+                  <label htmlFor="lbgroups-dns_ip_preference" className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
+                  <select id="lbgroups-dns_ip_preference"
                     className="input-field"
                     value={form.snell_config.dns_ip_preference || 'prefer-ipv4'}
                     onChange={(e) =>
@@ -1287,8 +1288,8 @@ export function LBGroupsPage() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">TCP 公网端口 (ShadowTLS)</label>
-                  <NumericInput
+                  <label htmlFor="lbgroups-tcp_port" className="mb-1 block text-xs font-medium">TCP 公网端口 (ShadowTLS)</label>
+                  <NumericInput id="lbgroups-tcp_port"
                     min={1}
                     max={65535}
                     className="input-field"
@@ -1302,8 +1303,8 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">UDP 端口（0 则复用 TCP 端口）</label>
-                  <NumericInput
+                  <label htmlFor="lbgroups-udp_port" className="mb-1 block text-xs font-medium">UDP 端口（0 则复用 TCP 端口）</label>
+                  <NumericInput id="lbgroups-udp_port"
                     min={0}
                     max={65535}
                     className="input-field"
@@ -1317,8 +1318,8 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">SS2022 加密套件</label>
-                  <select
+                  <label htmlFor="lbgroups-cipher" className="mb-1 block text-xs font-medium">SS2022 加密套件</label>
+                  <select id="lbgroups-cipher"
                     className="input-field"
                     value={form.ss_config.cipher}
                     onChange={(e) =>
@@ -1333,8 +1334,8 @@ export function LBGroupsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
-                  <input
+                  <label htmlFor="lbgroups-stls_sni-2" className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
+                  <input id="lbgroups-stls_sni-2"
                     type="text"
                     className="input-field font-mono text-xs"
                     value={form.ss_config.stls_sni}
@@ -1347,9 +1348,9 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium">Server iPSK (Base64)</label>
+                  <label htmlFor="lbgroups-ipsk" className="mb-1 block text-xs font-medium">Server iPSK (Base64)</label>
                   <div className="flex gap-2">
-                    <input
+                    <input id="lbgroups-ipsk"
                       type="text"
                       className="input-field font-mono text-xs"
                       value={form.ss_config.ipsk}
@@ -1422,8 +1423,8 @@ export function LBGroupsPage() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
-                  <input
+                  <label htmlFor="lbgroups-dns_unlock_server" className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
+                  <input id="lbgroups-dns_unlock_server"
                     type="text"
                     className="input-field font-mono text-xs"
                     value={form.dns_unlock_server}
@@ -1432,8 +1433,8 @@ export function LBGroupsPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
-                  <select
+                  <label htmlFor="lbgroups-dns_rule_group_idnull" className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
+                  <select id="lbgroups-dns_rule_group_idnull"
                     className="input-field"
                     value={form.dns_rule_group_id === null ? '' : String(form.dns_rule_group_id)}
                     onChange={(e) =>
@@ -1454,15 +1455,15 @@ export function LBGroupsPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">集群共享额外解锁规则（每行一条）</label>
-                <textarea
+                <label htmlFor="lbgroups-extrarulestext" className="mb-1 block text-xs font-medium">集群共享额外解锁规则（每行一条）</label>
+                <textarea aria-describedby="lbgroups-extrarulestext-hint" id="lbgroups-extrarulestext"
                   rows={5}
                   className="input-field font-mono text-xs"
                   value={extraRulesText}
                   onChange={(e) => setExtraRulesText(e.target.value)}
                   placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p id="lbgroups-extrarulestext-hint" className="mt-1 text-[11px] text-slate-500">
                   支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
                   <code>*.abc.com</code>（仅子域）。
                 </p>

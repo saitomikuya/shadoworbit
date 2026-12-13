@@ -27,6 +27,7 @@ export function ConfirmDialog({
   return (
     <Modal
       open={open}
+      busy={busy}
       onClose={busy ? () => {} : onClose}
       title={title}
       maxWidthClass="max-w-md"

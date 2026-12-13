@@ -261,8 +261,8 @@ export function SettingsPage() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium">API Endpoint 预设</label>
-                <select
+                <label htmlFor="settings-endpoint-preset" className="mb-1 block text-xs font-medium">API Endpoint 预设</label>
+                <select id="settings-endpoint-preset"
                   className="input-field"
                   value={
                     HUAWEICLOUD_ENDPOINT_PRESETS.some((p) => p.value === hwEndpoint)
@@ -283,8 +283,8 @@ export function SettingsPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">Endpoint URL</label>
-                <input
+                <label htmlFor="settings-hwendpoint" className="mb-1 block text-xs font-medium">Endpoint URL</label>
+                <input id="settings-hwendpoint"
                   type="url"
                   className="input-field font-mono text-xs"
                   value={hwEndpoint}
@@ -294,8 +294,8 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">Access Key (AK)</label>
-                <input
+                <label htmlFor="settings-hwak" className="mb-1 block text-xs font-medium">Access Key (AK)</label>
+                <input id="settings-hwak"
                   type="text"
                   className="input-field font-mono text-xs"
                   value={hwAK}
@@ -305,14 +305,14 @@ export function SettingsPage() {
               </div>
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-medium">Secret Key (SK)</label>
+                  <label htmlFor="settings-hwsk" className="text-xs font-medium">Secret Key (SK)</label>
                   {form?.huaweicloud_dns_sk_configured && (
                     <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
                       已配置 ({form.huaweicloud_dns_sk_masked})
                     </span>
                   )}
                 </div>
-                <input
+                <input id="settings-hwsk"
                   type="password"
                   className="input-field font-mono text-xs"
                   value={hwSK}
@@ -426,8 +426,8 @@ export function SettingsPage() {
             <p className="text-xs text-slate-600 dark:text-slate-300">站点标题、公告、节点名称和地区标签对访客公开，请勿填写地址、密码或私人备注。更换令牌并保存后，原管理员订阅地址会失效。</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium">站点标题</label>
-                <input
+                <label htmlFor="settings-site_title" className="mb-1 block text-xs font-medium">站点标题</label>
+                <input id="settings-site_title"
                   type="text"
                   className="input-field"
                   value={form.site_title}
@@ -435,9 +435,9 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">更换管理员订阅令牌</label>
+                <label htmlFor="settings-admin_sub_token" className="mb-1 block text-xs font-medium">更换管理员订阅令牌</label>
                 <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
+                  <input id="settings-admin_sub_token"
                     type="text"
                     className="input-field font-mono text-xs"
                     value={form.admin_sub_token ?? ''}
@@ -458,8 +458,8 @@ export function SettingsPage() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium">公开公告栏</label>
-              <textarea
+              <label htmlFor="settings-announcement" className="mb-1 block text-xs font-medium">公开公告栏</label>
+              <textarea id="settings-announcement"
                 rows={3}
                 className="input-field"
                 value={form.announcement}
@@ -486,8 +486,8 @@ export function SettingsPage() {
             </h2>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium">告警冷却间隔（分钟，≥ 0）</label>
-                <NumericInput
+                <label htmlFor="settings-alert_cooldown_minutes" className="mb-1 block text-xs font-medium">告警冷却间隔（分钟，≥ 0）</label>
+                <NumericInput id="settings-alert_cooldown_minutes"
                   min={0}
                   className="input-field"
                   value={form.alert_cooldown_minutes}
@@ -496,10 +496,10 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor="settings-warning_threshold_percent" className="mb-1 block text-xs font-medium">
                   流量预警阈值（%，0–100）
                 </label>
-                <NumericInput
+                <NumericInput id="settings-warning_threshold_percent"
                   min={0}
                   max={100}
                   className="input-field"
@@ -509,17 +509,17 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor="settings-offline_timeout_seconds" className="mb-1 block text-xs font-medium">
                   节点离线判定超时（秒，≥ 1）
                 </label>
-                <NumericInput
+                <NumericInput aria-describedby="settings-offline_timeout_seconds-hint" id="settings-offline_timeout_seconds"
                   min={1}
                   className="input-field"
                   value={form.offline_timeout_seconds}
                   onChange={(v) => setForm({ ...form, offline_timeout_seconds: v })}
                   required
                 />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <p id="settings-offline_timeout_seconds-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   心跳超时后标记离线；持续离线超过 10 分钟后推送告警
                 </p>
               </div>
@@ -559,8 +559,8 @@ export function SettingsPage() {
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium">默认上游 DNS</label>
-                <input
+                <label htmlFor="settings-default_upstream_dns" className="mb-1 block text-xs font-medium">默认上游 DNS</label>
+                <input id="settings-default_upstream_dns"
                   type="text"
                   className="input-field font-mono text-xs"
                   value={form.default_upstream_dns}
@@ -570,10 +570,10 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor="settings-default_local_dns_port" className="mb-1 block text-xs font-medium">
                   默认本地 DNS 回环监听端口（1–65535）
                 </label>
-                <NumericInput
+                <NumericInput aria-describedby="settings-default_local_dns_port-hint" id="settings-default_local_dns_port"
                   min={1}
                   max={65535}
                   className="input-field"
@@ -581,7 +581,7 @@ export function SettingsPage() {
                   onChange={(v) => setForm({ ...form, default_local_dns_port: v })}
                   required
                 />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <p id="settings-default_local_dns_port-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   默认 15353。SS2022 可使用任意端口；若需 Snell 也走本地解锁分流器，需设为{' '}
                   <code>53</code>（并确保宿主机 53 端口未被占用）。
                 </p>
@@ -600,8 +600,8 @@ export function SettingsPage() {
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium">节点端 Docker 镜像</label>
-                <input
+                <label htmlFor="settings-agent_docker_image" className="mb-1 block text-xs font-medium">节点端 Docker 镜像</label>
+                <input aria-describedby="settings-agent_docker_image-hint" id="settings-agent_docker_image"
                   type="text"
                   className="input-field font-mono text-xs"
                   value={form.agent_docker_image}
@@ -609,15 +609,15 @@ export function SettingsPage() {
                   placeholder="saitomikuya/shadoworbit-agent:latest"
                   required
                 />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <p id="settings-agent_docker_image-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   默认：<code>saitomikuya/shadoworbit-agent:latest</code>
                 </p>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor="settings-traffic_log_max_entries" className="mb-1 block text-xs font-medium">
                   流量日志保存上限（条，100–1,000,000）
                 </label>
-                <NumericInput
+                <NumericInput aria-describedby="settings-traffic_log_max_entries-hint" id="settings-traffic_log_max_entries"
                   min={100}
                   max={1000000}
                   className="input-field font-mono"
@@ -625,22 +625,22 @@ export function SettingsPage() {
                   onChange={(v) => setForm({ ...form, traffic_log_max_entries: v })}
                   required
                 />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <p id="settings-traffic_log_max_entries-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   按分钟粒度记录节点用户流量消耗，超出上限时自动删除最早记录（默认 10000 条）。
                 </p>
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium">
+                <label htmlFor="settings-github_proxy" className="mb-1 block text-xs font-medium">
                   GitHub 内核下载加速前缀（可选）
                 </label>
-                <input
+                <input aria-describedby="settings-github_proxy-hint" id="settings-github_proxy"
                   type="text"
                   className="input-field font-mono text-xs"
                   value={form.github_proxy || ''}
                   onChange={(e) => setForm({ ...form, github_proxy: e.target.value })}
                   placeholder="例如：https://ghfast.top/ （留空则直接连接 GitHub）"
                 />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <p id="settings-github_proxy-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   节点进行内核 OTA 更新时优先使用该前缀加速下载 GitHub Release，若加速下载或校验失败将自动回退直连并重试。
                 </p>
               </div>

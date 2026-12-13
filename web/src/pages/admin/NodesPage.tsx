@@ -961,8 +961,8 @@ export function NodesPage() {
         </label>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">Snell 协议版本</label>
-        <select
+        <label htmlFor="nodes-version" className="mb-1 block text-xs font-medium">Snell 协议版本</label>
+        <select id="nodes-version"
           className="input-field"
           value={cfg.version || 'v5'}
           onChange={(e) => onChange({ ...cfg, version: e.target.value as SnellVersion })}
@@ -972,8 +972,8 @@ export function NodesPage() {
         </select>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">混淆模式 (Obfs)</label>
-        <select
+        <label htmlFor="nodes-obfs" className="mb-1 block text-xs font-medium">混淆模式 (Obfs)</label>
+        <select id="nodes-obfs"
           className="input-field"
           value={cfg.obfs || 'off'}
           onChange={(e) => onChange({ ...cfg, obfs: e.target.value as SnellObfs })}
@@ -984,8 +984,8 @@ export function NodesPage() {
         </select>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">公网监听端口（ShadowTLS 入口）</label>
-        <NumericInput
+        <label htmlFor="nodes-public_port" className="mb-1 block text-xs font-medium">公网监听端口（ShadowTLS 入口）</label>
+        <NumericInput id="nodes-public_port"
           min={0}
           max={65535}
           className="input-field"
@@ -995,7 +995,7 @@ export function NodesPage() {
       </div>
       {opts.showInnerPort && (
         <div>
-          <label className="mb-1 flex items-center gap-1.5 text-xs font-medium">
+          <label htmlFor="nodes-inner_port" className="mb-1 flex items-center gap-1.5 text-xs font-medium">
             <span>内部监听端口（Snell 回环端口）</span>
             {opts.showClusterScopeHint && (
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -1003,7 +1003,7 @@ export function NodesPage() {
               </span>
             )}
           </label>
-          <NumericInput
+          <NumericInput id="nodes-inner_port"
             min={0}
             max={65535}
             className="input-field"
@@ -1013,9 +1013,9 @@ export function NodesPage() {
         </div>
       )}
       <div>
-        <label className="mb-1 block text-xs font-medium">Snell PSK 密钥</label>
+        <label htmlFor="nodes-psk" className="mb-1 block text-xs font-medium">Snell PSK 密钥</label>
         <div className="flex gap-2">
-          <input
+          <input id="nodes-psk"
             type="text"
             className="input-field font-mono text-xs"
             value={cfg.psk}
@@ -1032,9 +1032,9 @@ export function NodesPage() {
         </div>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
+        <label htmlFor="nodes-stls_password" className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
         <div className="flex gap-2">
-          <input
+          <input id="nodes-stls_password"
             type="text"
             className="input-field font-mono text-xs"
             value={cfg.stls_password}
@@ -1051,8 +1051,8 @@ export function NodesPage() {
         </div>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
-        <input
+        <label htmlFor="nodes-stls_sni" className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
+        <input id="nodes-stls_sni"
           type="text"
           className="input-field"
           value={cfg.stls_sni}
@@ -1061,8 +1061,8 @@ export function NodesPage() {
         />
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
-        <select
+        <label htmlFor="nodes-dns_ip_preference" className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
+        <select id="nodes-dns_ip_preference"
           className="input-field"
           value={cfg.dns_ip_preference || 'prefer-ipv4'}
           onChange={(e) => onChange({ ...cfg, dns_ip_preference: e.target.value as DNSIPPreference })}
@@ -1101,8 +1101,8 @@ export function NodesPage() {
         </label>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">TCP 端口（ShadowTLS v3 监听）</label>
-        <NumericInput
+        <label htmlFor="nodes-tcp_port" className="mb-1 block text-xs font-medium">TCP 端口（ShadowTLS v3 监听）</label>
+        <NumericInput id="nodes-tcp_port"
           min={0}
           max={65535}
           className="input-field"
@@ -1111,8 +1111,8 @@ export function NodesPage() {
         />
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">UDP 端口（原生 SS2022 UDP）</label>
-        <NumericInput
+        <label htmlFor="nodes-udp_port" className="mb-1 block text-xs font-medium">UDP 端口（原生 SS2022 UDP）</label>
+        <NumericInput id="nodes-udp_port"
           min={0}
           max={65535}
           className="input-field"
@@ -1121,8 +1121,8 @@ export function NodesPage() {
         />
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">加密方式</label>
-        <select
+        <label htmlFor="nodes-cipher" className="mb-1 block text-xs font-medium">加密方式</label>
+        <select id="nodes-cipher"
           className="input-field"
           value={cfg.cipher || '2022-blake3-aes-128-gcm'}
           onChange={(e) => {
@@ -1136,8 +1136,8 @@ export function NodesPage() {
         </select>
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
-        <input
+        <label htmlFor="nodes-stls_sni-2" className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
+        <input id="nodes-stls_sni-2"
           type="text"
           className="input-field"
           value={cfg.stls_sni}
@@ -1146,9 +1146,9 @@ export function NodesPage() {
         />
       </div>
       <div className="sm:col-span-2">
-        <label className="mb-1 block text-xs font-medium">服务端 iPSK (Base64)</label>
+        <label htmlFor="nodes-ipsk" className="mb-1 block text-xs font-medium">服务端 iPSK (Base64)</label>
         <div className="flex gap-2">
-          <input
+          <input id="nodes-ipsk"
             type="text"
             className="input-field font-mono text-xs"
             value={cfg.ipsk}
@@ -1214,8 +1214,8 @@ export function NodesPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
-          <input
+          <label htmlFor="nodes-server" className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
+          <input id="nodes-server"
             type="text"
             className="input-field font-mono text-xs"
             value={vals.server}
@@ -1224,8 +1224,8 @@ export function NodesPage() {
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
-          <select
+          <label htmlFor="nodes-rulegroupidnull" className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
+          <select id="nodes-rulegroupidnull"
             className="input-field"
             value={vals.ruleGroupId === null ? '' : String(vals.ruleGroupId)}
             onChange={(e) =>
@@ -1243,17 +1243,17 @@ export function NodesPage() {
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium">
+        <label htmlFor="nodes-extrarulestext" className="mb-1 block text-xs font-medium">
           {vals.isCluster ? '集群共享额外解锁规则（每行一条）' : '节点专属额外解锁规则（每行一条）'}
         </label>
-        <textarea
+        <textarea aria-describedby="nodes-extrarulestext-hint" id="nodes-extrarulestext"
           rows={5}
           className="input-field font-mono text-xs"
           value={vals.extraRulesText}
           onChange={(e) => vals.onExtraRulesChange(e.target.value)}
           placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
         />
-        <p className="mt-1 text-[11px] text-slate-500">
+        <p id="nodes-extrarulestext-hint" className="mt-1 text-[11px] text-slate-500">
           支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
           <code>*.abc.com</code>（仅子域）。
         </p>
@@ -1303,7 +1303,7 @@ export function NodesPage() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索节点名、IP 或入口域名..."
+                  aria-label="搜索节点" placeholder="搜索节点名、IP 或入口域名..."
                   className="input-field py-1.5 pl-8 text-xs"
                 />
               </div>
@@ -1924,6 +1924,7 @@ export function NodesPage() {
 
       {/* Create / Edit Modal */}
       <Modal
+        busy={saving}
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title={editingId === null ? '添加节点' : `编辑节点 #${editingId}`}
@@ -1935,7 +1936,7 @@ export function NodesPage() {
         maxWidthClass="max-w-3xl"
         footer={
           <>
-            <button type="button" onClick={() => setEditOpen(false)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="node-upsert-form" disabled={saving} className="btn-primary">
@@ -2018,8 +2019,8 @@ export function NodesPage() {
               )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">节点名称 *</label>
-                  <input
+                  <label htmlFor="nodes-name" className="mb-1 block text-xs font-medium">节点名称 *</label>
+                  <input id="nodes-name"
                     type="text"
                     className="input-field"
                     value={form.name}
@@ -2029,8 +2030,8 @@ export function NodesPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">地区标签 (Region Tag)</label>
-                  <input
+                  <label htmlFor="nodes-region_tag" className="mb-1 block text-xs font-medium">地区标签 (Region Tag)</label>
+                  <input id="nodes-region_tag"
                     type="text"
                     className="input-field"
                     value={form.region_tag}
@@ -2058,8 +2059,8 @@ export function NodesPage() {
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">自定义入口域名/IP（CDN / 中转）</label>
-                  <input
+                  <label htmlFor="nodes-custom_entry_host" className="mb-1 block text-xs font-medium">自定义入口域名/IP（CDN / 中转）</label>
+                  <input id="nodes-custom_entry_host"
                     type="text"
                     className="input-field"
                     value={form.custom_entry_host}
@@ -2073,8 +2074,8 @@ export function NodesPage() {
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">自定义入口端口（0 = 使用内核端口）</label>
-                  <NumericInput
+                  <label htmlFor="nodes-custom_entry_port" className="mb-1 block text-xs font-medium">自定义入口端口（0 = 使用内核端口）</label>
+                  <NumericInput id="nodes-custom_entry_port"
                     min={0}
                     max={65535}
                     className="input-field"
@@ -2083,8 +2084,8 @@ export function NodesPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">公网 IPv4 覆盖</label>
-                  <input
+                  <label htmlFor="nodes-public_ip" className="mb-1 block text-xs font-medium">公网 IPv4 覆盖</label>
+                  <input id="nodes-public_ip"
                     type="text"
                     className="input-field font-mono text-xs"
                     value={form.public_ip || ''}
@@ -2093,8 +2094,8 @@ export function NodesPage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">公网 IPv6 覆盖</label>
-                  <input
+                  <label htmlFor="nodes-public_ipv6" className="mb-1 block text-xs font-medium">公网 IPv6 覆盖</label>
+                  <input id="nodes-public_ipv6"
                     type="text"
                     className="input-field font-mono text-xs"
                     value={form.public_ipv6 || ''}
@@ -2147,7 +2148,7 @@ export function NodesPage() {
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <div className="mb-1 flex items-center justify-between">
-                            <label className="text-xs font-medium">华为云公网 Zone *</label>
+                            <label htmlFor="nodes-ddns-zone" className="text-xs font-medium">华为云公网 Zone *</label>
                             <button
                               type="button"
                               onClick={() => void loadZones()}
@@ -2156,7 +2157,7 @@ export function NodesPage() {
                               {zonesLoading ? '拉取中...' : '刷新 Zone'}
                             </button>
                           </div>
-                          <select
+                          <select id="nodes-ddns-zone"
                             className="input-field"
                             value={form.ddns_zone_id}
                             onChange={(e) => handleDDNSZoneChange(e.target.value)}
@@ -2175,8 +2176,8 @@ export function NodesPage() {
                           </select>
                         </div>
                         <div>
-                          <label className="mb-1 block text-xs font-medium">子域名前缀（自动拼接）</label>
-                          <input
+                          <label htmlFor="nodes-ddnssubdomainprefix" className="mb-1 block text-xs font-medium">子域名前缀（自动拼接）</label>
+                          <input id="nodes-ddnssubdomainprefix"
                             type="text"
                             className="input-field font-mono text-xs"
                             value={ddnsSubdomainPrefix}
@@ -2186,8 +2187,8 @@ export function NodesPage() {
                           />
                         </div>
                         <div>
-                          <label className="mb-1 block text-xs font-medium">绑定完整域名 (FQDN) *</label>
-                          <input
+                          <label htmlFor="nodes-ddns_domain" className="mb-1 block text-xs font-medium">绑定完整域名 (FQDN) *</label>
+                          <input id="nodes-ddns_domain"
                             type="text"
                             className="input-field font-mono text-xs"
                             value={form.ddns_domain}
@@ -2197,8 +2198,8 @@ export function NodesPage() {
                         </div>
                         <div className="grid grid-cols-2 gap-3">
                           <div>
-                            <label className="mb-1 block text-xs font-medium">解析记录类型</label>
-                            <select
+                            <label htmlFor="nodes-ddns_record_type" className="mb-1 block text-xs font-medium">解析记录类型</label>
+                            <select id="nodes-ddns_record_type"
                               className="input-field"
                               value={form.ddns_record_type}
                               onChange={(e) =>
@@ -2211,8 +2212,8 @@ export function NodesPage() {
                             </select>
                           </div>
                           <div>
-                            <label className="mb-1 block text-xs font-medium">DNS TTL（秒）</label>
-                            <NumericInput
+                            <label htmlFor="nodes-ddns_ttl" className="mb-1 block text-xs font-medium">DNS TTL（秒）</label>
+                            <NumericInput id="nodes-ddns_ttl"
                               min={1}
                               max={86400}
                               className="input-field"
@@ -2254,8 +2255,8 @@ export function NodesPage() {
                       onChange={(v) => setForm({ ...form, traffic_limit_bytes: v })}
                     />
                     <div>
-                      <label className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
-                      <NumericInput
+                      <label htmlFor="nodes-billing_reset_day" className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
+                      <NumericInput id="nodes-billing_reset_day"
                         min={1}
                         max={31}
                         className="input-field"
@@ -2267,8 +2268,8 @@ export function NodesPage() {
                   </>
                 )}
                 <div>
-                  <label className="mb-1 block text-xs font-medium">排序权重</label>
-                  <NumericInput
+                  <label htmlFor="nodes-sort_order" className="mb-1 block text-xs font-medium">排序权重</label>
+                  <NumericInput id="nodes-sort_order"
                     className="input-field"
                     value={form.sort_order}
                     onChange={(v) => setForm({ ...form, sort_order: v })}
@@ -2326,8 +2327,8 @@ export function NodesPage() {
                 zeroText="0 = 关闭自动暂停"
               />
               <div>
-                <label className="mb-1 block text-xs font-medium">流量统计方式</label>
-                <select
+                <label htmlFor="nodes-traffic_count_mode" className="mb-1 block text-xs font-medium">流量统计方式</label>
+                <select id="nodes-traffic_count_mode"
                   className="input-field"
                   value={form.traffic_count_mode}
                   onChange={(e) =>
@@ -2341,8 +2342,8 @@ export function NodesPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">达到阈值触发动作</label>
-                <select
+                <label htmlFor="nodes-threshold_action" className="mb-1 block text-xs font-medium">达到阈值触发动作</label>
+                <select id="nodes-threshold_action"
                   className="input-field"
                   value={form.threshold_action}
                   onChange={(e) =>
@@ -2354,8 +2355,8 @@ export function NodesPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
-                <NumericInput
+                <label htmlFor="nodes-billing_reset_day-2" className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
+                <NumericInput id="nodes-billing_reset_day-2"
                   min={1}
                   max={31}
                   className="input-field"
@@ -2371,6 +2372,7 @@ export function NodesPage() {
 
       {/* Cluster Shared Config Modal */}
       <Modal
+        busy={clusterSaving}
         open={Boolean(clusterEditGroup)}
         onClose={() => setClusterEditGroup(null)}
         title={`编辑集群共享配置 — ${clusterEditGroup?.name ?? ''}`}
@@ -2378,7 +2380,7 @@ export function NodesPage() {
         maxWidthClass="max-w-3xl"
         footer={
           <>
-            <button type="button" onClick={() => setClusterEditGroup(null)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="cluster-shared-form" disabled={clusterSaving} className="btn-primary">
@@ -2456,11 +2458,11 @@ export function NodesPage() {
               }}
               className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-800/60"
             >
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label htmlFor="nodes-installdirinput" className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 宿主机安装与数据目录（默认 /home/node-agent）
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                <input
+                <input aria-describedby="nodes-installdirinput-hint" id="nodes-installdirinput"
                   type="text"
                   value={installDirInput}
                   onChange={(e) => setInstallDirInput(e.target.value)}
@@ -2488,7 +2490,7 @@ export function NodesPage() {
                   </button>
                 )}
               </div>
-              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <p id="nodes-installdirinput-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                 该目录用于保存 <code>docker-compose.yml</code> 与节点运行状态文件（容器内挂载为{' '}
                 <code>/var/lib/node-agent</code>）。
               </p>
@@ -2578,6 +2580,7 @@ export function NodesPage() {
 
       {/* Calibrate Traffic Modal */}
       <Modal
+        busy={calSaving}
         open={Boolean(calNode)}
         onClose={() => setCalNode(null)}
         title={`校准周期流量 — ${calNode?.name ?? ''}`}
@@ -2585,7 +2588,7 @@ export function NodesPage() {
         maxWidthClass="max-w-md"
         footer={
           <>
-            <button type="button" onClick={() => setCalNode(null)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="calibrate-form" disabled={calSaving} className="btn-primary">
@@ -2596,8 +2599,8 @@ export function NodesPage() {
       >
         <form id="calibrate-form" onSubmit={handleCalibrateSubmit} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium">周期下载 / 入站字节数 (RX)</label>
-            <input
+            <label htmlFor="nodes-calrx" className="mb-1 block text-xs font-medium">周期下载 / 入站字节数 (RX)</label>
+            <input aria-describedby="nodes-calrx-hint" id="nodes-calrx"
               type="number"
               min={0}
               step={1}
@@ -2606,11 +2609,11 @@ export function NodesPage() {
               onChange={(e) => setCalRx(e.target.value)}
               required
             />
-            <p className="mt-1 text-[11px] text-slate-500">{formatBytes(Number(calRx) || 0)}</p>
+            <p id="nodes-calrx-hint" className="mt-1 text-[11px] text-slate-500">{formatBytes(Number(calRx) || 0)}</p>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">周期上传 / 出站字节数 (TX)</label>
-            <input
+            <label htmlFor="nodes-caltx" className="mb-1 block text-xs font-medium">周期上传 / 出站字节数 (TX)</label>
+            <input aria-describedby="nodes-caltx-hint" id="nodes-caltx"
               type="number"
               min={0}
               step={1}
@@ -2619,7 +2622,7 @@ export function NodesPage() {
               onChange={(e) => setCalTx(e.target.value)}
               required
             />
-            <p className="mt-1 text-[11px] text-slate-500">{formatBytes(Number(calTx) || 0)}</p>
+            <p id="nodes-caltx-hint" className="mt-1 text-[11px] text-slate-500">{formatBytes(Number(calTx) || 0)}</p>
           </div>
         </form>
       </Modal>

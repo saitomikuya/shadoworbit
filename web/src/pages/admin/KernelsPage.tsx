@@ -377,8 +377,8 @@ export function KernelsPage() {
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
           <div>
-            <label className="mb-1 block text-xs font-medium">目标内核</label>
-            <select
+            <label htmlFor="kernels-kernel" className="mb-1 block text-xs font-medium">目标内核</label>
+            <select id="kernels-kernel"
               className="input-field"
               value={kernel}
               onChange={(e) => handleKernelChange(e.target.value as KernelName)}
@@ -389,8 +389,8 @@ export function KernelsPage() {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">目标版本 *</label>
-            <input
+            <label htmlFor="kernels-version" className="mb-1 block text-xs font-medium">目标版本 *</label>
+            <input id="kernels-version"
               type="text"
               list="kernel-version-suggestions"
               className="input-field font-mono text-xs"
@@ -406,8 +406,8 @@ export function KernelsPage() {
             </datalist>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">下载地址（可选覆盖）</label>
-            <input
+            <label htmlFor="kernels-downloadurl" className="mb-1 block text-xs font-medium">下载地址（可选覆盖）</label>
+            <input id="kernels-downloadurl"
               type="url"
               className="input-field font-mono text-xs"
               value={downloadUrl}
@@ -416,8 +416,8 @@ export function KernelsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">SHA-256（可选 64 位十六进制）</label>
-            <input
+            <label htmlFor="kernels-sha256" className="mb-1 block text-xs font-medium">SHA-256（可选 64 位十六进制）</label>
+            <input id="kernels-sha256"
               type="text"
               className="input-field font-mono text-xs"
               value={sha256}
@@ -444,7 +444,7 @@ export function KernelsPage() {
                   <div className="flex min-w-0 items-center gap-2">
                     <input
                       type="checkbox"
-                      checked={selectedNodeIds.includes(n.id)}
+                      aria-label={n.name} checked={selectedNodeIds.includes(n.id)}
                       onChange={() => toggleNode(n.id)}
                       onClick={(e) => e.stopPropagation()}
                       className="h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
@@ -511,7 +511,7 @@ export function KernelsPage() {
                     <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
-                        checked={selectedNodeIds.includes(n.id)}
+                        aria-label={n.name} checked={selectedNodeIds.includes(n.id)}
                         onChange={() => toggleNode(n.id)}
                         className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                       />
@@ -713,6 +713,7 @@ export function KernelsPage() {
 
       {/* Add Custom Snell Version Modal */}
       <Modal
+        busy={snellSaving}
         open={snellModalOpen}
         onClose={closeSnellModal}
         title="添加自定义 snell-server 版本"
@@ -720,7 +721,7 @@ export function KernelsPage() {
         maxWidthClass="max-w-lg"
         footer={
           <>
-            <button type="button" onClick={closeSnellModal} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="snell-ver-form" disabled={snellSaving} className="btn-primary">
@@ -731,8 +732,8 @@ export function KernelsPage() {
       >
         <form id="snell-ver-form" onSubmit={handleAddSnell} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium">版本号 *</label>
-            <input
+            <label htmlFor="kernels-snellver" className="mb-1 block text-xs font-medium">版本号 *</label>
+            <input id="kernels-snellver"
               type="text"
               className="input-field font-mono"
               value={snellVer}
@@ -742,8 +743,8 @@ export function KernelsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">amd64 下载地址</label>
-            <input
+            <label htmlFor="kernels-snellamd64" className="mb-1 block text-xs font-medium">amd64 下载地址</label>
+            <input id="kernels-snellamd64"
               type="url"
               className="input-field font-mono text-xs"
               value={snellAmd64}
@@ -752,8 +753,8 @@ export function KernelsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">arm64 下载地址</label>
-            <input
+            <label htmlFor="kernels-snellarm64" className="mb-1 block text-xs font-medium">arm64 下载地址</label>
+            <input id="kernels-snellarm64"
               type="url"
               className="input-field font-mono text-xs"
               value={snellArm64}

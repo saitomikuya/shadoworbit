@@ -178,12 +178,13 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
       )}
 
       <Modal
+        busy={saving}
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingId === null ? '新建 DNS 规则组' : '编辑 DNS 规则组'}
         footer={
           <>
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="dns-group-form" disabled={saving} className="btn-primary">
@@ -194,8 +195,8 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
       >
         <form id="dns-group-form" onSubmit={handleSave} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium">规则组名称 *</label>
-            <input
+            <label htmlFor="dnsrules-name" className="mb-1 block text-xs font-medium">规则组名称 *</label>
+            <input id="dnsrules-name"
               type="text"
               className="input-field"
               value={name}
@@ -205,8 +206,8 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">描述说明</label>
-            <input
+            <label htmlFor="dnsrules-description" className="mb-1 block text-xs font-medium">描述说明</label>
+            <input id="dnsrules-description"
               type="text"
               className="input-field"
               value={description}
@@ -215,15 +216,15 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium">域名规则列表（每行一条）</label>
-            <textarea
+            <label htmlFor="dnsrules-rulestext" className="mb-1 block text-xs font-medium">域名规则列表（每行一条）</label>
+            <textarea aria-describedby="dnsrules-rulestext-hint" id="dnsrules-rulestext"
               rows={8}
               className="input-field font-mono text-xs"
               value={rulesText}
               onChange={(e) => setRulesText(e.target.value)}
               placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com\nopenai.com'}
             />
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p id="dnsrules-rulestext-hint" className="mt-1 text-[11px] text-slate-500">
               <code>abc.com</code>（含主域及子域）· <code>^abc.com</code>（仅主域）· <code>*.abc.com</code>（仅子域）
             </p>
           </div>

@@ -227,7 +227,7 @@ export function TemplatesPage() {
                     </p>
                   </div>
                 </div>
-                <pre className="mt-3 max-h-40 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                <pre tabIndex={0} aria-label="模板预览" className="mt-3 max-h-40 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
                   {t.content}
                 </pre>
               </div>
@@ -248,13 +248,14 @@ export function TemplatesPage() {
       )}
 
       <Modal
+        busy={saving}
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingId === null ? '新建订阅模板' : '编辑订阅模板'}
         maxWidthClass="max-w-3xl"
         footer={
           <>
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button type="submit" form="template-form" disabled={saving} className="btn-primary">
@@ -266,8 +267,8 @@ export function TemplatesPage() {
         <form id="template-form" onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">模板名称 *</label>
-              <input
+              <label htmlFor="templates-name" className="mb-1 block text-xs font-medium">模板名称 *</label>
+              <input id="templates-name"
                 type="text"
                 className="input-field"
                 value={name}
@@ -276,8 +277,8 @@ export function TemplatesPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">客户端类型 *</label>
-              <select
+              <label htmlFor="templates-clienttype" className="mb-1 block text-xs font-medium">客户端类型 *</label>
+              <select id="templates-clienttype"
                 className="input-field"
                 value={clientType}
                 onChange={(e) => setClientType(e.target.value as TemplateClientType)}
@@ -302,7 +303,7 @@ export function TemplatesPage() {
           <div>
             <div className="mb-1.5 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-medium">模板正文</label>
+                <label htmlFor="template-body" className="text-xs font-medium">模板正文</label>
                 <span className="text-[11px] text-slate-400">点击下方变量快速插入到光标位置</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -320,7 +321,7 @@ export function TemplatesPage() {
                 ))}
               </div>
             </div>
-            <textarea
+            <textarea id="template-body"
               ref={textareaRef}
               rows={14}
               className="input-field font-mono text-xs"

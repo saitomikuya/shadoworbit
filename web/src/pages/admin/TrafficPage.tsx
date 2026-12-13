@@ -285,7 +285,7 @@ export function TrafficPage() {
                 原始分钟日志已保存{' '}
                 <strong className="font-mono text-slate-800 dark:text-slate-200">{totalStored}</strong> /{' '}
                 <strong className="font-mono text-slate-800 dark:text-slate-200">{maxEntries}</strong> 条（可在{' '}
-                <Link to="/admin/settings" className="text-indigo-600 hover:underline dark:text-indigo-400">
+                <Link to="/admin/settings" className="text-indigo-600 underline underline-offset-2 dark:text-indigo-400">
                   系统设置
                 </Link>{' '}
                 中调整上限）
@@ -597,7 +597,7 @@ export function TrafficPage() {
                             ) : (
                               <>
                                 <span>{entry.username}</span>
-                                <span className="font-mono text-[11px] opacity-70">#{entry.user_id}</span>
+                                <span className="font-mono text-[11px]">#{entry.user_id}</span>
                               </>
                             )}
                           </span>

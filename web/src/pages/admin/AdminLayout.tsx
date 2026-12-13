@@ -23,6 +23,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../api/client';
 import { Modal } from '../../components/Modal';
+import { DialogSurface } from '../../components/DialogSurface';
 
 const NAV_ITEMS = [
   { to: '/admin', label: '概览', icon: LayoutDashboard, end: true },
@@ -43,11 +44,10 @@ export function AdminLayout() {
 
   useEffect(() => {
     if (!sidebarOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSidebarOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const resize = () => { if (desktop.matches) setSidebarOpen(false); };
+    desktop.addEventListener('change', resize);
+    return () => desktop.removeEventListener('change', resize);
   }, [sidebarOpen]);
 
   // Change password modal
@@ -166,12 +166,11 @@ export function AdminLayout() {
 
       {/* Mobile Sidebar */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="fixed inset-0 bg-slate-950/60" onClick={() => setSidebarOpen(false)} />
+        <DialogSurface drawer label="管理菜单" onDismiss={() => setSidebarOpen(false)}>
           <aside className="relative z-10 h-full w-64 max-w-[80vw] bg-white shadow-xl dark:bg-slate-900">
             {navContent}
           </aside>
-        </div>
+        </DialogSurface>
       )}
 
       {/* Main Content */}
@@ -202,7 +201,7 @@ export function AdminLayout() {
               onClick={openPwModal}
               className="btn-secondary px-2 py-1.5 text-xs sm:px-2.5"
               title="修改管理员密码"
-              aria-label="修改管理员密码"
+              aria-label="修改密码"
             >
               <KeyRound className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">修改密码</span>
@@ -234,13 +233,14 @@ export function AdminLayout() {
       </div>
 
       <Modal
+        busy={pwSaving}
         open={pwOpen}
         onClose={closePwModal}
         title="修改管理员密码"
         maxWidthClass="max-w-md"
         footer={
           <>
-            <button type="button" onClick={closePwModal} className="btn-secondary">
+            <button type="button" data-modal-dismiss className="btn-secondary">
               取消
             </button>
             <button
@@ -256,10 +256,10 @@ export function AdminLayout() {
       >
         <form id="change-pw-form" onSubmit={handleChangePassword} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="adminlayout-oldpw" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
               当前密码
             </label>
-            <input
+            <input id="adminlayout-oldpw"
               type="password"
               className="input-field"
               value={oldPw}
@@ -269,10 +269,10 @@ export function AdminLayout() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="adminlayout-newpw" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
               新密码
             </label>
-            <input
+            <input id="adminlayout-newpw"
               type="password"
               className="input-field"
               value={newPw}
@@ -282,10 +282,10 @@ export function AdminLayout() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="adminlayout-confirmpw" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
               确认新密码
             </label>
-            <input
+            <input id="adminlayout-confirmpw"
               type="password"
               className="input-field"
               value={confirmPw}
