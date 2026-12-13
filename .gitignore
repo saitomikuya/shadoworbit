@@ -1,6 +1,18 @@
 # Secrets, keys, and local server credentials
 *.pem
 *.key
+*.p12
+*.pfx
+*.age
+.env
+.env.*
+*.env
+/deploy/offline/
+/deploy/backups/
+/deploy/restored/
+/deploy/recipient.txt
+__pycache__/
+*.py[cod]
 
 # OS and editor metadata
 .DS_Store
