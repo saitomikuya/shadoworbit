@@ -687,17 +687,17 @@ export function UsersPage() {
     <div className="space-y-6">
       <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">用户与订阅管理</h1>
+          <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">用户与订阅管理</h1>
           <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
             统一管理管理员专属 Snell 通道与 SS2022 用户的配额、节点授权及订阅配置
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
+          <button type="button" onClick={() => void load()} className="btn-secondary max-sm:w-11 max-sm:px-0" disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            刷新
+            <span className="max-sm:sr-only">刷新</span>
           </button>
-          <button type="button" onClick={openCreate} className="btn-primary">
+          <button type="button" onClick={openCreate} className="btn-primary max-sm:px-2.5">
             <Plus className="h-4 w-4" />
             添加用户
           </button>
@@ -834,7 +834,7 @@ export function UsersPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap justify-end gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                <div className="user-actions flex flex-wrap justify-end gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => {

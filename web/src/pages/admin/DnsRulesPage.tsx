@@ -160,7 +160,8 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
                     {g.rules.length} 条规则
                   </span>
                 </div>
-                <pre className="mt-3 max-h-36 overflow-y-auto rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                <pre tabIndex={0} role="region" aria-label={`${g.name} 的规则列表`}
+                  className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
                   {g.rules.length > 0 ? g.rules.join('\n') : '（空）'}
                 </pre>
               </div>

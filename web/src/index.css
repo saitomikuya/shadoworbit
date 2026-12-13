@@ -68,6 +68,13 @@
 @media (max-width: 639px) {
   .dialog-panel { max-height: 100%; }
   .input-field { font-size: 1rem; }
+  .user-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(44px, 1fr)) repeat(3, 44px);
+    max-width: 22rem;
+    margin-inline-start: auto;
+  }
+  .user-actions > button { padding-inline: 2px; gap: 4px; }
   :is(.btn-primary, .btn-secondary, .btn-danger, .input-field, button[aria-label], nav a) {
     min-height: 44px;
     min-width: 44px;
@@ -75,6 +82,9 @@
   .dialog-panel footer { gap: 6px; padding: 10px 12px; }
   .dialog-panel footer button { padding-inline: 12px; }
   label:has(> input:is([type="radio"],[type="checkbox"])) { min-height: 40px; }
+}
+@media (max-width: 359px) {
+  .user-actions > button:nth-child(-n+2) svg { display: none; }
 }
 :where(button, input, a, textarea, select, summary, [tabindex]):focus-visible {
   outline: 3px solid #4338ca;
@@ -94,7 +104,8 @@ html:not(.dark) :is(.text-rose-500, .text-rose-600) { color: #be123c; }
 html:not(.dark) :is(.text-indigo-500, .text-indigo-600) { color: #4338ca; }
 .dark :is(.dark\:text-slate-500, .dark\:text-slate-600, .dark\:text-slate-400) { color: #b3c0d6; }
 .dark .dark\:text-indigo-400 { color: #b5beff; }
-.dark .btn-primary { background-color: #4f46e5; }
+.dark :where(.text-slate-500) { color: #b3c0d6; }
+.dark .btn-primary, .dark button.text-white.dark\:bg-indigo-500 { background-color: #4f46e5; }
 .dark .btn-primary:hover { background-color: #4338ca; }
 .input-field::placeholder { color: #5a6981; opacity: 1; }
 .dark .input-field::placeholder { color: #b3c0d6; }

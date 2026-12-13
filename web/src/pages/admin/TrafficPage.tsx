@@ -192,7 +192,7 @@ export function TrafficPage() {
 
       {/* Filters */}
       <div className="card space-y-3 p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
           <div>
             <label htmlFor="traffic-nodeId" className="mb-1 block text-xs font-medium">筛选节点</label>
             <select
@@ -228,7 +228,7 @@ export function TrafficPage() {
             </select>
           </div>
 
-          <div>
+          <div className="max-sm:col-span-full">
             <label htmlFor="traffic-fromTime" className="mb-1 block text-xs font-medium">开始时间</label>
             <input
               type="datetime-local"
@@ -239,7 +239,7 @@ export function TrafficPage() {
             />
           </div>
 
-          <div>
+          <div className="max-sm:col-span-full">
             <label htmlFor="traffic-toTime" className="mb-1 block text-xs font-medium">结束时间</label>
             <input
               type="datetime-local"
@@ -253,16 +253,16 @@ export function TrafficPage() {
 
         <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-              快捷范围：
+            <span className="mr-1 text-xs font-medium text-slate-500 dark:text-slate-400 max-sm:sr-only">
+              快捷范围
             </span>
-            <button type="button" onClick={() => applyPresetHours(1)} className="btn-secondary px-2.5 py-1 text-xs">
+            <button type="button" onClick={() => applyPresetHours(1)} className="btn-secondary px-2 py-1 text-xs sm:px-2.5">
               近 1 小时
             </button>
-            <button type="button" onClick={() => applyPresetHours(24)} className="btn-secondary px-2.5 py-1 text-xs">
+            <button type="button" onClick={() => applyPresetHours(24)} className="btn-secondary px-2 py-1 text-xs sm:px-2.5">
               24 小时
             </button>
-            <button type="button" onClick={() => applyPresetHours(24 * 7)} className="btn-secondary px-2.5 py-1 text-xs">
+            <button type="button" onClick={() => applyPresetHours(24 * 7)} className="btn-secondary px-2 py-1 text-xs sm:px-2.5">
               近 7 天
             </button>
             <button
@@ -271,7 +271,7 @@ export function TrafficPage() {
                 setFromTime('');
                 setToTime('');
               }}
-              className="btn-secondary px-2.5 py-1 text-xs"
+              className="btn-secondary px-2 py-1 text-xs sm:px-2.5"
             >
               全部
             </button>

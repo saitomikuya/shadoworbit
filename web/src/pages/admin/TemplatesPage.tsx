@@ -157,7 +157,7 @@ export function TemplatesPage() {
       <div className="admin-sticky-header space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+            <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">
               订阅规则模板
             </h1>
             <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
@@ -165,19 +165,25 @@ export function TemplatesPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
+            <button type="button" onClick={() => void load()} className="btn-secondary max-sm:w-11 max-sm:px-0" disabled={loading}>
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              刷新
+              <span className="max-sm:sr-only">刷新</span>
             </button>
-            <button type="button" onClick={openCreate} className="btn-primary">
+            <button type="button" onClick={openCreate} className="btn-primary max-sm:px-2.5">
               <Plus className="h-4 w-4" />
               新建模板
             </button>
           </div>
         </div>
 
-        {/* Filter */}
-        <div className="flex flex-wrap items-center gap-2">
+        <select className="input-field sm:hidden" aria-label="筛选订阅类型"
+          value={filterType} onChange={event => setFilterType(event.target.value as TemplateClientType | '')}>
+          <option value="">全部类型</option>
+          {Object.entries(TYPE_LABELS).map(([value, label]) => (
+            <option value={value} key={value}>{label}</option>
+          ))}
+        </select>
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           {(
             [
               ['', '全部类型'],
@@ -190,6 +196,7 @@ export function TemplatesPage() {
               key={label}
               type="button"
               onClick={() => setFilterType(val)}
+              aria-pressed={filterType === val}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
                 filterType === val
                   ? 'bg-indigo-600 text-white dark:bg-indigo-500'

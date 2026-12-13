@@ -83,3 +83,35 @@ test('节点筛选、维护设置与公开页更新', async ({admin: page}) => {
   await expect(status.locator('.so-node').filter({hasText:'测试节点-02'})).toContainText('离线');
   await status.close();
 });
+
+test('深色后台可读，DNS 规则可聚焦，窄屏用户操作保持一行', async ({admin: page}) => {
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.setViewportSize({width:320,height:640});
+  const root = page.locator('html');
+  if (!await root.evaluate(el => el.classList.contains('dark'))) {
+    await page.getByRole('button',{name:'切换明暗主题'}).click();
+  }
+  await expect(root).toHaveClass(/dark/);
+  await page.goto('/admin/settings?tab=dns-rules');
+  const list = page.getByRole('region',{name:/的规则列表/}).first();
+  await list.focus();
+  await expect(list).toBeFocused();
+  await accessible(page);
+  await page.goto('/admin/users');
+  const buttons = page.locator('.user-actions').first().getByRole('button');
+  await expect(buttons).toHaveCount(5);
+  const bounds = await buttons.evaluateAll(items => items.map(button => {
+    const {x,y,width,height,right} = button.getBoundingClientRect();
+    return {x,y,width,height,right};
+  }));
+  for (const rect of bounds) {
+    expect(rect.y).toBe(bounds[0].y);
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.right).toBeLessThanOrEqual(320);
+    expect(Math.min(rect.width,rect.height)).toBeGreaterThanOrEqual(44);
+  }
+  await accessible(page);
+  await page.goto('/admin/lb-groups');
+  await expect(page.getByText('测试分组',{exact:true}).first()).toBeVisible();
+  await accessible(page);
+});

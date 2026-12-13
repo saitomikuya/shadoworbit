@@ -469,21 +469,21 @@ export function LBGroupsPage() {
     <div className="space-y-6">
       <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">负载均衡分组</h1>
+          <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">负载均衡分组</h1>
           <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
             将多台节点合并为单一域名入口，基于华为云国际版 DNS 按剩余流量均衡与自动故障转移
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/admin/settings?tab=cloud-dns" className="btn-secondary text-xs">
+          <Link to="/admin/settings?tab=cloud-dns" className="btn-secondary px-2 text-xs sm:px-3.5">
             <Settings className="h-3.5 w-3.5" />
-            华为云 DNS 凭据
+            <span><span className="max-sm:sr-only">华为云 </span>DNS 凭据</span>
           </Link>
-          <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
+          <button type="button" onClick={() => void load()} className="btn-secondary max-sm:w-11 max-sm:px-0" disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            刷新
+            <span className="max-sm:sr-only">刷新</span>
           </button>
-          <button type="button" onClick={openCreate} className="btn-primary">
+          <button type="button" onClick={openCreate} className="btn-primary max-sm:px-2.5">
             <Plus className="h-4 w-4" />
             新建分组
           </button>
@@ -560,8 +560,8 @@ export function LBGroupsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                    <span className="text-slate-500">统一出口域名:</span>
-                    <code className="rounded bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-100">
+                    <span className="text-slate-500">统一出口域名</span>
+                    <code className="break-all rounded bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-100">
                       {g.dns_domain}
                     </code>
                     <CopyButton text={g.dns_domain} label="复制" />
@@ -586,13 +586,13 @@ export function LBGroupsPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap">
                   {g.pinned_node_id && (
                     <button
                       type="button"
                       disabled={pinBusyKey === `${g.id}:unpin`}
                       onClick={() => void handlePin(g, null)}
-                      className="btn-secondary px-2.5 py-1 text-xs"
+                      className="btn-secondary col-span-2 px-2.5 py-1 text-xs"
                     >
                       <LockOpen className="h-3.5 w-3.5" />
                       解除锁定
