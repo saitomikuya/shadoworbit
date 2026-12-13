@@ -194,6 +194,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/admin/traffic/daily", s.requireAdminJWT(s.handleListDailyTraffic))
 	mux.HandleFunc("GET /api/v1/admin/traffic/logs", s.requireAdminJWT(s.handleListTrafficLogs))
 	mux.HandleFunc("GET /api/v1/admin/traffic/summary", s.requireAdminJWT(s.handleTrafficSummary))
+	mux.HandleFunc("GET /api/v1/admin/settings/subscription", s.requireAdminJWT(s.handleAdminSubscription))
 	mux.HandleFunc("GET /api/v1/admin/settings", s.requireAdminJWT(s.handleGetSettings))
 	mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdminJWT(s.handleUpdateSettings))
 

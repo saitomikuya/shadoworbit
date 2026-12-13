@@ -31,6 +31,7 @@ import type {
   SnellVersion,
   SSCipher,
 } from '../../types/api';
+import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -151,6 +152,7 @@ function groupToForm(g: LBGroupDTO): LBGroupUpsertRequest {
 
 export function LBGroupsPage() {
   const toast = useToast();
+  const { fetchDetail, cancel: cancelDetail } = usePrivateDetail();
   const [groups, setGroups] = useState<LBGroupDTO[]>([]);
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
   const [dnsGroups, setDnsGroups] = useState<DNSRuleGroup[]>([]);
@@ -215,8 +217,13 @@ export function LBGroupsPage() {
 
   useEffect(() => {
     void load();
-    void loadZones();
-  }, [load, loadZones]);
+  }, [load]);
+  useEffect(() => {
+    if (!editOpen) {
+      cancelDetail();
+      setForm(makeDefaultGroupForm(0));
+    } else if (!zones.length) void loadZones();
+  }, [editOpen, cancelDetail, loadZones, zones.length]);
 
   const nodeMap = useMemo(() => {
     const m = new Map<number, NodeDTO>();
@@ -225,6 +232,7 @@ export function LBGroupsPage() {
   }, [nodes]);
 
   const openCreate = () => {
+    cancelDetail();
     setEditingId(null);
     setActiveTab('basic');
     const nextOrder = groups.length > 0 ? Math.max(...groups.map((g) => g.sort_order)) + 1 : 0;
@@ -240,7 +248,9 @@ export function LBGroupsPage() {
     setEditOpen(true);
   };
 
-  const openEdit = (g: LBGroupDTO) => {
+  const openEdit = async ({id}: LBGroupDTO) => {
+    const g = await fetchDetail(signal => api.getLBGroup(id, signal));
+    if (!g) return;
     setEditingId(g.id);
     setActiveTab('basic');
     const f = groupToForm(g);
@@ -283,9 +293,10 @@ export function LBGroupsPage() {
     }
   };
 
-  const handleImportFromNode = () => {
+  const handleImportFromNode = async () => {
     const id = Number(templateNodeId);
-    const n = nodeMap.get(id);
+    if (!nodeMap.has(id)) return;
+    const n = await fetchDetail(signal => api.getNode(id, signal));
     if (!n) return;
     setForm((prev) => ({
       ...prev,

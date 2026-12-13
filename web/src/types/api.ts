@@ -505,7 +505,8 @@ export interface SystemSettings {
   site_title: string;
   announcement: string;
   percentage_only: boolean;
-  admin_sub_token: string;
+  admin_sub_token?: string;
+  admin_sub_token_masked: string;
   alert_cooldown_minutes: number;
   warning_threshold_percent: number;
   offline_timeout_seconds: number;
@@ -517,12 +518,13 @@ export interface SystemSettings {
   alert_user_expired: boolean;
   alert_user_quota_exhausted: boolean;
   huaweicloud_dns_endpoint: string;
-  huaweicloud_dns_ak: string;
+  huaweicloud_dns_ak_masked: string;
   huaweicloud_dns_sk_configured: boolean;
   huaweicloud_dns_sk_masked: string;
 }
 
 export interface UpdateSettingsRequest extends Partial<SystemSettings> {
+  huaweicloud_dns_ak?: string;
   huaweicloud_dns_sk?: string;
   clear_huaweicloud_dns_sk?: boolean;
 }

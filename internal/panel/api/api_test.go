@@ -755,8 +755,8 @@ func TestSubscriptionsAndForbiddenHeaders(t *testing.T) {
 	}
 	_ = json.Unmarshal(rawU, &user)
 
-	// Get admin_sub_token from settings
-	st, _, rawS := env.do(http.MethodGet, "/api/v1/admin/settings", env.jwt, nil)
+	// Explicit detail request for the subscription.
+	st, _, rawS := env.do(http.MethodGet, "/api/v1/admin/settings/subscription", env.jwt, nil)
 	if st != http.StatusOK {
 		t.Fatalf("get settings: %d", st)
 	}
@@ -765,6 +765,17 @@ func TestSubscriptionsAndForbiddenHeaders(t *testing.T) {
 	}
 	_ = json.Unmarshal(rawS, &settings)
 
+	for _, endpoint := range []string{"users", "nodes", "settings"} {
+		st, h, b := env.do(http.MethodGet, "/api/v1/admin/"+endpoint, env.jwt, nil)
+		if st != 200 || h.Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("expected private list %s", endpoint)
+		}
+		for _, value := range []string{user.SubToken, settings.AdminSubToken, "snellpsk", "stlspwd", "AAAAAAAAAAAAAAAAAAAAAA==", `"ss_upsk_16"`, `"ss_upsk_32"`} {
+			if value != "" && strings.Contains(string(b), value) {
+				t.Fatalf("credential in %s list", endpoint)
+			}
+		}
+	}
 	// Admin sub valid (legacy & named .conf alias routes)
 	st, hdrAdmin, rawSub := env.do(http.MethodGet, "/s/admin/"+settings.AdminSubToken+"?mode=full", "", nil)
 	if st != http.StatusOK || !strings.HasPrefix(string(rawSub), "#!MANAGED-CONFIG ") || !strings.Contains(string(rawSub), "/ShadowOrbit.conf ") || !strings.Contains(string(rawSub), "snell, 198.51.100.20, 2443") {
@@ -776,6 +787,11 @@ func TestSubscriptionsAndForbiddenHeaders(t *testing.T) {
 	stAlias, hdrAlias, rawAlias := env.do(http.MethodGet, "/s/admin/"+settings.AdminSubToken+"/ShadowOrbit.conf?mode=full", "", nil)
 	if stAlias != http.StatusOK || !strings.HasPrefix(string(rawAlias), "#!MANAGED-CONFIG ") || !strings.Contains(hdrAlias.Get("Content-Disposition"), `filename="ShadowOrbit.conf"`) {
 		t.Fatalf("unexpected admin named alias sub: st=%d cd=%q", stAlias, hdrAlias.Get("Content-Disposition"))
+	}
+	for _, h := range []http.Header{hdrAdmin, hdrAlias} {
+		if h.Get("Cache-Control") != "private, no-store" {
+			t.Fatal("cacheable admin subscription")
+		}
 	}
 	// Invalid tpl -> 400; missing tpl -> 404; user token on admin track -> 401
 	st, _, _ = env.do(http.MethodGet, "/s/admin/"+settings.AdminSubToken+"?tpl=abc", "", nil)
@@ -801,6 +817,12 @@ func TestSubscriptionsAndForbiddenHeaders(t *testing.T) {
 		t.Fatalf("unexpected user surge named alias: st=%d cd=%q body=%s", stUSurge, hdrUSurge.Get("Content-Disposition"), string(rawUSurge))
 	}
 
+	for _, target := range []string{"mihomo", "surge", "shadowrocket", "sing-box", "clash", "unsupported"} {
+		_, h, _ := env.do(http.MethodGet, "/s/u/"+user.SubToken+"?target="+target, "", nil)
+		if h.Get("Cache-Control") != "private, no-store" {
+			t.Fatal("cacheable user subscription")
+		}
+	}
 	// Exhaust quota -> 403 MUST still include Subscription-Userinfo & Profile-Update-Interval!
 	if _, err := env.store.AddUserTrafficDelta(context.Background(), user.ID, 600, 500); err != nil {
 		t.Fatal(err)

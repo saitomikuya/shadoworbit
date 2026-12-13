@@ -382,7 +382,7 @@ func TestF03_Tier2_InvalidAndCrossTrackSubTokensRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, settings, _, err := client.GetSettings(jwtTok)
+	_, settings, _, err := client.GetAdminSubscription(jwtTok)
 	if err != nil || settings.AdminSubToken == "" {
 		t.Fatalf("GetSettings failed: %+v err=%v", settings, err)
 	}

@@ -163,9 +163,9 @@ func (s *server) handleListLBGroups(w http.ResponseWriter, r *http.Request, _ *a
 		nodeByID[n.ID] = n
 	}
 
-	out := make([]lbGroupDTO, 0, len(groups))
+	out := make([]groupSummary, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, s.buildLBGroupDTO(g, nodeByID))
+		out = append(out, summarizeGroup(s.buildLBGroupDTO(g, nodeByID)))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

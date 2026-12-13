@@ -94,7 +94,7 @@ func t4_mustCreateUser(t *testing.T, client *PanelClient, jwt string, req Create
 
 func t4_getAdminSubToken(t *testing.T, client *PanelClient, jwt string) string {
 	t.Helper()
-	st, settings, raw, err := client.GetSettings(jwt)
+	st, settings, raw, err := client.GetAdminSubscription(jwt)
 	if err != nil || st != http.StatusOK || settings.AdminSubToken == "" {
 		t.Fatalf("GetSettings failed: st=%d err=%v body=%s", st, err, string(raw))
 	}

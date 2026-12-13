@@ -60,7 +60,7 @@ export function SettingsPage() {
       const data = await api.getSettings();
       setForm(data);
       setHwEndpoint(data.huaweicloud_dns_endpoint || 'https://dns.ap-southeast-1.myhuaweicloud.com');
-      setHwAK(data.huaweicloud_dns_ak || '');
+      setHwAK('');
       setHwSK('');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '加载系统设置失败');
@@ -126,7 +126,7 @@ export function SettingsPage() {
         site_title: form.site_title,
         announcement: form.announcement,
         percentage_only: form.percentage_only,
-        admin_sub_token: form.admin_sub_token,
+        admin_sub_token: form.admin_sub_token?.trim() || undefined,
         alert_cooldown_minutes: form.alert_cooldown_minutes,
         warning_threshold_percent: form.warning_threshold_percent,
         offline_timeout_seconds: form.offline_timeout_seconds,
@@ -231,7 +231,7 @@ export function SettingsPage() {
               try {
                 const payload: UpdateSettingsRequest = {
                   huaweicloud_dns_endpoint: hwEndpoint.trim(),
-                  huaweicloud_dns_ak: hwAK.trim(),
+                  huaweicloud_dns_ak: hwAK.trim() || undefined,
                 };
                 if (hwSK.trim()) {
                   payload.huaweicloud_dns_sk = hwSK.trim();
@@ -239,7 +239,7 @@ export function SettingsPage() {
                 const updated = await api.updateSettings(payload);
                 setForm(updated);
                 setHwEndpoint(updated.huaweicloud_dns_endpoint);
-                setHwAK(updated.huaweicloud_dns_ak);
+                setHwAK('');
                 setHwSK('');
                 toast.success('华为云国际版 DNS 配置已保存');
               } catch (err) {
@@ -300,7 +300,7 @@ export function SettingsPage() {
                   className="input-field font-mono text-xs"
                   value={hwAK}
                   onChange={(e) => setHwAK(e.target.value)}
-                  placeholder="输入华为云 IAM Access Key ID"
+                  placeholder={form?.huaweicloud_dns_ak_masked ? `已保存 ${form.huaweicloud_dns_ak_masked}，留空保留` : '输入华为云 IAM Access Key ID'}
                 />
               </div>
               <div>
@@ -423,6 +423,7 @@ export function SettingsPage() {
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               公开状态页配置
             </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300">站点标题、公告、节点名称和地区标签对访客公开，请勿填写地址、密码或私人备注。更换令牌并保存后，原管理员订阅地址会失效。</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium">站点标题</label>
@@ -434,14 +435,14 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">管理员订阅 Token</label>
+                <label className="mb-1 block text-xs font-medium">更换管理员订阅令牌</label>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     type="text"
                     className="input-field font-mono text-xs"
-                    value={form.admin_sub_token}
+                    value={form.admin_sub_token ?? ''}
+                    placeholder={`${form.admin_sub_token_masked || '已配置'} · 留空保留原令牌`}
                     onChange={(e) => setForm({ ...form, admin_sub_token: e.target.value })}
-                    required
                   />
                   <button
                     type="button"

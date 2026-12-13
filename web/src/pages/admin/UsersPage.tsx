@@ -26,6 +26,7 @@ import type {
   UserDTO,
   UserTrafficBreakdownResponse,
 } from '../../types/api';
+import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -265,6 +266,7 @@ function ClusterNodeAccessPicker({
 
 export function UsersPage() {
   const toast = useToast();
+  const { fetchDetail, cancel: cancelDetail } = usePrivateDetail();
   const [users, setUsers] = useState<UserDTO[]>([]);
   const [nodes, setNodes] = useState<NodeDTO[]>([]);
   const [lbGroups, setLbGroups] = useState<LBGroupDTO[]>([]);
@@ -384,19 +386,17 @@ export function UsersPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [uList, nList, gList, tList, settings, adminTraf] = await Promise.all([
+      const [uList, nList, gList, tList, adminTraf] = await Promise.all([
         api.listUsers(),
         api.listNodes(),
         api.listLBGroups(),
         api.listTemplates(),
-        api.getSettings(),
         api.getAdminTraffic(),
       ]);
       setUsers(uList);
       setNodes(nList);
       setLbGroups(gList);
       setTemplates(tList);
-      setAdminSubToken(settings.admin_sub_token);
       setAdminTraffic(adminTraf);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '加载用户数据失败');
@@ -409,6 +409,28 @@ export function UsersPage() {
     void load();
   }, [load]);
 
+  const showUser = async (id: number, display: (user: UserDTO) => void) => {
+    const user = await fetchDetail(signal => api.getUser(id, signal));
+    if (user) display(user);
+  };
+  const showAdminSubscription = async () => {
+    const data = await fetchDetail(api.getAdminSubscription);
+    if (!data) return;
+    setAdminSubToken(data.admin_sub_token);
+    setAdminSubModalOpen(true);
+  };
+  const closeAdminSubscription = () => {
+    cancelDetail();
+    setAdminSubModalOpen(false);
+    setAdminSubToken('');
+    setAdminPreview(null);
+  };
+  const closeSubscription = () => {
+    cancelDetail();
+    setSubUser(null);
+    setSubPreview(null);
+  };
+
   const handleSaveAdminToken = async (nextToken?: string) => {
     const token = (nextToken ?? adminSubToken).trim();
     if (!token || /\s/.test(token)) {
@@ -417,8 +439,8 @@ export function UsersPage() {
     }
     setAdminSubTokenSaving(true);
     try {
-      const updated = await api.updateSettings({ admin_sub_token: token });
-      setAdminSubToken(updated.admin_sub_token);
+      await api.updateSettings({ admin_sub_token: token });
+      setAdminSubToken(token);
       setAdminPreview(null);
       toast.success('管理员订阅 Token 已更新');
     } catch (err) {
@@ -436,11 +458,11 @@ export function UsersPage() {
     if (!adminSubUrl) return;
     setAdminPreviewLoading(true);
     try {
-      const res = await fetch(adminSubUrl);
-      const txt = await res.text();
-      setAdminPreview(`HTTP ${res.status}\n${txt}`);
-    } catch (err) {
-      setAdminPreview(err instanceof Error ? err.message : '预览请求失败');
+      const preview = await fetchDetail(async (signal) => {
+        const res = await fetch(adminSubUrl, { signal, cache: 'no-store' });
+        return `HTTP ${res.status}\n${await res.text()}`;
+      });
+      if (preview) setAdminPreview(preview);
     } finally {
       setAdminPreviewLoading(false);
     }
@@ -630,11 +652,11 @@ export function UsersPage() {
     if (!subUrl) return;
     setPreviewLoading(true);
     try {
-      const res = await fetch(subUrl);
-      const txt = await res.text();
-      setSubPreview(`HTTP ${res.status}\n${txt}`);
-    } catch (err) {
-      setSubPreview(err instanceof Error ? err.message : '预览请求失败');
+      const preview = await fetchDetail(async (signal) => {
+        const res = await fetch(subUrl, { signal, cache: 'no-store' });
+        return `HTTP ${res.status}\n${await res.text()}`;
+      });
+      if (preview) setSubPreview(preview);
     } finally {
       setPreviewLoading(false);
     }
@@ -703,7 +725,7 @@ export function UsersPage() {
                 type="button"
                 onClick={() => {
                   setAdminPreview(null);
-                  setAdminSubModalOpen(true);
+                  void showAdminSubscription();
                 }}
                 className="btn-secondary px-2.5 py-1 text-xs"
               >
@@ -808,7 +830,7 @@ export function UsersPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setSubUser(u);
+                      void showUser(u.id, setSubUser);
                       setSubTarget('mihomo');
                       setSubMode('full');
                       setSubTplId('');
@@ -822,7 +844,7 @@ export function UsersPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setKeysUser(u);
+                      void showUser(u.id, setKeysUser);
                       setResetSubToken(false);
                     }}
                     className="btn-secondary px-2.5 py-1 text-xs"
@@ -920,7 +942,7 @@ export function UsersPage() {
                       type="button"
                       onClick={() => {
                         setAdminPreview(null);
-                        setAdminSubModalOpen(true);
+                        void showAdminSubscription();
                       }}
                       className="btn-secondary px-2 py-1 text-xs"
                     >
@@ -1032,7 +1054,7 @@ export function UsersPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSubUser(u);
+                              void showUser(u.id, setSubUser);
                               setSubTarget('mihomo');
                               setSubMode('full');
                               setSubTplId('');
@@ -1046,7 +1068,7 @@ export function UsersPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              setKeysUser(u);
+                              void showUser(u.id, setKeysUser);
                               setResetSubToken(false);
                             }}
                             className="btn-secondary px-2 py-1 text-xs"
@@ -1098,12 +1120,12 @@ export function UsersPage() {
       {/* Admin Surge Subscription Config Modal */}
       <Modal
         open={adminSubModalOpen}
-        onClose={() => setAdminSubModalOpen(false)}
+        onClose={closeAdminSubscription}
         title="管理员专属 Surge 订阅设置"
         subtitle="仅包含已启用 Snell + ShadowTLS v3 协议节点，不会下发给普通用户。"
         maxWidthClass="max-w-2xl"
         footer={
-          <button type="button" onClick={() => setAdminSubModalOpen(false)} className="btn-primary">
+          <button type="button" onClick={closeAdminSubscription} className="btn-primary">
             关闭
           </button>
         }
@@ -1608,12 +1630,12 @@ export function UsersPage() {
       {/* Subscription URL & Preview Modal */}
       <Modal
         open={Boolean(subUser)}
-        onClose={() => setSubUser(null)}
+        onClose={closeSubscription}
         title={`用户订阅链接 — ${subUser?.username ?? ''}`}
         subtitle="用户订阅仅包含 SS2022 + ShadowTLS v3 节点，不会包含 Snell 管理员通道。"
         maxWidthClass="max-w-2xl"
         footer={
-          <button type="button" onClick={() => setSubUser(null)} className="btn-primary">
+          <button type="button" onClick={closeSubscription} className="btn-primary">
             关闭
           </button>
         }

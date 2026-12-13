@@ -6,45 +6,10 @@ import {
   type WebhookChannel,
   type WebhookProvider,
 } from '../../types/api';
+import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-
-function maskTokenPart(token: string): string {
-  if (!token) return '';
-  if (token.length <= 8) return '****';
-  return `${token.slice(0, 4)}****${token.slice(-4)}`;
-}
-
-function maskWebhookUrl(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    // Mask sensitive query params (access_token, key, token, secret)
-    const sensitiveParams = ['access_token', 'key', 'token', 'secret', 'sendkey'];
-    for (const p of sensitiveParams) {
-      const v = u.searchParams.get(p);
-      if (v) {
-        u.searchParams.set(p, maskTokenPart(v));
-      }
-    }
-    // Mask ServerChan SendKey in path (/SCTxxxx.send or /send/SCTxxxx)
-    const parts = u.pathname.split('/').map((seg) => {
-      if (!seg) return seg;
-      if (seg.endsWith('.send')) {
-        const keyPart = seg.slice(0, -5);
-        return `${maskTokenPart(keyPart)}.send`;
-      }
-      if (/^[A-Za-z0-9_-]{16,}$/.test(seg)) {
-        return maskTokenPart(seg);
-      }
-      return seg;
-    });
-    u.pathname = parts.join('/');
-    return u.toString();
-  } catch {
-    return rawUrl;
-  }
-}
 
 interface HeaderRow {
   key: string;
@@ -114,6 +79,7 @@ const EVENT_LABELS: Record<string, string> = {
 
 export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
   const toast = useToast();
+  const { fetchDetail, cancel: cancelDetail } = usePrivateDetail();
   const [channels, setChannels] = useState<WebhookChannel[]>([]);
   const [loading, setLoading] = useState(true);
   const [testingId, setTestingId] = useState<number | null>(null);
@@ -129,7 +95,26 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
   const [events, setEvents] = useState<string[]>(['*']);
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
+  const [revealedIds, setRevealedIds] = useState<Record<number, string>>({});
+  const toggleReveal = async (id: number) => {
+    if (revealedIds[id]) { setRevealedIds({}); return; }
+    const channel = await fetchDetail(signal => api.getWebhook(id, signal));
+    if (channel) setRevealedIds({ [id]: channel.url });
+  };
+  useEffect(() => {
+    if (!Object.keys(revealedIds).length) return;
+    const timer = window.setTimeout(() => setRevealedIds({}), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [revealedIds]);
+  useEffect(() => {
+    if (!modalOpen) {
+      cancelDetail();
+      setSecret('');
+      setUrl('');
+      setCustomHeaders([]);
+      setCustomTemplate('');
+    }
+  }, [modalOpen, cancelDetail]);
   const [deleteTarget, setDeleteTarget] = useState<WebhookChannel | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
@@ -150,6 +135,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
   }, [load]);
 
   const openCreate = () => {
+    cancelDetail();
     setEditingId(null);
     setName('');
     setProvider('feishu');
@@ -162,7 +148,9 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
     setModalOpen(true);
   };
 
-  const openEdit = (w: WebhookChannel) => {
+  const openEdit = async ({id}: WebhookChannel) => {
+    const w = await fetchDetail(signal => api.getWebhook(id, signal));
+    if (!w) return;
     const parsedCustom =
       w.provider === 'custom'
         ? parseCustomSecret(w.secret || '')
@@ -332,12 +320,12 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                     </div>
                     <div className="mt-1 flex items-start gap-2">
                       <p className="min-w-0 flex-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
-                        {revealedIds[w.id] ? w.url : maskWebhookUrl(w.url)}
+                        {revealedIds[w.id] || w.url}
                       </p>
                       <button
                         type="button"
                         onClick={() =>
-                          setRevealedIds((prev) => ({ ...prev, [w.id]: !prev[w.id] }))
+                          void toggleReveal(w.id)
                         }
                         className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                         title={revealedIds[w.id] ? '隐藏完整地址' : '显示完整地址'}

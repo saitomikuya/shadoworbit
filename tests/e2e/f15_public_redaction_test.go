@@ -402,7 +402,7 @@ func TestF15_Tier2_ZeroLeakCanariesAllSensitiveFieldsRESTAndWS(t *testing.T) {
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
-	stSet, settings, setRaw, err := client.GetSettings(jwt)
+	stSet, settings, setRaw, err := client.GetAdminSubscription(jwt)
 	if err != nil || stSet != http.StatusOK || settings.AdminSubToken == "" {
 		t.Fatalf("GetSettings failed: st=%d err=%v token=%q body=%s", stSet, err, settings.AdminSubToken, string(setRaw))
 	}
@@ -706,7 +706,7 @@ func TestF15_Tier2_AdminSettingsSecretsNeverExposedPublicly(t *testing.T) {
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", "F15_ADMIN_CANARY_PASS")
 
-	stSet, settings, setRaw, err := client.GetSettings(jwt)
+	stSet, settings, setRaw, err := client.GetAdminSubscription(jwt)
 	if err != nil || stSet != http.StatusOK || settings.AdminSubToken == "" {
 		t.Fatalf("GetSettings failed: st=%d err=%v token=%q body=%s", stSet, err, settings.AdminSubToken, string(setRaw))
 	}

@@ -385,12 +385,12 @@ func (s *server) handleListNodes(w http.ResponseWriter, r *http.Request, _ *auth
 		writeError(w, http.StatusInternalServerError, "failed to list node lb group membership")
 		return
 	}
-	out := make([]nodeDTO, 0, len(nodes))
+	out := make([]nodeSummary, 0, len(nodes))
 	for _, n := range nodes {
 		if g, ok := groupMap[n.ID]; ok {
-			out = append(out, s.toNodeDTO(n, "", g))
+			out = append(out, summarizeNode(s.toNodeDTO(n, "", g)))
 		} else {
-			out = append(out, s.toNodeDTO(n, ""))
+			out = append(out, summarizeNode(s.toNodeDTO(n, "")))
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

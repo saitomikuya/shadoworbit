@@ -48,7 +48,7 @@ func TestF02_Tier1_FreshBootstrapAutoMigrationAndSeeds(t *testing.T) {
 		}
 	}
 
-	st, settings, raw, err := client.GetSettings(jwt)
+	st, settings, raw, err := client.GetAdminSubscription(jwt)
 	if err != nil || st != http.StatusOK {
 		t.Fatalf("GetSettings failed: st=%d err=%v body=%s", st, err, string(raw))
 	}

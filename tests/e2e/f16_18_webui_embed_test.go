@@ -386,7 +386,7 @@ func TestF16_Tier2_PublicPageZeroSecretsInHTMLAndAssets(t *testing.T) {
 	client := panel.NewClient()
 	jwt := client.MustLogin(t, "admin", "F16_ADMIN_CANARY_PASS_XYZ")
 
-	stSet, settings, rawSet, err := client.GetSettings(jwt)
+	stSet, settings, rawSet, err := client.GetAdminSubscription(jwt)
 	if err != nil || stSet != http.StatusOK || settings.AdminSubToken == "" {
 		t.Fatalf("GetSettings failed: st=%d err=%v token=%q body=%s", stSet, err, settings.AdminSubToken, string(rawSet))
 	}

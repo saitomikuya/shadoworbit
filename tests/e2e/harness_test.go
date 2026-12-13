@@ -1621,6 +1621,12 @@ func (c *PanelClient) GetSettings(token string) (int, SystemSettingsDTO, []byte,
 	return status, out, raw, err
 }
 
+func (c *PanelClient) GetAdminSubscription(token string) (int, SystemSettingsDTO, []byte, error) {
+	var out SystemSettingsDTO
+	status, raw, err := c.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/settings/subscription", token, nil, &out)
+	return status, out, raw, err
+}
+
 func (c *PanelClient) UpdateSettings(token string, req any) (int, []byte, error) {
 	return c.DoJSON(context.Background(), http.MethodPut, "/api/v1/admin/settings", token, req, nil)
 }

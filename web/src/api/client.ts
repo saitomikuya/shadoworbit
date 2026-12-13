@@ -193,7 +193,7 @@ export const api = {
 
   // Nodes
   listNodes: () => request<NodeDTO[]>('/api/v1/admin/nodes'),
-  getNode: (id: number) => request<NodeDTO>(`/api/v1/admin/nodes/${id}`),
+  getNode: (id: number, signal?: AbortSignal) => request<NodeDTO>(`/api/v1/admin/nodes/${id}`, {signal}),
   createNode: (payload: NodeUpsertRequest) =>
     request<NodeDTO>('/api/v1/admin/nodes', { method: 'POST', body: payload }),
   updateNode: (id: number, payload: NodeUpsertRequest) =>
@@ -236,6 +236,7 @@ export const api = {
     request<{ status: string }>(`/api/v1/admin/dns-rules/${id}`, { method: 'DELETE' }),
 
   // Users
+  getUser: (id: number, signal?: AbortSignal) => request<UserDTO>(`/api/v1/admin/users/${id}`, {signal}),
   listUsers: () => request<UserDTO[]>('/api/v1/admin/users'),
   createUser: (payload: CreateUserRequest) =>
     request<UserDTO>('/api/v1/admin/users', { method: 'POST', body: payload }),
@@ -295,6 +296,7 @@ export const api = {
     }),
 
   // Webhooks
+  getWebhook: (id: number, signal?: AbortSignal) => request<WebhookChannel>(`/api/v1/admin/webhooks/${id}`, {signal}),
   listWebhooks: () => request<WebhookChannel[]>('/api/v1/admin/webhooks'),
   createWebhook: (payload: WebhookChannelRequest) =>
     request<WebhookChannel>('/api/v1/admin/webhooks', { method: 'POST', body: payload }),
@@ -342,6 +344,8 @@ export const api = {
   },
 
   // System Settings
+  getAdminSubscription: (signal?: AbortSignal) =>
+    request<{admin_sub_token: string}>('/api/v1/admin/settings/subscription', {signal}),
   getSettings: () => request<SystemSettings>('/api/v1/admin/settings'),
   updateSettings: (payload: UpdateSettingsRequest) =>
     request<SystemSettings>('/api/v1/admin/settings', { method: 'PUT', body: payload }),
@@ -354,7 +358,7 @@ export const api = {
     }),
   listHuaweiCloudZones: () => request<HuaweiCloudZone[]>('/api/v1/admin/dns-provider/huaweicloud/zones'),
   listLBGroups: () => request<LBGroupDTO[]>('/api/v1/admin/lb-groups'),
-  getLBGroup: (id: number) => request<LBGroupDTO>(`/api/v1/admin/lb-groups/${id}`),
+  getLBGroup: (id: number, signal?: AbortSignal) => request<LBGroupDTO>(`/api/v1/admin/lb-groups/${id}`, {signal}),
   createLBGroup: (payload: LBGroupUpsertRequest) =>
     request<LBGroupDTO>('/api/v1/admin/lb-groups', { method: 'POST', body: payload }),
   updateLBGroup: (id: number, payload: LBGroupUpsertRequest) =>

@@ -22,6 +22,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { usePrivateDetail } from './usePrivateDetail';
 import { api, ApiError } from '../../api/client';
 import type {
   DDNSRecordType,
@@ -172,6 +173,7 @@ function nodeToForm(n: NodeDTO): NodeUpsertRequest {
 
 export function NodesPage() {
   const toast = useToast();
+  const { fetchDetail, cancel: cancelDetail } = usePrivateDetail();
   const [searchParams, setSearchParams] = useSearchParams();
   const syncNodeIdParam = Number(searchParams.get('syncNodeId') || 0);
 
@@ -274,8 +276,7 @@ export function NodesPage() {
 
   useEffect(() => {
     void load();
-    void loadZones();
-  }, [load, loadZones]);
+  }, [load]);
 
   useEffect(() => {
     if (openMenuId === null) return;
@@ -414,7 +415,19 @@ export function NodesPage() {
     return { displayEntries: entries, standaloneNodesList: standalone };
   }, [filteredNodes, lbGroupById]);
 
+  useEffect(() => {
+    if (!editOpen) {
+      cancelDetail();
+      setForm(makeDefaultForm());
+    }
+  }, [cancelDetail, editOpen]);
+
+  useEffect(() => {
+    if (editOpen && form.ddns_enabled && !zones.length) void loadZones();
+  }, [editOpen, form.ddns_enabled, loadZones, zones.length]);
+
   const openCreate = () => {
+    cancelDetail();
     const nextSort = nodes.length > 0 ? Math.max(...nodes.map((n) => n.sort_order)) + 1 : 0;
     const def = makeDefaultForm(nextSort);
     if (zones.length > 0) {
@@ -430,6 +443,7 @@ export function NodesPage() {
   };
 
   const openClone = (n: NodeDTO) => {
+    cancelDetail();
     const nextSort = nodes.length > 0 ? Math.max(...nodes.map((x) => x.sort_order)) + 1 : 0;
     const cloned = nodeToForm(n);
     cloned.name = `${n.name}-副本`;
@@ -453,7 +467,9 @@ export function NodesPage() {
     setEditOpen(true);
   };
 
-  const openEdit = (n: NodeDTO) => {
+  const openEdit = async ({id}: NodeDTO) => {
+    const n = await fetchDetail(signal => api.getNode(id, signal));
+    if (!n) return;
     setEditingId(n.id);
     const f = nodeToForm(n);
     setForm(f);
@@ -680,7 +696,17 @@ export function NodesPage() {
     }
   };
 
-  const openClusterEdit = (g: LBGroupDTO) => {
+  useEffect(() => {
+    if (!clusterEditGroup) {
+      const defaults = makeDefaultForm();
+      setClusterSnell(defaults.snell_config);
+      setClusterSS(defaults.ss_config);
+    }
+  }, [clusterEditGroup]);
+
+  const openClusterEdit = async ({id}: LBGroupDTO) => {
+    const g = await fetchDetail(signal => api.getLBGroup(id, signal));
+    if (!g) return;
     const firstMember = (g.member_node_ids || []).map((id) => nodes.find((n) => n.id === id)).find(Boolean);
     setClusterEditGroup(g);
     setClusterEditTab('snell');

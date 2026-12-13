@@ -16,10 +16,10 @@ type userDTO struct {
 	ID                int64   `json:"id"`
 	Username          string  `json:"username"`
 	Enabled           bool    `json:"enabled"`
-	SubToken          string  `json:"sub_token"`
-	SSUPSK16          string  `json:"ss_upsk_16"`
-	SSUPSK32          string  `json:"ss_upsk_32"`
-	STLSPassword      string  `json:"stls_password"`
+	SubToken          string  `json:"sub_token,omitempty"`
+	SSUPSK16          string  `json:"ss_upsk_16,omitempty"`
+	SSUPSK32          string  `json:"ss_upsk_32,omitempty"`
+	STLSPassword      string  `json:"stls_password,omitempty"`
 	TrafficQuotaBytes int64   `json:"traffic_quota_bytes"`
 	BillingResetDay   int     `json:"billing_reset_day"`
 	UsedUpBytes       int64   `json:"used_up_bytes"`
@@ -132,6 +132,7 @@ func (s *server) handleListUsers(w http.ResponseWriter, r *http.Request, _ *auth
 
 	out := make([]userDTO, 0, len(users))
 	for _, u := range users {
+		u.SubToken, u.SSUPSK16, u.SSUPSK32, u.STLSPassword = "", "", "", ""
 		out = append(out, toUserDTO(u, accessMap[u.ID]))
 	}
 	writeJSON(w, http.StatusOK, out)

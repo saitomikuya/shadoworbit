@@ -647,7 +647,13 @@ func (s *server) handleListWebhooks(w http.ResponseWriter, r *http.Request, _ *a
 	}
 	out := make([]webhookChannelDTO, 0, len(channels))
 	for _, ch := range channels {
-		out = append(out, s.toWebhookDTO(r, ch))
+		// Do not fetch a custom template, headers, path or query string for a list.
+		target := "已配置"
+		if u, err := url.Parse(ch.URL); err == nil && u.Host != "" {
+			target = u.Scheme + "://" + u.Host + "/…"
+		}
+		ch.URL, ch.Secret = target, ""
+		out = append(out, webhookChannelDTO{WebhookChannel: ch})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1077,7 +1083,7 @@ type safeSettingsDTO struct {
 	SiteTitle                  string `json:"site_title"`
 	Announcement               string `json:"announcement"`
 	PercentageOnly             bool   `json:"percentage_only"`
-	AdminSubToken              string `json:"admin_sub_token"`
+	AdminSubTokenMasked        string `json:"admin_sub_token_masked"`
 	AlertCooldownMinutes       int    `json:"alert_cooldown_minutes"`
 	WarningThresholdPercent    int    `json:"warning_threshold_percent"`
 	OfflineTimeoutSeconds      int    `json:"offline_timeout_seconds"`
@@ -1089,7 +1095,7 @@ type safeSettingsDTO struct {
 	AlertUserExpired           bool   `json:"alert_user_expired"`
 	AlertUserQuotaExhausted    bool   `json:"alert_user_quota_exhausted"`
 	HuaweiCloudDNSEndpoint     string `json:"huaweicloud_dns_endpoint"`
-	HuaweiCloudDNSAK           string `json:"huaweicloud_dns_ak"`
+	HuaweiCloudDNSAKMasked     string `json:"huaweicloud_dns_ak_masked"`
 	HuaweiCloudDNSSKConfigured bool   `json:"huaweicloud_dns_sk_configured"`
 	HuaweiCloudDNSSKMasked     string `json:"huaweicloud_dns_sk_masked"`
 }
@@ -1102,7 +1108,7 @@ func maskSecret(raw string) string {
 	if len(s) <= 8 {
 		return "****"
 	}
-	return s[:4] + "****" + s[len(s)-4:]
+	return "****" + s[len(s)-4:]
 }
 
 func buildSafeSettingsDTO(all map[string]string) safeSettingsDTO {
@@ -1164,7 +1170,7 @@ func buildSafeSettingsDTO(all map[string]string) safeSettingsDTO {
 		SiteTitle:                  siteTitle,
 		Announcement:               all["announcement"],
 		PercentageOnly:             parseBool("public_percentage_only", false),
-		AdminSubToken:              all["admin_sub_token"],
+		AdminSubTokenMasked:        maskSecret(all["admin_sub_token"]),
 		AlertCooldownMinutes:       parseInt("alert_cooldown_minutes", 15),
 		WarningThresholdPercent:    parseInt("warning_threshold_percent", 85),
 		OfflineTimeoutSeconds:      parseInt("offline_timeout_seconds", 60),
@@ -1176,7 +1182,7 @@ func buildSafeSettingsDTO(all map[string]string) safeSettingsDTO {
 		AlertUserExpired:           parseBool("alert_user_expired", true),
 		AlertUserQuotaExhausted:    parseBool("alert_user_quota_exhausted", true),
 		HuaweiCloudDNSEndpoint:     hwEndpoint,
-		HuaweiCloudDNSAK:           hwAK,
+		HuaweiCloudDNSAKMasked:     maskSecret(hwAK),
 		HuaweiCloudDNSSKConfigured: hwSK != "",
 		HuaweiCloudDNSSKMasked:     maskSecret(hwSK),
 	}
@@ -1214,6 +1220,15 @@ func parseFlexibleString(raw json.RawMessage) (string, error) {
 		return "", errors.New("expected string")
 	}
 	return s, nil
+}
+
+func (s *server) handleAdminSubscription(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
+	token, err := s.store.GetSetting(r.Context(), "admin_sub_token")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read subscription")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"admin_sub_token": token})
 }
 
 func (s *server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
