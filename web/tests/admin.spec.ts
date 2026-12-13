@@ -146,3 +146,29 @@ test('会话验证断网保留登录，修改密码后双标签退出', async ({
   await expect(second.getByRole('button',{name:'修改密码'})).toBeVisible();
   await second.close();
 });
+
+test.describe('跨时区查账', () => {
+  test.use({timezoneId:'America/Los_Angeles'});
+  test('账期按 Panel 时区计算，保留浏览器的原始筛选时刻', async ({admin:page}) => {
+    let zone = 'Asia/Shanghai';
+    await page.route('**/api/v1/admin/traffic/logs**', route => route.fulfill({json:{
+      items:[{id:1,node_id:1,user_id:1,username:'fixture',node_name:'合计验证',
+        start_time:'2026-03-08T06:59:00Z',end_time:'2026-03-08T07:01:00Z',
+        rx_bytes:1024,tx_bytes:1023,log_minute:'2026-03-08T07:01:00Z'}],
+      total_stored:1,matched:1,max_entries:1000,has_more:false,billing_zone:zone,today:'2026-03-08',
+    }}));
+    await page.goto('/admin/traffic');
+    await expect(page.getByText('2026-03-08 14:59',{exact:true}).first()).toBeVisible();
+    await expect(page.getByText('2026-03-08 15:01',{exact:true}).first()).toBeVisible();
+    await expect(page.getByText('1.00 KiB',{exact:true}).first()).toBeVisible();
+    await expect(page.getByText('1023 B',{exact:true}).first()).toBeVisible();
+    zone = 'America/New_York';
+    await page.reload();
+    await expect(page.getByText('2026-03-08 01:59',{exact:true}).first()).toBeVisible();
+    await expect(page.getByText('2026-03-08 03:01',{exact:true}).first()).toBeVisible();
+    const pending = page.waitForRequest(req=>req.url().includes('traffic/logs') &&
+       new URL(req.url()).searchParams.get('from') === '2026-03-08T01:55');
+    await page.getByLabel('开始时间',{exact:true}).fill('2026-03-08T01:55');
+    await pending;
+  });
+});

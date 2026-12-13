@@ -116,3 +116,49 @@ test('断线保留更新时间，恢复后重连', async ({page}) => {
   await expect(page.getByText('实时',{exact:true})).toBeVisible();
   expect(opened).toBeGreaterThan(1);
 });
+
+test('14、50、100 个节点推送下的筛选响应与桌面状态一致', async ({page}) => {
+  let revision = 0;
+  let current = frame(++revision, 14);
+  let push!: (snapshot: PublicStatusSnapshot) => void;
+  await page.route('**/api/v1/public/status', route => route.fulfill({json:current}));
+  await page.routeWebSocket('**/api/v1/public/ws', socket => {
+    push = payload => socket.send(JSON.stringify(payload));
+  });
+  await page.goto('/');
+  const rows = page.locator('.so-node');
+  await expect(rows).toHaveCount(14);
+  await expect.poll(() => Boolean(push)).toBe(true);
+  const box = page.getByRole('searchbox');
+  for (const n of [14,50,100]) {
+    current = frame(++revision,n);
+    push(current);
+    await expect(rows).toHaveCount(n);
+    const samples: number[] = [];
+    for (let i=0; i<6; i++) {
+      current = frame(++revision,n);
+      current.nodes[i].cpu_percent = i+42;
+      push(current);
+      const started = Date.now();
+      await box.fill('节点 ' + n);
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first()).toContainText('节点 ' + n);
+      samples.push(Date.now() - started);
+      await box.clear();
+      await expect(rows).toHaveCount(n);
+    }
+    console.log('filter end-to-end ms',n,samples.join(','));
+  }
+  const states = ['在线','在线','部分异常','在线','离线','流量保护','维护中','待上报'];
+  for (let i=0; i<states.length; i++) await expect(rows.nth(i)).toContainText(states[i]);
+  await page.setViewportSize({width:320,height:640});
+  await page.addStyleTag({content:'html { font-size: 125% !important }'});
+  await expect(box).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({width:1440,height:900});
+  await page.getByRole('button',{name:'切换表格视图'}).click();
+  const table = page.getByRole('table');
+  for (let i=0; i<states.length; i++) {
+    await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'节点 ' + (i+1),exact:true})})).toContainText(states[i]);
+  }
+});
