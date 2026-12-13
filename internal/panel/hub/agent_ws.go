@@ -21,9 +21,14 @@ import (
 	"snell-panel/internal/protocol"
 )
 
+// Only consecutive config frames may share a slot. Commands and metric ACKs
+// are ordering barriers. The first handshake never waits in the merge window.
+const configMergeWindow = 40 * time.Millisecond
+
 type outboundFrame struct {
-	bytes    []byte
-	revision int64 // zero for messages other than config_sync
+	mergeable bool
+	bytes     []byte
+	revision  int64 // zero for messages other than config_sync
 }
 
 type agentSession struct {
@@ -32,7 +37,10 @@ type agentSession struct {
 	conn                 *websocket.Conn
 	ctx                  context.Context
 	cancel               context.CancelFunc
-	sendCh               chan outboundFrame
+	sendCh               chan *outboundFrame
+	queueMu              sync.Mutex
+	pending              *outboundFrame
+	merged               *atomic.Uint64
 	superseded           atomic.Bool
 	connectedFromOffline atomic.Bool
 	// Legacy senders generate a fresh ID for every sample. Retain a small
@@ -58,8 +66,24 @@ func (s *agentSession) queue(payload []byte, revision int64) error {
 	default:
 	}
 
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	if revision > 0 && s.pending != nil {
+		if revision >= s.pending.revision {
+			s.pending.bytes = payload
+			s.pending.revision = revision
+		}
+		s.merged.Add(1)
+		return nil
+	}
+	// Config callers hold syncMu, ordinary frames never read lastSyncedRev.
+	frame := &outboundFrame{bytes: payload, revision: revision, mergeable: revision > 0 && s.lastSyncedRev >= 0}
+	s.pending = nil
+	if frame.mergeable {
+		s.pending = frame
+	}
 	select {
-	case s.sendCh <- outboundFrame{payload, revision}:
+	case s.sendCh <- frame:
 		return nil
 	case <-s.ctx.Done():
 		return ErrNodeOffline
@@ -124,8 +148,8 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 		conn:          conn,
 		ctx:           sessCtx,
 		cancel:        sessCancel,
-		sendCh:        make(chan outboundFrame, agentSendQueueCap),
-		lastSyncedRev: -1,
+		sendCh:        make(chan *outboundFrame, agentSendQueueCap),
+		lastSyncedRev: -1, merged: &h.mergedConfigs,
 	}
 
 	now := h.now().UTC()
@@ -316,6 +340,20 @@ func (h *Hub) runAgentWriteLoop(s *agentSession, wg *sync.WaitGroup) {
 		case <-s.ctx.Done():
 			return
 		case payload := <-s.sendCh:
+			if payload.mergeable {
+				timer := time.NewTimer(configMergeWindow)
+				select {
+				case <-s.ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				s.queueMu.Lock()
+				if s.pending == payload {
+					s.pending = nil
+				}
+				s.queueMu.Unlock()
+			}
 			wctx, cancel := context.WithTimeout(s.ctx, h.writeTimeout)
 			err := s.conn.Write(wctx, websocket.MessageText, payload.bytes)
 			cancel()
@@ -328,6 +366,7 @@ func (h *Hub) runAgentWriteLoop(s *agentSession, wg *sync.WaitGroup) {
 				return
 			}
 			if payload.revision > 0 {
+				h.sentConfigs.Add(1)
 				h.mu.Lock()
 				if h.sessions[s.nodeID] == s {
 					tel := h.telemetry[s.nodeID]

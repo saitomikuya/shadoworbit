@@ -141,11 +141,13 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request, _ *auth.
 		return
 	}
 	summaries := make([]overviewNode, 0, len(nodes))
+	var pending int64
 	for _, n := range nodes {
 		v := s.toNodeDTO(n, "")
+		pending += int64(v.PendingBatches)
 		summaries = append(summaries, overviewNode{MetricsReady: v.MetricsReady, Maintenance: maint[v.ID], ID: v.ID, Name: v.Name, Region: v.RegionTag, Arch: v.AgentArch, Status: v.Status, Enabled: v.Enabled, Snell: v.SnellConfig.Enabled, SS: v.SSConfig.Enabled, CoreA: v.CoreAHealthy, CoreB: v.CoreBHealthy, RX: v.RxBPS, TX: v.TxBPS, CycleRX: v.CycleRxBytes, CycleTX: v.CycleTxBytes, Revision: v.ConfigRevision, Reported: v.ReportedConfigRevision})
 	}
-	result := map[string]any{"nodes": summaries, "database": s.store.DBTimings()}
+	result := map[string]any{"nodes": summaries, "database": s.store.DBTimings(), "scheduler": s.sched.Diagnostics(), "pending_batches": pending}
 	if users, err := s.listUserSummaries(ctx, nodes, time.Now()); err == nil {
 		usable := 0
 		var used uint64

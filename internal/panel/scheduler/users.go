@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"snell-panel/internal/panel/store"
 	"snell-panel/internal/panel/webhook"
-	"time"
 )
 
 func isUserExpired(u *store.User, nowUTC time.Time) bool {
@@ -31,22 +31,7 @@ func (s *Scheduler) SweepUsers(ctx context.Context, now time.Time) error {
 	if now.IsZero() {
 		now = s.now()
 	}
-	nowUTC := now.UTC()
-
-	users, err := s.store.ListUsers(ctx)
-	if err != nil {
-		return err
-	}
-
-	present := make(map[int64]struct{}, len(users))
-	ids := make([]int64, 0, len(users))
-	for _, u := range users {
-		present[u.ID] = struct{}{}
-		ids = append(ids, u.ID)
-	}
-	s.pruneUserStates(present)
-
-	return s.evaluateUserIDs(ctx, ids, nowUTC)
+	return s.evaluateUserIDs(ctx, nil, now.UTC())
 }
 
 // EvaluateUsers evaluates the specified user IDs for expiry and quota exhaustion transitions,
@@ -62,78 +47,92 @@ func (s *Scheduler) EvaluateUsers(ctx context.Context, userIDs []int64) error {
 		return nil
 	}
 
-	seen := make(map[int64]struct{}, len(userIDs))
-	uniqueIDs := make([]int64, 0, len(userIDs))
-	for _, id := range userIDs {
-		if id <= 0 {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		uniqueIDs = append(uniqueIDs, id)
-	}
-	if len(uniqueIDs) == 0 {
-		return nil
-	}
+	return s.evaluateUserIDs(ctx, userIDs, s.now().UTC())
+}
 
-	return s.evaluateUserIDs(ctx, uniqueIDs, s.now().UTC())
+func lifecycleOf(user *store.User, now time.Time) userLifecycleState {
+	return userLifecycleState{expired: isUserExpired(user, now), exhausted: isUserQuotaExhausted(user)}
+}
+
+// Lock candidate stripes in a fixed order, re-read only their rows, and
+// release before building any node configs. Billing holds one stripe at a time.
+func (s *Scheduler) lockLifecycle(ids []int64) func() {
+	var wanted [128]bool
+	for _, id := range ids {
+		wanted[uint64(id)%128] = true
+	}
+	for i, yes := range wanted {
+		if yes {
+			s.userLocks[i].Lock()
+		}
+	}
+	return func() {
+		for i, yes := range wanted {
+			if yes {
+				s.userLocks[i].Unlock()
+			}
+		}
+	}
 }
 
 func (s *Scheduler) evaluateUserIDs(ctx context.Context, userIDs []int64, nowUTC time.Time) error {
-	affectedSet := make(map[int64]struct{})
-	affectedNodes := make([]int64, 0)
-
-	var expiredAlerts []webhook.AlertEvent
-	var quotaAlerts []webhook.AlertEvent
-
-	for _, uid := range userIDs {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	// SQLite deduplicates the supplied IDs. Track only non-active states and
+	// check missing IDs from the start of this scan (not newly created IDs).
+	missing := make(map[int64]struct{})
+	s.mu.Lock()
+	if userIDs == nil {
+		for id := range s.userStates {
+			missing[id] = struct{}{}
 		}
-
-		mu := s.userLock(uid)
-		mu.Lock()
-
-		user, err := s.store.GetUserByID(ctx, uid)
-		if err != nil {
-			mu.Unlock()
-			if errors.Is(err, store.ErrNotFound) {
-				s.deleteUserState(uid)
-				continue
+	} else {
+		for _, id := range userIDs {
+			if id > 0 {
+				missing[id] = struct{}{}
 			}
-			return err
 		}
+	}
+	s.mu.Unlock()
+	users, err := s.store.LifecycleUsers(ctx, userIDs)
+	if err != nil {
+		return err
+	}
+	var changed []int64
+	s.mu.Lock()
+	for i := range users {
+		u := &users[i]
+		delete(missing, u.ID)
+		if s.userStates[u.ID] != lifecycleOf(u, nowUTC) {
+			changed = append(changed, u.ID)
+		}
+	}
+	for id := range missing {
+		delete(s.userStates, id)
+	}
+	s.mu.Unlock()
+	if len(changed) == 0 {
+		return ctx.Err()
+	}
 
-		nowExpired := isUserExpired(user, nowUTC)
-		nowExhausted := isUserQuotaExhausted(user)
-
+	unlock := s.lockLifecycle(changed)
+	users, err = s.store.LifecycleUsers(ctx, changed)
+	if err != nil {
+		unlock()
+		return err
+	}
+	var reconfigure []int64
+	var expiredAlerts, quotaAlerts []webhook.AlertEvent
+	for i := range users {
+		user := &users[i]
+		next := lifecycleOf(user, nowUTC)
 		s.mu.Lock()
 		prev := s.userStates[user.ID]
-		s.userStates[user.ID] = userLifecycleState{
-			expired:   nowExpired,
-			exhausted: nowExhausted,
-		}
 		s.mu.Unlock()
-
-		newlyExpired := !prev.expired && nowExpired
-		newlyExhausted := !prev.exhausted && nowExhausted
-		recoveredToActive := (prev.expired || prev.exhausted) && !nowExpired && !nowExhausted
+		newlyExpired := !prev.expired && next.expired
+		newlyExhausted := !prev.exhausted && next.exhausted
+		recoveredToActive := (prev.expired || prev.exhausted) && !next.expired && !next.exhausted
 
 		if user.Enabled && (newlyExpired || newlyExhausted || recoveredToActive) {
-			nodeIDs, err := s.store.GetUserNodeIDs(ctx, user.ID)
-			if err != nil {
-				mu.Unlock()
-				return err
-			}
-			for _, nid := range nodeIDs {
-				if _, ok := affectedSet[nid]; !ok {
-					affectedSet[nid] = struct{}{}
-					affectedNodes = append(affectedNodes, nid)
-				}
-			}
-
+			reconfigure = append(reconfigure, user.ID)
 			if newlyExpired {
 				expiredAlerts = append(expiredAlerts, webhook.AlertEvent{
 					Type:       webhook.EventUserExpired,
@@ -163,16 +162,27 @@ func (s *Scheduler) evaluateUserIDs(ctx context.Context, userIDs []int64, nowUTC
 			}
 		}
 
-		mu.Unlock()
 	}
 
-	if len(affectedNodes) > 0 {
-		if err := s.store.BumpNodesConfigRevision(ctx, affectedNodes); err != nil {
-			return err
+	affectedNodes, err := s.store.BumpAuthorizedNodes(ctx, reconfigure)
+	if err != nil {
+		unlock()
+		return err // don't consume a transition that wasn't durably scheduled
+	}
+	s.mu.Lock()
+	for _, id := range changed {
+		delete(s.userStates, id)
+	}
+	for i := range users {
+		if st := lifecycleOf(&users[i], nowUTC); st != (userLifecycleState{}) {
+			s.userStates[users[i].ID] = st
 		}
-		for _, nid := range affectedNodes {
-			s.syncNodeIgnoringOffline(ctx, nid)
-		}
+	}
+	s.mu.Unlock()
+	unlock()
+
+	for _, nid := range affectedNodes {
+		s.syncNodeIgnoringOffline(ctx, nid)
 	}
 
 	if len(expiredAlerts) > 0 && s.isAlertEnabled(ctx, settingAlertUserExpired) {
@@ -207,22 +217,6 @@ func (s *Scheduler) clearUserExhausted(userID int64) {
 	if st, ok := s.userStates[userID]; ok {
 		st.exhausted = false
 		s.userStates[userID] = st
-	}
-	s.mu.Unlock()
-}
-
-func (s *Scheduler) deleteUserState(userID int64) {
-	s.mu.Lock()
-	delete(s.userStates, userID)
-	s.mu.Unlock()
-}
-
-func (s *Scheduler) pruneUserStates(present map[int64]struct{}) {
-	s.mu.Lock()
-	for id := range s.userStates {
-		if _, ok := present[id]; !ok {
-			delete(s.userStates, id)
-		}
 	}
 	s.mu.Unlock()
 }

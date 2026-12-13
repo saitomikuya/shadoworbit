@@ -215,6 +215,12 @@ export interface Overview {
   users?: {total: number; usable: number; used_bytes: number};
   webhooks?: {total: number; enabled: number};
   database: Record<string, number>;
+  pending_batches?: number;
+  scheduler?: {
+    sweeps: number; last_us: number; age_ms: number; lag_ms: number; failed: boolean;
+    dns_pending: number; dns_merged: number; dns_overflow: number;
+    config_sent: number; config_merged: number;
+  };
 }
 
 export interface NodeUpsertRequest {

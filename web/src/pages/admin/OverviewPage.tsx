@@ -19,6 +19,7 @@ import { formatBytes, formatSpeed } from '../../utils/format';
 export function OverviewPage() {
   const [overview, setOverview] = useState<Overview>();
   const nodes = overview?.nodes ?? [];
+  const health = overview?.scheduler;
   const current = useRef<AbortController>();
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -143,6 +144,28 @@ export function OverviewPage() {
           </Link>
         </div>
       </div>
+
+      {health && (
+        <details className="card px-4 text-sm text-slate-700 dark:text-slate-200">
+          <summary className="cursor-pointer py-3 font-medium">
+            运行诊断
+            <span className="ml-2 text-xs">
+              {health.failed ? '上轮巡检有错误' : health.lag_ms > 5000 ? '巡检延迟' :
+                health.sweeps ? `巡检 ${(health.last_us / 1000).toFixed(1)} ms` : '首次巡检中'}
+              {' · '}待确认 {overview?.pending_batches ?? '—'} 批
+            </span>
+          </summary>
+          <div className="grid gap-2 border-t border-slate-200 py-3 text-xs leading-5 tabular-nums sm:grid-cols-2 dark:border-slate-700">
+            <div>调度 · {health.sweeps} 轮，当前滞后 {(health.lag_ms / 1000).toFixed(1)} 秒</div>
+            <div>配置 · 已发送 {health.config_sent} 次，合并 {health.config_merged} 次</div>
+            <div>DNS · 待处理 {health.dns_pending} 项，合并 {health.dns_merged} 次，队满 {health.dns_overflow} 次</div>
+            <div>数据库 · 写连接累计等待 {overview?.database?.writer_wait_ms ?? '—'} ms，事务 {overview?.database?.transactions ?? '—'} 次</div>
+            <p className="text-slate-600 sm:col-span-2 dark:text-slate-400">
+              累计数自面板启动起计算。待确认批数来自节点最近一次上报，离线节点可能还有未上报的流量。
+            </p>
+          </div>
+        </details>
+      )}
 
       {pausedCount > 0 && (
         <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">

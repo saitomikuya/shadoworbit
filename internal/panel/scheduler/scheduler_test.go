@@ -90,7 +90,7 @@ func (m *mockNotifier) WaitEvent(t *testing.T, timeout time.Duration) webhook.Al
 	}
 }
 
-func openTestStore(t *testing.T) *store.Store {
+func openTestStore(t testing.TB) *store.Store {
 	t.Helper()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "scheduler_test.db")
@@ -105,7 +105,7 @@ func openTestStore(t *testing.T) *store.Store {
 	return st
 }
 
-func createTestNode(t *testing.T, st *store.Store, name string, enabled bool) (*store.Node, string) {
+func createTestNode(t testing.TB, st *store.Store, name string, enabled bool) (*store.Node, string) {
 	t.Helper()
 	rawTok, tokHash, err := auth.GenerateNodeTokenPair()
 	if err != nil {
@@ -162,7 +162,7 @@ func createTestNode(t *testing.T, st *store.Store, name string, enabled bool) (*
 	return n, rawTok
 }
 
-func createTestUser(t *testing.T, st *store.Store, username string, enabled bool) *store.User {
+func createTestUser(t testing.TB, st *store.Store, username string, enabled bool) *store.User {
 	t.Helper()
 	subTok, err := auth.GenerateSubToken()
 	if err != nil {

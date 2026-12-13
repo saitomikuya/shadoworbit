@@ -48,6 +48,7 @@ type Scheduler struct {
 	nodeLocks, userLocks, groupLocks, ddnsLocks [128]sync.Mutex
 
 	kernelsMu sync.Mutex
+	sweeps    sweepMonitor
 
 	mu         sync.Mutex
 	nodeWarned map[int64]bool
@@ -178,7 +179,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.started = true
 	loopCtx := s.ctx
-	s.wg.Add(1 + dnsWorkers)
+	s.wg.Add(2 + dnsWorkers)
 	s.lifecycleMu.Unlock()
 
 	s.WireHub()
@@ -187,6 +188,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 		go s.runDNS(loopCtx)
 	}
 	go s.runLoop(loopCtx)
+	go s.runMaintenance(loopCtx)
 }
 
 // Stop cancels the scheduler's internal context and waits for all background goroutines
@@ -222,6 +224,20 @@ func (s *Scheduler) runLoop(ctx context.Context) {
 	sweepTicker := time.NewTicker(s.sweepInterval)
 	defer sweepTicker.Stop()
 
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-sweepTicker.C:
+			s.runSweep(ctx)
+		}
+	}
+}
+
+// Remote release discovery and log retention never hold up heartbeats,
+// threshold enforcement or account expiry.
+func (s *Scheduler) runMaintenance(ctx context.Context) {
+	defer s.wg.Done()
 	var pruneTicker *time.Ticker
 	var pruneCh <-chan time.Time
 	if s.trafficLogPruneInterval > 0 {
@@ -237,31 +253,22 @@ func (s *Scheduler) runLoop(ctx context.Context) {
 		kernelCh = kernelTicker.C
 		defer kernelTicker.Stop()
 
-		// Warm empty GitHub release cache in background without blocking startup.
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			if s.store == nil || ctx.Err() != nil {
-				return
-			}
+		if s.store != nil && ctx.Err() == nil {
 			cache, err := s.readKernelCache(ctx)
-			if err != nil || (len(cache.SingBox) > 0 && len(cache.ShadowTLS) > 0) {
-				return
+			if err == nil && (len(cache.SingBox) == 0 || len(cache.ShadowTLS) == 0) {
+				syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				if _, err := s.SyncKernels(syncCtx); err != nil && ctx.Err() == nil {
+					s.logger.Warn("scheduler: initial kernel sync failed", "err", err)
+				}
+				cancel()
 			}
-			syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			if _, err := s.SyncKernels(syncCtx); err != nil && ctx.Err() == nil {
-				s.logger.Warn("scheduler: initial kernel sync failed", "err", err)
-			}
-		}()
+		}
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-sweepTicker.C:
-			s.runSweep(ctx)
 		case <-pruneCh:
 			if s.store != nil {
 				if _, err := s.store.PruneConfiguredTrafficUsageLogs(ctx); err != nil && ctx.Err() == nil {
@@ -280,8 +287,12 @@ func (s *Scheduler) runSweep(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	started := time.Now()
+	failed := false
+	defer func() { s.sweeps.finish(started, failed || ctx.Err() != nil) }()
 	if s.hub != nil {
 		if err := s.hub.CheckHeartbeats(ctx, 0); err != nil && !errors.Is(err, hub.ErrHubClosed) && ctx.Err() == nil {
+			failed = true
 			s.logger.Warn("scheduler: check heartbeats failed", "err", err)
 		}
 	}
@@ -290,24 +301,28 @@ func (s *Scheduler) runSweep(ctx context.Context) {
 	}
 	now := s.now()
 	if err := s.RunBillingResets(ctx, now); err != nil && ctx.Err() == nil {
+		failed = true
 		s.logger.Warn("scheduler: billing resets failed", "err", err)
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	if err := s.SweepNodeThresholds(ctx); err != nil && ctx.Err() == nil {
+		failed = true
 		s.logger.Warn("scheduler: sweep node thresholds failed", "err", err)
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	if err := s.SweepUsers(ctx, now); err != nil && ctx.Err() == nil {
+		failed = true
 		s.logger.Warn("scheduler: sweep users failed", "err", err)
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	if err := s.RefreshDNSRouting(ctx, false); err != nil && ctx.Err() == nil {
+		failed = true
 		s.logger.Warn("scheduler: DNS routing refresh failed", "err", err)
 	}
 }
@@ -325,7 +340,7 @@ func (s *Scheduler) notify(ctx context.Context, evt webhook.AlertEvent) {
 }
 
 func (s *Scheduler) syncNodeIgnoringOffline(ctx context.Context, nodeID int64) {
-	if s.hub == nil {
+	if s.hub == nil || !s.hub.IsOnline(nodeID) {
 		return
 	}
 	if err := s.hub.SyncNode(ctx, nodeID); err != nil &&

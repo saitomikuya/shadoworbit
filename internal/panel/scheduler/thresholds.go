@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
 	"strconv"
 	"strings"
+	"time"
 
 	"snell-panel/internal/panel/store"
 	"snell-panel/internal/panel/webhook"
@@ -33,18 +33,20 @@ func (s *Scheduler) EvaluateNodeThreshold(ctx context.Context, nodeID int64) err
 	mu.Lock()
 	defer mu.Unlock()
 
-	node, err := s.store.GetNodeByID(ctx, nodeID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			s.setNodeWarned(nodeID, false)
+	for attempt := 0; attempt < 3; attempt++ {
+		node, err := s.store.GetNodeByID(ctx, nodeID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				s.setNodeWarned(nodeID, false)
+			}
+			return err
 		}
-		return err
+		err = s.evaluateNodeLocked(ctx, node)
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
 	}
-	err = s.evaluateNodeLocked(ctx, node)
-	if errors.Is(err, store.ErrNotFound) {
-		s.setNodeWarned(nodeID, false)
-	}
-	return err
+	return store.ErrConflict
 }
 
 // SweepNodeThresholds evaluates all nodes' traffic threshold state machines
@@ -57,7 +59,7 @@ func (s *Scheduler) SweepNodeThresholds(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
-	nodes, err := s.store.ListNodes(ctx)
+	nodes, err := s.store.TrafficStates(ctx)
 	if err != nil {
 		return err
 	}
@@ -68,29 +70,24 @@ func (s *Scheduler) SweepNodeThresholds(ctx context.Context) error {
 	}
 	s.pruneNodeWarned(present)
 
+	pct, enabled := s.readWarningThresholdPercent(ctx)
 	for _, n := range nodes {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		mu := s.nodeLock(n.ID)
-		mu.Lock()
-		fresh, err := s.store.GetNodeByID(ctx, n.ID)
-		if err != nil {
-			mu.Unlock()
-			if errors.Is(err, store.ErrNotFound) {
-				s.setNodeWarned(n.ID, false)
-				continue
-			}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		evalErr := s.evaluateNodeLocked(ctx, fresh)
-		mu.Unlock()
-		if evalErr != nil {
-			if errors.Is(evalErr, store.ErrNotFound) {
-				s.setNodeWarned(n.ID, false)
-				continue
-			}
-			return evalErr
+		counted := CountedTraffic(n.RX, n.TX, n.Mode)
+		pause := n.Threshold > 0 && counted >= n.Threshold
+		warn := pause || (enabled && n.Enabled && reachesWarning(n.Threshold, counted, pct))
+		s.mu.Lock()
+		changed := pause != n.Paused || warn != s.nodeWarned[n.ID]
+		s.mu.Unlock()
+		if !changed {
+			continue
+		}
+		// The scan is only a hint. Re-check the current row under its lock
+		// so a concurrent settlement cannot be undone by an old snapshot.
+		if err := s.EvaluateNodeThreshold(ctx, n.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
 		}
 	}
 	return nil
@@ -104,10 +101,7 @@ func (s *Scheduler) evaluateNodeLocked(ctx context.Context, node *store.Node) er
 	if node.TrafficThresholdBytes > 0 && counted >= node.TrafficThresholdBytes {
 		if !node.IsTrafficPaused {
 			reason := fmt.Sprintf("traffic threshold reached (%d / %d bytes, mode=%s)", counted, node.TrafficThresholdBytes, node.TrafficCountMode)
-			if err := s.store.SetNodeTrafficPaused(ctx, node.ID, true, reason); err != nil {
-				return err
-			}
-			if _, err := s.store.IncrementNodeConfigRevision(ctx, node.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.store.TransitionPause(ctx, node, true, reason, false, time.Time{}); err != nil {
 				return err
 			}
 			s.syncNodeIgnoringOffline(ctx, node.ID)
@@ -138,14 +132,8 @@ func (s *Scheduler) evaluateNodeLocked(ctx context.Context, node *store.Node) er
 
 	// 2. Auto-recovery when previously paused and threshold raised/removed or traffic dropped.
 	if node.IsTrafficPaused && (node.TrafficThresholdBytes <= 0 || counted < node.TrafficThresholdBytes) {
-		if err := s.store.SetNodeTrafficPaused(ctx, node.ID, false, ""); err != nil {
-			return err
-		}
 		online, lastSeen := s.hubConnectionState(node.ID)
-		if err := s.store.SetNodeConnectionStatus(ctx, node.ID, online, lastSeen); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		if _, err := s.store.IncrementNodeConfigRevision(ctx, node.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := s.store.TransitionPause(ctx, node, false, "", online, lastSeen); err != nil {
 			return err
 		}
 		s.syncNodeIgnoringOffline(ctx, node.ID)
@@ -181,12 +169,8 @@ func (s *Scheduler) evaluateNodeLocked(ctx context.Context, node *store.Node) er
 		return nil
 	}
 
-	th := uint64(node.TrafficThresholdBytes)
-	p := uint64(warnPct)
-	warnBytes := int64((th/100)*p + ((th%100)*p)/100)
-
-	if warnBytes > 0 && counted >= warnBytes {
-		if node.Enabled && s.claimNodeWarned(node.ID) {
+	if node.Enabled && reachesWarning(node.TrafficThresholdBytes, counted, warnPct) {
+		if s.claimNodeWarned(node.ID) {
 			s.notify(ctx, webhook.AlertEvent{
 				Type:       webhook.EventTrafficWarning,
 				Severity:   webhook.SeverityWarning,
@@ -205,6 +189,15 @@ func (s *Scheduler) evaluateNodeLocked(ctx context.Context, node *store.Node) er
 	}
 
 	return nil
+}
+
+func reachesWarning(threshold, counted int64, pct int) bool {
+	if threshold <= 0 || pct <= 0 || pct >= 100 {
+		return false
+	}
+	// Divide first so even MaxInt64 thresholds are safe.
+	warnBytes := (threshold/100)*int64(pct) + ((threshold%100)*int64(pct))/100
+	return warnBytes > 0 && counted >= warnBytes
 }
 
 func (s *Scheduler) readWarningThresholdPercent(ctx context.Context) (int, bool) {

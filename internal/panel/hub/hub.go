@@ -45,6 +45,8 @@ type Hub struct {
 
 	nextSessionID atomic.Uint64
 	nextReqSeq    atomic.Uint64
+	mergedConfigs atomic.Uint64
+	sentConfigs   atomic.Uint64
 
 	mu             sync.RWMutex
 	closed         bool
@@ -241,6 +243,11 @@ func (h *Hub) GetKernelUpdateStatus(nodeID int64) (KernelUpdateStatus, bool) {
 	st, ok := h.kernelUpdates[nodeID]
 	h.mu.RUnlock()
 	return st, ok
+}
+
+// DispatchStats counts successful config writes and redundant frames merged in this process.
+func (h *Hub) DispatchStats() (sent, merged uint64) {
+	return h.sentConfigs.Load(), h.mergedConfigs.Load()
 }
 
 // IsOnline reports whether nodeID currently has an active agent WS session.
