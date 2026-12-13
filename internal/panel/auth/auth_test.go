@@ -48,6 +48,15 @@ func (m *mockSettingsStore) SetSetting(_ context.Context, key, value string) err
 	return nil
 }
 
+func (m *mockSettingsStore) SetSettingsBatch(_ context.Context, values map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, v := range values {
+		m.data[k] = v
+	}
+	return nil
+}
+
 func (m *mockSettingsStore) SetSettingIfAbsent(_ context.Context, key, value string) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -131,6 +140,16 @@ func TestBcryptPasswordAndLogin(t *testing.T) {
 	}
 	if err := svc.ChangePassword(ctx, "pass123", "newStrongPass!"); err != nil {
 		t.Fatalf("ChangePassword failed: %v", err)
+	}
+	if _, err := svc.VerifyJWT(tok); !errors.Is(err, ErrInvalidToken) {
+		t.Fatal("pre-change token survived")
+	}
+	restarted, err := NewService(ctx, ms, Config{BcryptCost: bcrypt.MinCost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.VerifyJWT(tok); !errors.Is(err, ErrInvalidToken) {
+		t.Fatal("revocation did not survive restart")
 	}
 	if _, err := svc.Login(ctx, "pass123"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatal("old password should fail after ChangePassword")
@@ -578,7 +597,7 @@ func TestEncryptDecryptNodeTokenAndStoreIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SeedDefaults(ctx, store.SeedConfig{}); err != nil {
+	if err := st.SeedDefaults(ctx, store.SeedConfig{AdminInitialPass: "fixture-only-test"}); err != nil {
 		st.Close()
 		t.Fatal(err)
 	}

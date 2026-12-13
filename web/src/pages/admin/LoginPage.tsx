@@ -25,7 +25,7 @@ export function LoginPage() {
       await login(password);
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        setError(err.status === 401 ? '密码错误，请重试' : err.message);
       } else {
         setError('登录失败');
       }

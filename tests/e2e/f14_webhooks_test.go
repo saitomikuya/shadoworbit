@@ -50,7 +50,7 @@ func TestF14_Tier1_WebhookCRUDAndTestPush(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Create
 	st, created, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -129,7 +129,7 @@ func TestF14_Tier1_FeishuInteractiveCardAndHMACSignature(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	secret := "feishu_hmac_secret_2026"
 	st, wh, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -206,7 +206,7 @@ func TestF14_Tier1_DingTalkMarkdownAndSECQuerySign(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	secret := "SEC_dingtalk_e2e_secret"
 	st, wh, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -278,7 +278,7 @@ func TestF14_Tier1_WeComMarkdownPayload(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, wh, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
 		Name:             "WeCom Channel",
@@ -320,7 +320,7 @@ func TestF14_Tier1_CustomJSONTemplateAndCustomHeaders(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	secretCfg := `{"headers":{"Authorization":"Bearer custom-secret-token","X-Alert-Source":"snell-e2e"},"template":"{\"event\":{{jsonQuote .Type}},\"target\":{{jsonQuote .TargetName}},\"status\":{{jsonQuote .Status}},\"resolved\":{{.Resolved}}}"}`
 	st, wh, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -370,7 +370,7 @@ func TestF14_Tier1_RealTrafficPauseAndResolvedClosureNotification(t *testing.T) 
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, raw, err := client.UpdateSettings(jwt, map[string]any{"alert_cooldown_minutes": 10})
 	if err != nil || st >= 300 {
@@ -445,7 +445,7 @@ func TestF14_Tier2_CooldownSuppressesDuplicateBurstAlerts(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Explicitly set cooldown so default value (5 vs 15) is deterministic
 	st, raw, err := client.UpdateSettings(jwt, map[string]any{"alert_cooldown_minutes": 15})
@@ -500,7 +500,7 @@ func TestF14_Tier2_ResolvedEventBypassesActiveCooldown(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stSet, rawSet, err := client.UpdateSettings(jwt, map[string]any{"alert_cooldown_minutes": 60})
 	if err != nil || stSet < 200 || stSet >= 300 {
@@ -571,7 +571,7 @@ func TestF14_Tier2_DisabledChannelAndUnsubscribedEventReceiveZero(t *testing.T) 
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	for _, req := range []WebhookChannelDTO{
 		{Name: "Disabled", Provider: "custom", URL: whDisabled.URL(), SubscribedEvents: []string{"*"}, Enabled: false},
@@ -619,7 +619,7 @@ func TestF14_Tier2_InvalidProviderURLTemplateAndForbiddenHeadersRejected(t *test
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Precondition + positive control: prove /api/v1/admin/webhooks is mounted and functional
 	if stList, _, listRaw, err := client.ListWebhooks(jwt); err != nil || stList != http.StatusOK {
@@ -723,7 +723,7 @@ func TestF14_Tier2_FailingAndSlowReceiverDoesNotBlockHealthyChannel(t *testing.T
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	for _, req := range []WebhookChannelDTO{
 		{Name: "Failing", Provider: "custom", URL: failSrv.URL(), SubscribedEvents: []string{"process_crashed"}, Enabled: true},
@@ -785,7 +785,7 @@ func TestF14_Tier2_WebhookAuthAndNotFound(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	for _, ep := range []struct {
 		method string

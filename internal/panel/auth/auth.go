@@ -4,20 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
 const (
-	NodeTokenPrefix   = "nd_live_"
-	DefaultJWTIssuer  = "snell-panel"
-	DefaultJWTTTL     = 24 * time.Hour
-	MaxBcryptPassword = 72 // bcrypt hard input limit
+	NodeTokenPrefix     = "nd_live_"
+	DefaultJWTIssuer    = "snell-panel"
+	DefaultJWTTTL       = 24 * time.Hour
+	MaxBcryptPassword   = 72 // bcrypt hard input limit
 	DefaultAdminSubject = "admin"
 
 	SettingAdminPasswordHash = "admin_password_hash"
+	SettingSessionVersion    = "admin_session_version"
 	SettingJWTSecret         = "jwt_secret"
 )
 
@@ -36,6 +39,7 @@ var (
 type SettingsStore interface {
 	GetSetting(ctx context.Context, key string) (string, error)
 	SetSetting(ctx context.Context, key, value string) error
+	SetSettingsBatch(ctx context.Context, values map[string]string) error
 	SetSettingIfAbsent(ctx context.Context, key, value string) (actual string, created bool, err error)
 }
 
@@ -49,11 +53,13 @@ type Config struct {
 
 // Service provides admin authentication, JWT issuance/verification, and password updates.
 type Service struct {
-	store      SettingsStore
-	bcryptCost int
-	tokenTTL   time.Duration
-	issuer     string
-	now        func() time.Time
+	passwordMu     sync.RWMutex
+	sessionVersion atomic.Uint64
+	store          SettingsStore
+	bcryptCost     int
+	tokenTTL       time.Duration
+	issuer         string
+	now            func() time.Time
 
 	secretMu  sync.RWMutex
 	jwtSecret []byte
@@ -99,5 +105,14 @@ func NewService(ctx context.Context, store SettingsStore, cfg Config) (*Service,
 		return nil, err
 	}
 
+	raw, _, err := store.SetSettingIfAbsent(ctx, SettingSessionVersion, "1")
+	if err != nil {
+		return nil, err
+	}
+	version, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || version == 0 {
+		return nil, errors.New("auth: invalid session version")
+	}
+	svc.sessionVersion.Store(version)
 	return svc, nil
 }

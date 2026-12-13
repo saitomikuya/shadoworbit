@@ -170,7 +170,7 @@ func TestF13_Tier1_GetKernelsReturnsBuiltinAndCacheStructure(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, raw, err := client.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/kernels", jwt, nil, nil)
 	if err != nil || st != http.StatusOK {
@@ -239,7 +239,7 @@ func TestF13_Tier1_SyncGitHubReleasesAndPersistCache(t *testing.T) {
 		ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()},
 	})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, syncRaw, err := client.DoJSON(context.Background(), http.MethodPost, "/api/v1/admin/kernels/sync", jwt, nil, nil)
 	if err != nil || st < 200 || st >= 300 {
@@ -269,7 +269,7 @@ func TestF13_Tier1_SyncGitHubReleasesAndPersistCache(t *testing.T) {
 	}
 	panel2 := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client2 := panel2.NewClient()
-	jwt2 := client2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := client2.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, cachedRaw, err := client2.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/kernels", jwt2, nil, nil)
 	if err != nil || st != http.StatusOK {
@@ -284,7 +284,7 @@ func TestF13_Tier1_SnellVersionsBuiltinAndCustomMap(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, raw, err := client.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/kernels/snell-versions", jwt, nil, nil)
 	if err != nil || st != http.StatusOK {
@@ -342,7 +342,7 @@ func TestF13_Tier1_SingleNodeKernelUpdateDispatchesWSPayload(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stNode, node, raw, err := client.CreateNode(jwt, CreateNodeReq{Name: "F13 Single Update", Enabled: f13_boolPtr(true)})
 	if err != nil || (stNode != http.StatusOK && stNode != http.StatusCreated) {
@@ -387,7 +387,7 @@ func TestF13_Tier1_BatchKernelUpdateDispatchesToAllConnectedNodes(t *testing.T) 
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -443,7 +443,7 @@ func TestF13_Tier2_GitHubSyncFailurePreservesCachedVersions(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, raw, err := client.DoJSON(context.Background(), http.MethodPost, "/api/v1/admin/kernels/sync", jwt, nil, nil)
 	if err != nil || st < 200 || st >= 300 {
@@ -477,7 +477,7 @@ func TestF13_Tier2_UpdateRejectsInvalidKernelURLAndSHA256(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	if stK, kRaw, errK := client.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/kernels", jwt, nil, nil); errK != nil || stK != http.StatusOK {
 		t.Fatalf("precondition GET /api/v1/admin/kernels expected 200 OK, got st=%d err=%v body=%s", stK, errK, string(kRaw))
@@ -534,7 +534,7 @@ func TestF13_Tier2_BatchUpdatePartialOnlineAndOfflineNode(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stOn, onlineNode, rawOn, err := client.CreateNode(jwt, CreateNodeReq{Name: "F13 Online", Enabled: f13_boolPtr(true)})
 	if err != nil || (stOn != http.StatusOK && stOn != http.StatusCreated) {
@@ -573,7 +573,7 @@ func TestF13_Tier2_CustomSnellVersionValidation(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	if stS, sRaw, errS := client.DoJSON(context.Background(), http.MethodGet, "/api/v1/admin/kernels/snell-versions", jwt, nil, nil); errS != nil || stS != http.StatusOK {
 		t.Fatalf("precondition GET /api/v1/admin/kernels/snell-versions expected 200 OK, got st=%d err=%v body=%s", stS, errS, string(sRaw))
@@ -670,7 +670,7 @@ func TestF13_Tier2_AgentKernelUpdateEventFeedbackDoesNotPanic(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	whSrv := StartMockWebhookServer(t)
 	st, _, whRaw, err := client.CreateWebhook(jwt, WebhookChannelDTO{

@@ -81,7 +81,7 @@ func TestF10_Tier1_UserCRUDAndEnableDisableToggle(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "F10-CRUD-Node",
@@ -193,7 +193,7 @@ func TestF10_Tier1_UserNodeAccessMatrixSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, nodeA, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "MatrixNodeA",
@@ -281,7 +281,7 @@ func TestF10_Tier1_AdaptiveUPSK16Vs32WithoutResettingCredentials(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "AdaptiveCipherNode",
@@ -378,7 +378,7 @@ func TestF10_Tier1_QuotaEnforcementAndTrafficResetRecovery(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "QuotaNode",
@@ -489,7 +489,7 @@ func TestF10_Tier1_ExpireAtEnforcementAndRenewalRecovery(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "ExpireNode",
@@ -598,7 +598,7 @@ func TestF10_Tier2_ExpiredExpireAtImmediateExclusion(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "ImmediateExpireNode",
@@ -670,7 +670,7 @@ func TestF10_Tier2_ZeroQuotaUnlimited(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "ZeroQuotaNode",
@@ -744,7 +744,7 @@ func TestF10_Tier2_UnauthorizedUserAbsentFromNodeConfigSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, nodeA, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "IsoNodeA",
@@ -814,7 +814,7 @@ func TestF10_Tier2_DuplicateUsernameAndInvalidRequestsRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st1, u1, raw1, err := client.CreateUser(jwt, CreateUserReq{Username: "dup_user_f10"})
 	if err != nil || (st1 != http.StatusOK && st1 != http.StatusCreated) {
@@ -884,7 +884,7 @@ func TestF10_Tier2_ResetKeysRotationAndWSSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:    "KeyRotateNode",

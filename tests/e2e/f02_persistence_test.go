@@ -32,7 +32,7 @@ func TestF02_Tier1_FreshBootstrapAutoMigrationAndSeeds(t *testing.T) {
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client := panel.NewClient()
 
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, tpls, raw, err := client.ListTemplates(jwt)
 	if err != nil || st != http.StatusOK {
@@ -96,7 +96,7 @@ func TestF02_Tier1_RestartDurabilityAllEntities(t *testing.T) {
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, dnsGrp, _, err := client.CreateDNSRuleGroup(jwt, "PersistDNS", []string{"netflix.com", "^hulu.com"})
 	if err != nil {
@@ -156,7 +156,7 @@ func TestF02_Tier1_RestartDurabilityAllEntities(t *testing.T) {
 
 	panel2 := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client2 := panel2.NewClient()
-	jwt2 := client2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := client2.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, gotNode, _, err := client2.GetNode(jwt2, node.ID)
 	if err != nil || gotNode.Name != "PersistNode" || gotNode.DNSRuleGroupID == nil || *gotNode.DNSRuleGroupID != dnsGrp.ID {
@@ -207,7 +207,7 @@ func TestF02_Tier1_TrafficCountersAndDailyLogsSurviveRestart(t *testing.T) {
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:              "TrafficPersistNode",
@@ -263,7 +263,7 @@ func TestF02_Tier1_TrafficCountersAndDailyLogsSurviveRestart(t *testing.T) {
 
 	panel2 := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client2 := panel2.NewClient()
-	jwt2 := client2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := client2.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, gotN, _, err := client2.GetNode(jwt2, node.ID)
 	if err != nil || gotN.CycleRxBytes != 1234567 || gotN.CycleTxBytes != 2345678 {
@@ -284,7 +284,7 @@ func TestF02_Tier1_ForeignKeyCascadeOnDelete(t *testing.T) {
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "CascadeNode", Enabled: boolPtr(true)})
 	if err != nil {
@@ -369,7 +369,7 @@ func TestF02_Tier2_UniqueConstraintConflictReturns4xx(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, _, raw, err := client.CreateUser(jwt, CreateUserReq{Username: "unique_alice"})
 	if err != nil || st >= 300 {
@@ -392,7 +392,7 @@ func TestF02_Tier2_InvalidForeignKeyRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	missingGrp := int64(999999)
 	st, _, raw, err := client.CreateNode(jwt, CreateNodeReq{
@@ -423,7 +423,7 @@ func TestF02_Tier2_ConcurrentReadsAndWritesUnderWAL(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 200)
@@ -476,7 +476,7 @@ func TestF02_Tier2_SIGKILLCrashRecovery(t *testing.T) {
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "CrashSurvivor", Enabled: boolPtr(true)})
 	if err != nil {
@@ -493,7 +493,7 @@ func TestF02_Tier2_SIGKILLCrashRecovery(t *testing.T) {
 
 	panel2 := StartPanel(env, PanelConfig{DBPath: dbPath})
 	client2 := panel2.NewClient()
-	jwt2 := client2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := client2.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, gotNode, _, err := client2.GetNode(jwt2, node.ID)
 	if err != nil || gotNode.Name != "CrashSurvivor" {

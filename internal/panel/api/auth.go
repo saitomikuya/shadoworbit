@@ -21,12 +21,24 @@ type changePasswordRequest struct {
 }
 
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	useCookie := r.Header.Get("X-ShadowOrbit-Request") != ""
+	if useCookie && !browserRequest(r) {
+		writeError(w, http.StatusForbidden, "same-origin request required")
+		return
+	}
+
 	var req loginRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
 
+	finish, ok := s.loginAttempts.begin(w, r)
+	if !ok {
+		return
+	}
+	failed := true
+	defer func() { finish(failed) }()
 	token, err := s.auth.Login(r.Context(), req.Password)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
@@ -37,6 +49,12 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	failed = false
+	if useCookie {
+		setSession(w, r, token)
+		writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
+		return
+	}
 	writeJSON(w, http.StatusOK, loginResponse{
 		Token: token,
 	})
@@ -59,7 +77,7 @@ func (s *server) handleChangePassword(w http.ResponseWriter, r *http.Request, _ 
 	if err != nil {
 		switch {
 		case errors.Is(err, auth.ErrInvalidCredentials):
-			writeError(w, http.StatusUnauthorized, "invalid old password")
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_current_password", "error": "原密码不正确"})
 		case errors.Is(err, auth.ErrEmptyPassword), errors.Is(err, auth.ErrPasswordTooLong):
 			writeError(w, http.StatusBadRequest, err.Error())
 		default:
@@ -68,5 +86,6 @@ func (s *server) handleChangePassword(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
+	setSession(w, r, "")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

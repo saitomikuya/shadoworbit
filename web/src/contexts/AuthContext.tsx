@@ -1,72 +1,107 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  api,
-  getStoredToken,
-  setStoredToken,
-  setUnauthorizedHandler,
-} from '../api/client';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { api, ApiError, setUnauthorizedHandler } from '../api/client';
+import { useToast } from './ToastContext';
 
 interface AuthContextValue {
   loading: boolean;
+  unavailable: boolean;
   isAuthenticated: boolean;
   login: (password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  endSession: () => void;
   refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+type State = 'checking' | 'active' | 'login' | 'unavailable';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
+  const toast = useToast();
+  const [state, setState] = useState<State>('checking');
+  const channel = useRef<BroadcastChannel>();
+  const pending = useRef<AbortController>();
 
-  const logout = useCallback(() => {
-    setStoredToken(null);
-    setIsAuthenticated(false);
+  const endSession = useCallback(() => {
+    pending.current?.abort();
+    setState('login');
+    channel.current?.postMessage('ended');
   }, []);
 
-  const refreshSession = useCallback(async () => {
-    const token = getStoredToken();
-    if (!token) {
-      setIsAuthenticated(false);
-      setLoading(false);
-      return;
-    }
+  const logout = useCallback(async () => {
     try {
-      await api.getMe();
-      setIsAuthenticated(true);
+      await api.logout();
+      endSession();
     } catch {
-      setStoredToken(null);
-      setIsAuthenticated(false);
+      toast.error('退出未确认，请恢复网络后重试');
+      setState('unavailable');
+    }
+  }, [endSession, toast]);
+
+  const refreshSession = useCallback(async () => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setState((s) => s === 'active' ? s : 'checking');
+    const timer = window.setTimeout(() => controller.abort('timeout'), 10000);
+    try {
+      const me = await api.getMe(controller.signal);
+      if (!controller.signal.aborted) setState(me.authenticated ? 'active' : 'login');
+    } catch (error) {
+      if (pending.current !== controller || (controller.signal.aborted && controller.signal.reason !== 'timeout')) return;
+      setState(error instanceof ApiError && error.status === 401 ? 'login' : 'unavailable');
     } finally {
-      setLoading(false);
+      window.clearTimeout(timer);
     }
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setIsAuthenticated(false);
-    });
-    void refreshSession();
-    return () => setUnauthorizedHandler(null);
+    // Confirm unexpected 401s against the current cookie. A stale response
+    // may have been sent before another tab renewed the session.
+    const verify = () => { void refreshSession(); };
+    const pause = () => {
+      pending.current?.abort();
+      setState('unavailable');
+    };
+    setUnauthorizedHandler(verify);
+    if ('BroadcastChannel' in window) {
+      const ch = new BroadcastChannel('shadoworbit-admin');
+      channel.current = ch;
+      ch.onmessage = ({ data }) => {
+        if (data === 'ended') {
+          pending.current?.abort();
+          setState('login');
+        } else if (data === 'renewed') verify();
+      };
+    }
+    const resume = () => { if (document.visibilityState === 'visible') verify(); };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', verify);
+    window.addEventListener('offline', pause);
+    verify();
+    return () => {
+      pending.current?.abort();
+      channel.current?.close();
+      channel.current = undefined;
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', verify);
+      window.removeEventListener('offline', pause);
+      setUnauthorizedHandler(null);
+    };
   }, [refreshSession]);
 
   const login = useCallback(async (password: string) => {
-    const res = await api.login({ password });
-    setStoredToken(res.token);
-    setIsAuthenticated(true);
+    pending.current?.abort();
+    await api.login({ password });
+    await api.getMe();
+    setState('active');
+    channel.current?.postMessage('renewed');
   }, []);
 
   return (
-    <AuthContext.Provider
-      value={{
-        loading,
-        isAuthenticated,
-        login,
-        logout,
-        refreshSession,
-      }}
-    >
+    <AuthContext.Provider value={{
+      loading: state === 'checking', unavailable: state === 'unavailable',
+      isAuthenticated: state === 'active', login, logout, endSession, refreshSession,
+    }}>
       {children}
     </AuthContext.Provider>
   );

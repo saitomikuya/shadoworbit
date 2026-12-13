@@ -181,7 +181,7 @@ func TestF11_Tier1_TrafficCountModes(t *testing.T) {
 			env := NewTestEnv(t)
 			panel := StartPanel(env, PanelConfig{})
 			client := panel.NewClient()
-			jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+			jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 			_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 				Name:                  "Mode-" + tc.mode,
@@ -237,7 +237,7 @@ func TestF11_Tier1_ThresholdActionStopAll(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "StopAllNode",
@@ -289,7 +289,7 @@ func TestF11_Tier1_ThresholdActionStopSSOnly(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "StopSSOnlyNode",
@@ -336,7 +336,7 @@ func TestF11_Tier1_DailyTrafficLogAggregation(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "DailyLogNode", Enabled: boolPtr(true)})
 	if err != nil {
@@ -415,7 +415,7 @@ func TestF11_Tier1_ManualThresholdIncreaseAndResetUnpauseNode(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "UnpauseNode",
@@ -493,7 +493,7 @@ func TestF11_Tier2_BillingResetDay29_30_31_AndRestartPersistence(t *testing.T) {
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath, TZ: "UTC"})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Multi-month Feb 28/29 and 30-day calendar rollover without a panel test-clock flag is
 	// verified deterministically in internal/panel/scheduler unit tests. Here we verify
@@ -586,7 +586,7 @@ func TestF11_Tier2_BillingResetDay29_30_31_AndRestartPersistence(t *testing.T) {
 
 	panel2 := StartPanel(env, PanelConfig{DBPath: dbPath, TZ: "UTC"})
 	client2 := panel2.NewClient()
-	jwt2 := client2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := client2.MustLogin(t, "admin", fixtureAdminPass)
 
 	expectedNodeDays := map[int64]int{
 		nodeIDs[1]:  29,
@@ -635,7 +635,7 @@ func TestF11_Tier2_UserBillingResetDayZeroDisablesAutoReset(t *testing.T) {
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	panel := StartPanel(env, PanelConfig{DBPath: dbPath, TZ: "UTC"})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "NoResetNode", Enabled: boolPtr(true)})
 	if err != nil {
@@ -690,7 +690,7 @@ func TestF11_Tier2_UserBillingResetDayZeroDisablesAutoReset(t *testing.T) {
 
 	panel2 := StartPanel(env, PanelConfig{DBPath: dbPath, TZ: "UTC"})
 	client2 := panel2.NewClient()
-	jwt2 := client2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := client2.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Allow scheduler startup pass to run, then verify user usage was NOT auto-reset
 	time.Sleep(500 * time.Millisecond)
@@ -707,7 +707,7 @@ func TestF11_Tier2_ExactThresholdBoundaryUsedVsThresholdMinusOne(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "ExactBoundaryNode",
@@ -757,7 +757,7 @@ func TestF11_Tier2_WarningThresholdBeforePause(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	hookSrv := StartMockWebhookServer(t)
 	stWH, _, rawWH, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -845,7 +845,7 @@ func TestF11_Tier2_ZeroTrafficLimitAndThresholdUnlimited(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "UnlimitedNode",

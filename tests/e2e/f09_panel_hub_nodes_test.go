@@ -113,7 +113,7 @@ func TestF09_Tier1_NodeCRUDAndTokenRedaction(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	createReq := CreateNodeReq{
 		Name:            "F09-Tokyo-01",
@@ -261,7 +261,7 @@ func TestF09_Tier1_NodeReorderAndPublicSortOrder(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, n1, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "Node-A", RegionTag: "A", Enabled: boolPtr(true)})
 	if err != nil {
@@ -307,7 +307,7 @@ func TestF09_Tier1_InstallCmdGeneration(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "InstallCmdNode", Enabled: boolPtr(true)})
 	if err != nil {
@@ -350,7 +350,7 @@ func TestF09_Tier1_TrafficCalibrateAndReset(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "CalibrateNode",
@@ -401,7 +401,7 @@ func TestF09_Tier1_WSHubHelloConfigSyncServiceCtlAndManualSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, dnsGrp, _, err := client.CreateDNSRuleGroup(jwt, "HubDNS", []string{"netflix.com", "^hulu.com"})
 	if err != nil {
@@ -534,7 +534,7 @@ func TestF09_Tier1_OfflineDetectionOnHeartbeatTimeout(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Set short offline_timeout_seconds via settings API
 	stSet, rawSet, err := client.UpdateSettings(jwt, map[string]any{
@@ -633,7 +633,7 @@ func TestF09_Tier2_InvalidNodePayloadsRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	missingGrp := int64(999999)
 	badCreates := []struct {
@@ -692,7 +692,7 @@ func TestF09_Tier2_NonExistentNodeIDReturns404(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	const missingID int64 = 999999
 
@@ -729,7 +729,7 @@ func TestF09_Tier2_DuplicateAgentWSReplacesOldConnection(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "DupWSNode", Enabled: boolPtr(true)})
 	if err != nil {
@@ -815,7 +815,7 @@ func TestF09_Tier2_NegativeCalibrationValuesRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "NegCalNode", Enabled: boolPtr(true)})
 	if err != nil {
@@ -848,7 +848,7 @@ func TestF09_Tier2_MalformedNodeWSTokenAndInvalidServiceCtl(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "OfflineCtlNode", Enabled: boolPtr(true)})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -75,6 +76,8 @@ func (s *Service) verifyAdminPassword(ctx context.Context, password string) erro
 
 // Login validates admin password in constant/equalized time and issues an HS256 JWT.
 func (s *Service) Login(ctx context.Context, password string) (string, error) {
+	s.passwordMu.RLock()
+	defer s.passwordMu.RUnlock()
 	if err := s.verifyAdminPassword(ctx, password); err != nil {
 		if errors.Is(err, ErrInvalidCredentials) {
 			return "", ErrInvalidCredentials
@@ -86,6 +89,8 @@ func (s *Service) Login(ctx context.Context, password string) (string, error) {
 
 // ChangePassword verifies oldPassword and atomically replaces the stored admin bcrypt hash.
 func (s *Service) ChangePassword(ctx context.Context, oldPassword, newPassword string) error {
+	s.passwordMu.Lock()
+	defer s.passwordMu.Unlock()
 	if err := s.verifyAdminPassword(ctx, oldPassword); err != nil {
 		return err
 	}
@@ -93,8 +98,10 @@ func (s *Service) ChangePassword(ctx context.Context, oldPassword, newPassword s
 	if err != nil {
 		return err
 	}
-	if err := s.store.SetSetting(ctx, SettingAdminPasswordHash, newHash); err != nil {
+	next := s.sessionVersion.Load() + 1
+	if err := s.store.SetSettingsBatch(ctx, map[string]string{SettingAdminPasswordHash: newHash, SettingSessionVersion: strconv.FormatUint(next, 10)}); err != nil {
 		return fmt.Errorf("auth: save new admin password hash: %w", err)
 	}
+	s.sessionVersion.Store(next)
 	return nil
 }

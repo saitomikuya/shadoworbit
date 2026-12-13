@@ -97,7 +97,7 @@ func TestF01_Tier1_AgentWS_HelloAndConfigSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	status, node, raw, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:      "F01 Hello Node",
@@ -157,7 +157,7 @@ func TestF01_Tier1_AgentWS_MetricsAndEventContract(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:      "F01 Metrics Node",
@@ -233,7 +233,7 @@ func TestF01_Tier1_PublicStatusExact19Keys(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	if _, _, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:              "F01 Schema Node",
@@ -294,7 +294,7 @@ func TestF01_Tier1_PublicWS_RedactedSnapshotFrame(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:      "F01 WS Snapshot",
@@ -350,7 +350,7 @@ func TestF01_Tier1_ServerServiceCtlEnvelope(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "F01 ServiceCtl Node", Enabled: boolPtr(true)})
 	if err != nil {
@@ -398,7 +398,7 @@ func TestF01_Tier2_AgentWS_MalformedAndEmptyTypeFrames(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "F01 Malformed WS", Enabled: boolPtr(true)})
 	if err != nil {
@@ -441,7 +441,7 @@ func TestF01_Tier2_AgentWS_UnknownMessageType(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "F01 Unknown Msg", Enabled: boolPtr(true)})
 	if err != nil {
@@ -485,7 +485,7 @@ func TestF01_Tier2_PublicRedactionCanarySecrets(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	canaries := []string{
 		"198.51.100.77",
@@ -593,7 +593,7 @@ func TestF01_Tier2_AgentWS_EmptySlicesAndUnhealthyCores(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "F01 Unhealthy Node", Enabled: boolPtr(true)})
 	if err != nil {
@@ -645,7 +645,7 @@ func TestF01_Tier2_UTF8EmojiAndLargeDNSRuleSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	rules := make([]string, 500)
 	for i := 0; i < 500; i++ {
@@ -700,7 +700,7 @@ func TestF01_Tier2_InvalidProtocolEnumsRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	cases := []struct {
 		name string

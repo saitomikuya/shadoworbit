@@ -230,7 +230,7 @@ func TestF16_Tier1_PublicPageBackedByLiveRedactedStatusAndWS(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	st, raw, err := client.UpdateSettings(jwt, map[string]any{
 		"site_title":   "F16 Live Status UI",
@@ -320,7 +320,7 @@ func TestF16_Tier1_PublicPagePercentageOnlyAndCoreHealth(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	if stS, rawS, err := client.UpdateSettings(jwt, map[string]any{"percentage_only": true}); err != nil || stS >= 300 {
 		t.Fatalf("UpdateSettings percentage_only=true failed: st=%d err=%v body=%s", stS, err, string(rawS))
@@ -497,7 +497,7 @@ func TestF16_Tier2_PublicPageEmptyNodesAndOfflineState(t *testing.T) {
 		t.Fatalf("empty panel public status failed: st=%d err=%v snap=%+v", st, err, snap)
 	}
 
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	stN, _, rawN, err := client.CreateNode(jwt, CreateNodeReq{Name: "F16 Offline Node", Enabled: f16_boolPtr(true)})
 	if err != nil || stN >= 300 {
 		t.Fatalf("CreateNode failed: st=%d err=%v body=%s", stN, err, string(rawN))
@@ -634,7 +634,7 @@ func TestF17_Tier1_AdminLoginMeAndSettingsReflected(t *testing.T) {
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
 
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	st, me, _, err := client.GetMe(jwt)
 	if err != nil || st != http.StatusOK || !me.Authenticated {
 		t.Fatalf("GetMe failed: st=%d me=%+v err=%v", st, me, err)
@@ -671,7 +671,7 @@ func TestF17_Tier1_AdminConsoleAllManagementAPIsAccessible(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, grp, _, err := client.CreateDNSRuleGroup(jwt, "F17-Stream", []string{"netflix.com"})
 	if err != nil || grp.ID <= 0 {
@@ -756,7 +756,7 @@ func TestF17_Tier2_AdminHTMLAndAssetsContainNoHardcodedSecrets(t *testing.T) {
 	secrets := []string{
 		"F17_CANARY_ADMIN_PASS_777",
 		"F17_CANARY_JWT_SECRET_32_BYTES!!",
-		"change_me_on_first_login",
+		fixtureAdminPass,
 	}
 	for _, s := range secrets {
 		if strings.Contains(html, s) {
@@ -780,7 +780,7 @@ func TestF17_Tier2_AdminBadJSONAndInvalidSettingsRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Preconditions: prove all target admin routes are mounted before negative JSON checks
 	if st, _, raw, err := client.GetSettings(jwt); err != nil || st != http.StatusOK {
@@ -831,7 +831,7 @@ func TestF17_Tier2_AdminUnknownSubrouteVsUnknownAPI(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	// Unknown /admin/* client route falls back to SPA HTML
 	_, _ = f16_fetchHTML(t, client, "/admin/unknown-client-view")
@@ -1044,7 +1044,7 @@ func TestF18_Tier2_UnmatchedAPIRoutesReturnJSON404NotHTML(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	cases := []struct {
 		method string

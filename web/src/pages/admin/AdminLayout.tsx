@@ -36,7 +36,7 @@ const NAV_ITEMS = [
 ];
 
 export function AdminLayout() {
-  const { logout } = useAuth();
+  const { logout, endSession } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const toast = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -84,7 +84,8 @@ export function AdminLayout() {
     setPwSaving(true);
     try {
       await api.changePassword({ old_password: oldPw, new_password: newPw });
-      toast.success('管理员密码已更新');
+      toast.success('管理员密码已更新，请重新登录');
+      endSession();
       setPwOpen(false);
       setOldPw('');
       setNewPw('');

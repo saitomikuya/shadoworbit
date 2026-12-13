@@ -45,7 +45,18 @@ function RouteLoading({ label = '正在加载页面...' }: { label?: string }) {
 }
 
 function AdminGate() {
-  const { loading, isAuthenticated } = useAuth();
+  const { loading, isAuthenticated, unavailable, refreshSession } = useAuth();
+  if (unavailable) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4 dark:bg-slate-950">
+        <section className="card max-w-md space-y-4 p-6">
+          <h1 className="text-lg font-bold">暂时无法验证登录状态</h1>
+          <p role="status" className="text-sm text-slate-600 dark:text-slate-300">管理操作已暂停。请检查网络或面板服务，恢复后可继续验证。</p>
+          <button className="btn-primary" type="button" onClick={() => void refreshSession()}>重新验证</button>
+        </section>
+      </main>
+    );
+  }
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
@@ -71,11 +82,10 @@ export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <AuthProvider>
           <BrowserRouter>
             <Routes>
               <Route path="/" element={<StatusPage />} />
-              <Route path="/admin" element={<AdminGate />}>
+              <Route path="/admin" element={<AuthProvider><AdminGate /></AuthProvider>}>
                 <Route
                   index
                   element={
@@ -147,7 +157,6 @@ export function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </BrowserRouter>
-        </AuthProvider>
       </ToastProvider>
     </ThemeProvider>
   );

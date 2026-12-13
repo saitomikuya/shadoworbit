@@ -222,11 +222,11 @@ func TestTier4_Scenario01_BootstrapPasswordOnboardingAndSync(t *testing.T) {
 	normalDNS := StartMockDNSServer(t, MockDNSOptions{Records: map[string][]string{"example.org": {"93.184.216.34"}}})
 
 	// 1. Bootstrap login with default password, then rotate admin password
-	jwt1 := client.MustLogin(t, "admin", "change_me_on_first_login")
-	if st, raw, err := client.UpdatePassword(jwt1, "change_me_on_first_login", "S4_StrongAdminPass!2026"); err != nil || st >= 300 {
+	jwt1 := client.MustLogin(t, "admin", fixtureAdminPass)
+	if st, raw, err := client.UpdatePassword(jwt1, fixtureAdminPass, "S4_StrongAdminPass!2026"); err != nil || st >= 300 {
 		t.Fatalf("UpdatePassword failed: st=%d err=%v body=%s", st, err, string(raw))
 	}
-	if oldSt, _, _, _ := client.Login("admin", "change_me_on_first_login"); oldSt != http.StatusUnauthorized {
+	if oldSt, _, _, _ := client.Login("admin", fixtureAdminPass); oldSt != http.StatusUnauthorized {
 		t.Fatalf("expected old bootstrap password rejected with 401, got %d", oldSt)
 	}
 	jwt := client.MustLogin(t, "admin", "S4_StrongAdminPass!2026")
@@ -303,7 +303,7 @@ func TestTier4_Scenario02_UserHotSyncPreservesSnellAdminChannel(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	node := t4_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -386,7 +386,7 @@ func TestTier4_Scenario03_StreamingDNSUnlockDualChannelAndNodata(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	unlockSrv := StartMockDNSServer(t, MockDNSOptions{
@@ -538,7 +538,7 @@ func TestTier4_Scenario04_DisconnectWALRebootResetAndReconnectFlush(t *testing.T
 	panelAddr := fmt.Sprintf("127.0.0.1:%d", AllocFreePort(t))
 	p1 := StartPanel(env, PanelConfig{ListenAddr: panelAddr, DBPath: dbPath})
 	c1 := p1.NewClient()
-	jwt1 := c1.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt1 := c1.MustLogin(t, "admin", fixtureAdminPass)
 
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 10000, 20000)
@@ -607,7 +607,7 @@ func TestTier4_Scenario04_DisconnectWALRebootResetAndReconnectFlush(t *testing.T
 	// Restart panel on same ListenAddr & DBPath -> agent reconnects and flushes WAL
 	p2 := StartPanel(env, PanelConfig{ListenAddr: panelAddr, DBPath: dbPath})
 	c2 := p2.NewClient()
-	jwt2 := c2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := c2.MustLogin(t, "admin", fixtureAdminPass)
 
 	t4_waitUntil(t, 45*time.Second, "panel receives exact flushed WAL deltas", func() bool {
 		_, gotN, _, errN := c2.GetNode(jwt2, node.ID)
@@ -629,7 +629,7 @@ func TestTier4_Scenario05_StopAllThresholdSubRemovalWebhookAndBillingReset(t *te
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{TZ: "UTC"})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 1000, 1000)
 
@@ -746,7 +746,7 @@ func TestTier4_Scenario06_StopSSOnlyKeepsAdminSnellAndRemovesUserSS(t *testing.T
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 1000, 1000)
 
@@ -850,7 +850,7 @@ func TestTier4_Scenario07_CipherSwitchPreservesUserCredentialsAcrossClients(t *t
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	ipsk16 := t4_b64Key16("s4-cipher-16byte")
@@ -957,7 +957,7 @@ func TestTier4_Scenario08_KernelUpdateCrashRollbackAlertAndResolvedRecovery(t *t
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -1032,7 +1032,7 @@ func TestTier4_Scenario09_MultiUserQuotaExpiryCutoffHeadersAndWebhook(t *testing
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{

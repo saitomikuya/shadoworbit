@@ -45,7 +45,8 @@ import type {
   WebhookChannelRequest,
 } from '../types/api';
 
-export const TOKEN_STORAGE_KEY = 'snell_admin_jwt';
+// Discard sessions stored by pre-cookie builds, even on the public page.
+try { localStorage.removeItem('snell_admin_jwt'); } catch { /* Storage disabled. */ }
 
 export class ApiError extends Error {
   status: number;
@@ -64,26 +65,6 @@ let unauthorizedHandler: UnauthorizedHandler | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   unauthorizedHandler = handler;
-}
-
-export function getStoredToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setStoredToken(token: string | null) {
-  try {
-    if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage failures
-  }
 }
 
 async function parseResponseBody(res: Response): Promise<unknown> {
@@ -111,12 +92,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (auth) {
-    const token = getStoredToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-  }
+  if (auth || path.startsWith('/api/v1/auth/')) headers['X-ShadowOrbit-Request'] = '1';
 
   const res = await fetch(path, {
     method,
@@ -127,11 +103,9 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 
   const data = await parseResponseBody(res);
 
-  if (res.status === 401 && path !== '/api/v1/auth/login') {
-    setStoredToken(null);
-    if (unauthorizedHandler) {
-      unauthorizedHandler();
-    }
+  if (res.status === 401 && auth && data && typeof data === 'object' &&
+    (data as {code?: string}).code === 'invalid_session' && !signal?.aborted) {
+    unauthorizedHandler?.();
   }
 
   if (!res.ok) {
@@ -209,7 +183,8 @@ export const api = {
       body: payload,
       auth: false,
     }),
-  getMe: () => request<AuthMeResponse>('/api/v1/auth/me'),
+  logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
+  getMe: (signal?: AbortSignal) => request<AuthMeResponse>('/api/v1/auth/me', { signal, auth: false }),
   changePassword: (payload: ChangePasswordRequest) =>
     request<{ status: string }>('/api/v1/auth/password', {
       method: 'PUT',

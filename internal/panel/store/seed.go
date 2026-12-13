@@ -17,7 +17,7 @@ import (
 
 // SeedConfig controls initial insert-if-missing database seeding on startup.
 type SeedConfig struct {
-	AdminInitialPass string // defaults to "admin123" if empty
+	AdminInitialPass string // required only for a new administrator
 	JWTSecret        string // optional; random 32-byte base64 generated if empty & unset in DB
 }
 
@@ -31,9 +31,6 @@ func (s *Store) SeedDefaults(ctx context.Context, cfg SeedConfig) error {
 	}
 
 	adminPass := cfg.AdminInitialPass
-	if adminPass == "" {
-		adminPass = "admin123"
-	}
 
 	now := FormatSQLiteTime(time.Now().UTC())
 
@@ -51,7 +48,11 @@ func (s *Store) SeedDefaults(ctx context.Context, cfg SeedConfig) error {
 		err := tx.QueryRowContext(ctx,
 			`SELECT value FROM system_settings WHERE key = 'admin_password_hash'`,
 		).Scan(&existingPassHash)
-		if err == sql.ErrNoRows || existingPassHash == "" {
+		if err == sql.ErrNoRows || (err == nil && existingPassHash == "") {
+			switch strings.TrimSpace(adminPass) {
+			case "", "admin123", "change_me_on_first_login":
+				return fmt.Errorf("store: set ADMIN_INITIAL_PASS to a unique password before the first startup")
+			}
 			hashed, hashErr := bcrypt.GenerateFromPassword([]byte(adminPass), bcrypt.DefaultCost)
 			if hashErr != nil {
 				return fmt.Errorf("store: hash initial admin password: %w", hashErr)

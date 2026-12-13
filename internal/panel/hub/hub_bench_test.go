@@ -27,7 +27,7 @@ func openBenchHubStore(b *testing.B) *store.Store {
 		b.Fatalf("open store: %v", err)
 	}
 	b.Cleanup(func() { _ = st.Close() })
-	if err := st.SeedDefaults(ctx, store.SeedConfig{}); err != nil {
+	if err := st.SeedDefaults(ctx, store.SeedConfig{AdminInitialPass:"fixture-only-test"}); err != nil {
 		b.Fatalf("seed defaults: %v", err)
 	}
 	return st

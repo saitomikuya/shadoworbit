@@ -532,7 +532,7 @@ func TestTier3_F01_F15_PublicNodeViewRedactionVsAdminView(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	adminSubTok := t3_getAdminSubToken(t, client, jwt)
 
 	node := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -653,7 +653,7 @@ func TestTier3_F02_F11_PanelRestartPreservesTrafficPauseAndBillingDay(t *testing
 	dbPath := filepath.Join(env.RootDir, "panel.db")
 	p1 := StartPanel(env, PanelConfig{DBPath: dbPath, TZ: "UTC"})
 	c1 := p1.NewClient()
-	jwt1 := c1.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt1 := c1.MustLogin(t, "admin", fixtureAdminPass)
 
 	node := t3_mustCreateNode(t, c1, jwt1, CreateNodeReq{
 		Name:                  "T3-Persist-Pause",
@@ -691,7 +691,7 @@ func TestTier3_F02_F11_PanelRestartPreservesTrafficPauseAndBillingDay(t *testing
 	// Restart panel on same SQLite DB
 	p2 := StartPanel(env, PanelConfig{DBPath: dbPath, TZ: "UTC"})
 	c2 := p2.NewClient()
-	jwt2 := c2.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt2 := c2.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, gotN, _, err := c2.GetNode(jwt2, node.ID)
 	if err != nil {
@@ -793,7 +793,7 @@ func TestTier3_F03_F10_CipherSwitchPreservesUserAuth(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	ipsk16 := t3_b64Key16("t3-ipsk-16-bytes")
 	ipsk32 := t3_b64Key32("t3-ipsk-32-bytes-key-material!!!")
@@ -1097,7 +1097,7 @@ func TestTier3_F05_F10_UserLifecycleHotSyncsSingBoxOnly(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	node := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -1186,7 +1186,7 @@ func TestTier3_F06_F09_DNSRuleGroupUpdateConfigSync(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stGrp, grp, rawGrp, err := client.CreateDNSRuleGroup(jwt, "T3-StreamGroup", []string{"netflix.com"})
 	if err != nil || (stGrp != http.StatusOK && stGrp != http.StatusCreated) {
@@ -1232,7 +1232,7 @@ func TestTier3_F07_F11_TrafficCountModesWithAgentDeltasTriggerPause(t *testing.T
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 	procPath := WriteProcNetDevFixture(t, "eth0", 1000, 1000)
 
@@ -1361,7 +1361,7 @@ func TestTier3_F08_F13_KernelCenterUpdateAndFaultyBinaryRollback(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	node := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -1489,7 +1489,7 @@ func TestTier3_F08_F14_KernelRollbackAlertAndResolvedWebhook(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{ExtraEnv: []string{"GITHUB_API_URL=" + gh.URL()}})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	kernels := BuildMockKernels(t, MockKernelOptions{})
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
@@ -1565,7 +1565,7 @@ func TestTier3_F09_F12_CustomEntryAndSortOrderInDualSubscriptions(t *testing.T) 
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	nLate := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name:            "Node-Custom-Late",
@@ -1665,7 +1665,7 @@ func TestTier3_F10_F12_UserAccessMatrixQuotaExpiryInSubscription(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	n1 := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name: "T3-Matrix-N1", PublicIP: "203.0.113.31", Enabled: t3_boolPtr(true),
@@ -1754,7 +1754,7 @@ func TestTier3_F11_F12_StopAllVsStopSSOnlySubscriptionFiltering(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	nStopAll := t3_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name: "T3-Sub-StopAll", PublicIP: "203.0.113.41", Enabled: t3_boolPtr(true),
@@ -1839,7 +1839,7 @@ func TestTier3_F11_F14_TrafficThresholdCooldownAndResetResolved(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	if st, raw, err := client.UpdateSettings(jwt, map[string]any{"alert_cooldown_minutes": 60}); err != nil || st >= 300 {
 		t.Fatalf("UpdateSettings cooldown failed: st=%d err=%v body=%s", st, err, string(raw))
@@ -1916,7 +1916,7 @@ func TestTier3_F12_F14_TokenRotationInvalidatesOldSubscriptionAndAlerts(t *testi
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	if st, _, raw, err := client.CreateWebhook(jwt, WebhookChannelDTO{
 		Name:             "T3 User Alert Hook",
@@ -2139,7 +2139,7 @@ func TestTier3_F17_F18_EmbeddedAdminSPAFromEmptyDirAndJWTGate(t *testing.T) {
 		}
 	}
 
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 	if st, _, raw, err := client.GetSettings(jwt); err != nil || st != http.StatusOK {
 		t.Fatalf("GET settings with valid JWT failed: st=%d err=%v body=%s", st, err, string(raw))
 	}

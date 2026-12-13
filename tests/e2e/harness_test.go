@@ -407,7 +407,7 @@ func StartPanel(env *TestEnv, cfg PanelConfig) *PanelProcess {
 		cfg.DBPath = filepath.Join(env.RootDir, "data", "panel.db")
 	}
 	if cfg.AdminPass == "" {
-		cfg.AdminPass = "change_me_on_first_login"
+		cfg.AdminPass = fixtureAdminPass
 	}
 	if cfg.StartTimeout <= 0 {
 		cfg.StartTimeout = 15 * time.Second
@@ -514,7 +514,7 @@ func StartPanelExpectFail(env *TestEnv, cfg PanelConfig, timeout time.Duration) 
 		cfg.ListenAddr = fmt.Sprintf("127.0.0.1:%d", AllocFreePort(env.T))
 	}
 	if cfg.AdminPass == "" {
-		cfg.AdminPass = "change_me_on_first_login"
+		cfg.AdminPass = fixtureAdminPass
 	}
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -1780,3 +1780,6 @@ func TestHarness_ProcessLifecycleAndSetpgid(t *testing.T) {
 		}
 	})
 }
+
+// Explicit synthetic first-boot secret for the isolated harness.
+const fixtureAdminPass = "e2e-shadoworbit-fixture"

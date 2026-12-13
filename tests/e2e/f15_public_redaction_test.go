@@ -113,7 +113,7 @@ func TestF15_Tier1_PublicStatusExactSchemaAndUnauthenticatedAccess(t *testing.T)
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stN, node, rawN, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:      "Tokyo-01",
@@ -167,7 +167,7 @@ func TestF15_Tier1_PublicWSStreamsLiveRedactedUpdates(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:      "Singapore-WS",
@@ -222,7 +222,7 @@ func TestF15_Tier1_PercentageOnlyModeHidesRawTrafficBytes(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:              "PctOnly-Node",
@@ -295,7 +295,7 @@ func TestF15_Tier1_CoreAAndCoreBHealthDerivation(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	_, node, _, err := client.CreateNode(jwt, CreateNodeReq{Name: "HealthMatrix", Enabled: f15_boolPtr(true)})
 	if err != nil {
@@ -349,7 +349,7 @@ func TestF15_Tier1_SortOrderSiteTitleAndAnnouncement(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stSet, rawSet, err := client.UpdateSettings(jwt, map[string]any{
 		"site_title":   "Family Node Radar",
@@ -400,7 +400,7 @@ func TestF15_Tier2_ZeroLeakCanariesAllSensitiveFieldsRESTAndWS(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stSet, settings, setRaw, err := client.GetSettings(jwt)
 	if err != nil || stSet != http.StatusOK || settings.AdminSubToken == "" {
@@ -554,7 +554,7 @@ func TestF15_Tier2_DisabledNodeHiddenFromPublicStatus(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stEn, enabledNode, rawEn, err := client.CreateNode(jwt, CreateNodeReq{Name: "Visible-Enabled-Node", Enabled: f15_boolPtr(true)})
 	if err != nil || (stEn != http.StatusOK && stEn != http.StatusCreated) {
@@ -587,7 +587,7 @@ func TestF15_Tier2_TrafficPausedAndPausedReasonDisplay(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stN, node, rawN, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:                  "F15 Paused Node",
@@ -633,7 +633,7 @@ func TestF15_Tier2_ZeroTrafficLimitProducesNoNaNOrInf(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	stN, node, rawN, err := client.CreateNode(jwt, CreateNodeReq{
 		Name:              "Unlimited-ZeroLimit",

@@ -9,7 +9,7 @@ services:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
-      - ADMIN_INITIAL_PASS=change_me_on_first_login
+      - ADMIN_INITIAL_PASS=${ADMIN_INITIAL_PASS:-}
       # Optional runtime configuration:
       # - LISTEN_ADDR=:8080
       # - DB_PATH=/app/data/panel.db

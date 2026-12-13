@@ -834,7 +834,7 @@ func TestSeedDefaultsJWTSecretValidation(t *testing.T) {
 	for _, tc := range invalidSecrets {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
 			s := openTestStore(t)
-			err := s.SeedDefaults(ctx, SeedConfig{JWTSecret: tc.secret})
+			err := s.SeedDefaults(ctx, SeedConfig{AdminInitialPass: "fixture-only-test", JWTSecret: tc.secret})
 			if !errors.Is(err, ErrInvalidArgument) {
 				t.Fatalf("expected ErrInvalidArgument for %s (%q), got %v", tc.name, tc.secret, err)
 			}
@@ -857,7 +857,7 @@ func TestSeedDefaultsJWTSecretValidation(t *testing.T) {
 	for _, tc := range validSecrets {
 		t.Run("accept_"+tc.name, func(t *testing.T) {
 			s := openTestStore(t)
-			if err := s.SeedDefaults(ctx, SeedConfig{JWTSecret: tc.secret}); err != nil {
+			if err := s.SeedDefaults(ctx, SeedConfig{AdminInitialPass: "fixture-only-test", JWTSecret: tc.secret}); err != nil {
 				t.Fatalf("expected SeedDefaults to succeed for %s: %v", tc.name, err)
 			}
 			got, err := s.GetSetting(ctx, "jwt_secret")
@@ -2318,5 +2318,24 @@ func TestQueryTrafficUsageLogsPageAndSummary(t *testing.T) {
 	}
 	if len(sum.TopNodes) != 2 || sum.TopNodes[0].ID != n1.ID {
 		t.Fatalf("unexpected top nodes: %+v", sum.TopNodes)
+	}
+}
+
+func TestSeedRejectsExampleCredentialsOnlyOnFirstBoot(t *testing.T) {
+	s, err := Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, pw := range []string{"", " ", "admin123", "change_me_on_first_login"} {
+		if err = s.SeedDefaults(t.Context(), SeedConfig{AdminInitialPass: pw}); err == nil {
+			t.Fatal("accepted missing/example credentials")
+		}
+	}
+	if err = s.SeedDefaults(t.Context(), SeedConfig{AdminInitialPass: "chosen-in-test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SeedDefaults(t.Context(), SeedConfig{}); err != nil {
+		t.Fatal(err)
 	}
 }

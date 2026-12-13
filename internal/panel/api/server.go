@@ -42,14 +42,15 @@ type Dependencies struct {
 }
 
 type server struct {
-	store    *store.Store
-	auth     *auth.Service
-	hub      *hub.Hub
-	sub      *sub.Renderer
-	sched    *scheduler.Scheduler
-	webhook  *webhook.Engine
-	staticFS fs.FS
-	logger   *slog.Logger
+	loginAttempts loginGuard
+	store         *store.Store
+	auth          *auth.Service
+	hub           *hub.Hub
+	sub           *sub.Renderer
+	sched         *scheduler.Scheduler
+	webhook       *webhook.Engine
+	staticFS      fs.FS
+	logger        *slog.Logger
 }
 
 // NewServer constructs the Panel HTTP handler with recovery, structured logging,
@@ -102,6 +103,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 
 	// Auth
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.requireAdminJWT(s.handleAuthMe))
 	mux.HandleFunc("PUT /api/v1/auth/password", s.requireAdminJWT(s.handleChangePassword))
 
@@ -243,14 +245,23 @@ func (r *responseRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
+// Only the matched ServeMux pattern is safe to log. Unmatched requests,
+// redirects and panics must not fall back to raw paths, filenames or queries.
+func safeRoute(r *http.Request) string {
+	if r.Pattern != "" {
+		return r.Pattern
+	}
+	return "unmatched"
+}
+
 func (s *server) recoverMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				s.logger.Error("http handler panic",
-					"panic", rec,
+					"panic_type", fmt.Sprintf("%T", rec),
 					"method", r.Method,
-					"path", r.URL.Path,
+					"route", safeRoute(r),
 					"stack", string(debug.Stack()),
 				)
 				writeError(w, http.StatusInternalServerError, "internal server error")
@@ -263,11 +274,18 @@ func (s *server) recoverMiddleware(next http.Handler) http.Handler {
 func (s *server) loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		if strings.HasPrefix(r.URL.Path, "/s/") || strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/v1/public/") {
+			h.Set("Cache-Control", "private, no-store")
+		}
 		rec := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		s.logger.Info("http request",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"route", safeRoute(r),
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
@@ -378,14 +396,19 @@ func (s *server) gzipMiddleware(next http.Handler) http.Handler {
 
 func (s *server) requireAdminJWT(next func(http.ResponseWriter, *http.Request, *auth.AdminClaims)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tokenStr, err := auth.ExtractBearerToken(r.Header.Get("Authorization"))
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
+		var tokenStr string
+		if hdr := r.Header.Get("Authorization"); hdr != "" {
+			tokenStr, _ = auth.ExtractBearerToken(hdr)
+		} else if c, err := r.Cookie(sessionCookie); err == nil {
+			if !browserRequest(r) {
+				writeError(w, http.StatusForbidden, "same-origin request required")
+				return
+			}
+			tokenStr = c.Value
 		}
 		claims, err := s.auth.VerifyJWT(tokenStr)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
+		if err != nil || claims.Subject != auth.DefaultAdminSubject {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_session", "error": "unauthorized"})
 			return
 		}
 		next(w, r, claims)

@@ -93,7 +93,7 @@ func openTestStore(t *testing.T) *store.Store {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if err := st.SeedDefaults(ctx, store.SeedConfig{}); err != nil {
+	if err := st.SeedDefaults(ctx, store.SeedConfig{AdminInitialPass:"fixture-only-test"}); err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
 	return st

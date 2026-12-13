@@ -14,6 +14,7 @@ import (
 
 // AdminClaims defines the JWT claims payload issued for authenticated admins.
 type AdminClaims struct {
+	Version  uint64 `json:"sv"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
@@ -99,6 +100,7 @@ func (s *Service) IssueJWT(username string) (string, error) {
 	}
 	now := s.now().UTC()
 	claims := AdminClaims{
+		Version:  s.sessionVersion.Load(),
 		Username: username,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.issuer,
@@ -147,7 +149,7 @@ func (s *Service) VerifyJWT(tokenStr string) (*AdminClaims, error) {
 	}
 
 	claims, ok := token.Claims.(*AdminClaims)
-	if !ok || !token.Valid || claims.Username == "" {
+	if !ok || !token.Valid || claims.Username == "" || claims.Subject != claims.Username || claims.Version != s.sessionVersion.Load() {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil

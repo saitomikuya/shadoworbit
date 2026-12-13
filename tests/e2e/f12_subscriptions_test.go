@@ -116,7 +116,7 @@ func TestF12_Tier1_AdminSurgeSubFullProxyAndCustomTemplate(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	f12_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name:            "Admin-Node-V5",
@@ -199,7 +199,7 @@ func TestF12_Tier1_UserMihomoYAMLAndAdaptiveUPSK(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	ipsk128 := f12_makeIPSK16(t, "f12-mihomo-128!!")
 	ipsk256 := f12_makeIPSK32(t, "f12-mihomo-256-key-32bytes-long!")
@@ -294,7 +294,7 @@ func TestF12_Tier1_UserSurgeAndShadowrocketFormats(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	ipskFmt := f12_makeIPSK16(t, "f12-format-16byt")
 	node := f12_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -390,7 +390,7 @@ func TestF12_Tier1_UADetectionAndUserinfoHeaders(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	node := f12_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name: "UANode", PublicIP: "203.0.113.66", Enabled: boolPtr(true),
@@ -499,7 +499,7 @@ func TestF12_Tier1_CustomTemplateCRUDAndRendering(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	node := f12_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name: "TplRenderNode", PublicIP: "203.0.113.77", Enabled: boolPtr(true),
@@ -586,7 +586,7 @@ func TestF12_Tier2_StrictDualTrackProtocolIsolation(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	userIPSK := f12_makeIPSK16(t, "f12-iso-canary16")
 	node := f12_mustCreateNode(t, client, jwt, CreateNodeReq{
@@ -677,7 +677,7 @@ func TestF12_Tier2_DisabledExpiredOverQuotaUserRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	node := f12_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name: "SubRejectNode", PublicIP: "203.0.113.90", Enabled: boolPtr(true),
@@ -744,7 +744,7 @@ func TestF12_Tier2_InvalidAndCrossTrackTokensRejected(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	user := f12_mustCreateUser(t, client, jwt, CreateUserReq{Username: "token_check_user"})
 	adminToken := f12_getAdminSubToken(t, client, jwt)
@@ -783,7 +783,7 @@ func TestF12_Tier2_TrafficPausedNodeSubscriptionFiltering(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	nStopAll := f12_mustCreateNode(t, client, jwt, CreateNodeReq{
 		Name: "Sub-StopAll-Node", PublicIP: "203.0.113.101", Enabled: boolPtr(true),
@@ -883,7 +883,7 @@ func TestF12_Tier2_InvalidTargetAndDeletedTemplateFallback(t *testing.T) {
 	env := NewTestEnv(t)
 	panel := StartPanel(env, PanelConfig{})
 	client := panel.NewClient()
-	jwt := client.MustLogin(t, "admin", "change_me_on_first_login")
+	jwt := client.MustLogin(t, "admin", fixtureAdminPass)
 
 	fbIPSK := f12_makeIPSK16(t, "f12-fallback-16b")
 	node := f12_mustCreateNode(t, client, jwt, CreateNodeReq{

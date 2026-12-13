@@ -2824,3 +2824,52 @@ func TestTrafficLogsPaginationSummaryAndGzip(t *testing.T) {
 		t.Fatalf("gzipped body mismatch: err=%v total=%d", err, gzSum.TotalBytes)
 	}
 }
+
+func TestSessionCookiesAndPasswordRevocation(t *testing.T) {
+	e := newTestEnv(t, nil, "")
+	request := func(method, path, body string, cookie *http.Cookie, cross bool, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "https://panel.example/api/v1/auth/"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://panel.example")
+		r.Header.Set("X-ShadowOrbit-Request", "1")
+		if cross {
+			r.Header.Set("Origin", "https://other.example")
+		}
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		e.srv.Config.Handler.ServeHTTP(w, r)
+		if w.Code != code || w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("%s: got %d expected %d", path, w.Code, code)
+		}
+		return w
+	}
+	const login = `{"password":"testpass123"}`
+	request("POST", "login", login, nil, true, 403)
+	ok := request("POST", "login", login, nil, false, 200)
+	if strings.Contains(ok.Body.String(), "token") {
+		t.Fatal("login exposed cookie contents")
+	}
+	cookie := ok.Result().Cookies()[0]
+	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatal("unprotected cookie")
+	}
+	request("GET", "me", "", cookie, false, 200)
+	request("GET", "me", "", cookie, true, 403)
+	bad := request("PUT", "password", `{"old_password":"wrong","new_password":"nextpass"}`, cookie, false, 401)
+	if !strings.Contains(bad.Body.String(), "invalid_current_password") {
+		t.Fatal("ambiguous password error")
+	}
+	request("GET", "me", "", cookie, false, 200)
+	request("PUT", "password", `{"old_password":"testpass123","new_password":"nextpass"}`, cookie, false, 200)
+	request("GET", "me", "", cookie, false, 401)
+	if st, _, _ := e.do(http.MethodGet, "/api/v1/auth/me", e.jwt, nil); st != 401 {
+		t.Fatal("old API JWT not revoked")
+	}
+	w := request("POST", "logout", "", cookie, false, 204)
+	if w.Result().Cookies()[0].MaxAge != -1 {
+		t.Fatal("did not clear cookie")
+	}
+}
