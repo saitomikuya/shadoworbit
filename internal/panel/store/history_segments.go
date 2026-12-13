@@ -20,6 +20,7 @@ type historySegment struct {
 	created      time.Time
 	summaryOnly  bool
 	entries      []historyEntry
+	lastRead     int64
 	buckets      map[string]*TrafficUsageChartBucket
 	nodes, users map[int64]*TrafficUsageBreakdownItem
 }
@@ -59,7 +60,7 @@ func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCa
 		if past == nil {
 			cut := now.UTC().Truncate(time.Minute).Add(-time.Minute).Format(time.RFC3339)
 			var err error
-			past, err = v.scanSegment(ctx, tx, h, layout, "", cut)
+			past, err = v.scanSegment(ctx, tx, h, layout, "", cut, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -70,7 +71,7 @@ func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCa
 	if past != nil {
 		from = past.cut
 	}
-	recent, err := v.scanSegment(ctx, tx, h, layout, from, v.before)
+	recent, err := v.scanSegment(ctx, tx, h, layout, from, v.before, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +184,7 @@ func orderSessions(entries []historyEntry) {
 	}
 }
 
-func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCache, layout, from, before string) (*historySegment, error) {
+func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCache, layout, from, before string, limit int) (*historySegment, error) {
 	from = max(from, v.key.from)
 	var (
 		clauses []string
@@ -217,6 +218,10 @@ FROM traffic_usage_logs l`
 		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	query += " ORDER BY l.log_minute DESC, l.id DESC"
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
 
 	part := &historySegment{}
 	rows, err := tx.QueryContext(ctx, query, args...)
@@ -256,6 +261,7 @@ FROM traffic_usage_logs l`
 		}
 		row.first = at.Unix()
 		row.last = row.first
+		part.lastRead = row.last
 		appendRow := !v.summaryOnly
 		if appendRow && v.key.gap > 0 {
 			k := mergeGroupKey{nodeID, userID}

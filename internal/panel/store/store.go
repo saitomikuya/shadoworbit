@@ -127,7 +127,12 @@ func (s *Store) readDB() *sql.DB {
 // DBTimings contains aggregate timings only, never queries or arguments.
 func (s *Store) DBTimings() map[string]int64 {
 	w := s.db.Stats()
-	out := map[string]int64{"writer_waits": w.WaitCount, "writer_wait_ms": w.WaitDuration.Milliseconds(), "transactions": s.writes.Load(), "transaction_ms": s.writeNanos.Load() / 1e6, "history_loads": s.history.loads.Load(), "history_hits": s.history.hits.Load(), "history_rows": s.history.scanned.Load()}
+	out := map[string]int64{
+		"writer_waits": w.WaitCount, "writer_wait_ms": w.WaitDuration.Milliseconds(),
+		"transactions": s.writes.Load(), "transaction_ms": s.writeNanos.Load() / 1e6,
+		"history_loads": s.history.loads.Load(), "history_hits": s.history.hits.Load(),
+		"history_rows": s.history.scanned.Load(), "history_incomplete": s.history.incomplete.Load(),
+	}
 	if s.reader != nil {
 		r := s.reader.Stats()
 		out["reader_waits"] = r.WaitCount
@@ -222,6 +227,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		s.history.stopPending()
 		if s.reader != nil {
 			_ = s.reader.Close()
 		}

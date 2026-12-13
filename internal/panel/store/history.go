@@ -29,8 +29,12 @@ type historyCache struct {
 	mu                   sync.Mutex
 	revision             atomic.Uint64
 	loads, hits, scanned atomic.Int64
+	incomplete           atomic.Int64
+	closed               bool
 	past                 *historySegment
 	build                chan struct{}
+	filling              *pendingHistory
+	dirtyFrom            string         // earliest change since the sole builder started
 	views                []*historyView // most recently read first
 }
 
@@ -42,6 +46,7 @@ func (c *historyCache) invalidate() { c.changed("") }
 func (c *historyCache) changed(minute string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.dirtyFrom = min(c.dirtyFrom, minute)
 	if c.past != nil && minute < c.past.cut {
 		c.past = nil
 	}
@@ -80,6 +85,7 @@ type historyView struct {
 	nodes         map[int64]trafficNodeMeta
 	users         map[int64]string
 	summaryOnly   bool
+	partial       bool
 	recent, older []historyEntry
 	page          HistoryPage
 }
@@ -103,7 +109,7 @@ type HistoryPage struct {
 	Latest      string               `json:"latest"`
 	BillingZone string               `json:"billing_zone"`
 	Today       string               `json:"today"`
-	Matched     int                  `json:"matched"`
+	Matched     int                  `json:"matched"` // -1 for a detail-only prefix still being counted
 	HasMore     bool                 `json:"has_more"`
 	NextBefore  string               `json:"next_before"`
 	Summary     *TrafficUsageSummary `json:"summary,omitempty"`
@@ -160,7 +166,7 @@ func (c *historyCache) store(v *historyView) {
 	c.views = views
 }
 
-func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, summaryOnly bool) (*historyView, int, error) {
+func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, summaryOnly bool, previewLimit int) (*historyView, int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -176,6 +182,9 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 		if !ok || len(id) != 32 || err != nil || offset < 1 {
 			return nil, 0, ErrInvalidArgument
 		}
+		if err := h.waitForPage(ctx, id); err != nil {
+			return nil, 0, err
+		}
 		v := h.lookup(key, id, "", false)
 		if v == nil {
 			return nil, 0, ErrExpiredCursor
@@ -190,9 +199,14 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	}
 	// One cold scan at a time caps memory and coalesces duplicate requests.
 	// Hot pages and writes never wait for this gate.
+	continuing := false
 	select {
 	case h.build <- struct{}{}:
-		defer func() { <-h.build }()
+		defer func() {
+			if !continuing {
+				<-h.build
+			}
+		}()
 	case <-ctx.Done():
 		return nil, 0, ctx.Err()
 	}
@@ -203,21 +217,29 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, 0, err
 	}
-	v := &historyView{id: hex.EncodeToString(id[:]), key: key, before: f.Before, version: h.revision.Load(), summaryOnly: summaryOnly}
+	// A new sample during a cold read prevents reusing the whole view.
+	// It does not invalidate history from before the affected minute.
+	h.mu.Lock()
+	h.dirtyFrom = "\xff" // after any RFC3339 timestamp, "" invalidates everything
+	version := h.revision.Load()
+	h.mu.Unlock()
+	v := &historyView{id: hex.EncodeToString(id[:]), key: key, before: f.Before, version: version, summaryOnly: summaryOnly}
 	h.loads.Add(1)
-	if err := v.load(ctx, s.readDB(), h); err != nil {
-		return nil, 0, err
+	if s.reader == nil || f.Before != "" {
+		previewLimit = 0
 	}
-	v.created = time.Now()
-	h.store(v)
-	return v, 0, nil
+	result, err := v.load(ctx, s.readDB(), h, previewLimit)
+	continuing = result != nil && result.partial
+	return result, 0, err
 }
+
 func (s *Store) QueryTrafficUsageLogsPage(ctx context.Context, f TrafficUsageLogFilter) ([]TrafficUsageLog, bool, string, error) {
 	p, err := s.QueryTrafficView(ctx, f, false)
 	return p.Items, p.HasMore, p.NextBefore, err
 }
+
 func (s *Store) QueryTrafficUsageSummary(ctx context.Context, f TrafficUsageLogFilter) (*TrafficUsageSummary, error) {
-	v, _, err := s.historySnapshot(ctx, f, true)
+	v, _, err := s.historySnapshot(ctx, f, true, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +247,15 @@ func (s *Store) QueryTrafficUsageSummary(ctx context.Context, f TrafficUsageLogF
 }
 
 func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, includeSummary bool) (HistoryPage, error) {
-	v, start, err := s.historySnapshot(ctx, f, false)
+	n := min(f.Limit, 5000)
+	if n <= 0 {
+		n = 500
+	}
+	previewLimit := 0
+	if !includeSummary && n <= 500 {
+		previewLimit = n
+	}
+	v, start, err := s.historySnapshot(ctx, f, false, previewLimit)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -233,12 +263,11 @@ func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, i
 	if !includeSummary {
 		p.Summary = nil
 	}
-	n := min(f.Limit, 5000)
-	if n <= 0 {
-		n = 500
-	}
 	end := min(start+n, v.count())
 	p.Matched = v.count()
+	if v.partial {
+		p.Matched = -1 // detail-only preview, exact count on subsequent pages
+	}
 	p.Items = make([]TrafficUsageLog, 0, end-start)
 	for i := start; i < end; i++ {
 		e := v.entry(i)
@@ -258,12 +287,8 @@ func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, i
 	return p, nil
 }
 
-func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache) error {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func (v *historyView) metadata(ctx context.Context, tx *sql.Tx) error {
+	var err error
 	v.nodes, v.users, err = loadTrafficLogMaps(ctx, tx)
 	if err != nil {
 		return err
@@ -288,7 +313,11 @@ func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache) err
 	if v.page.MaxEntries <= 0 {
 		v.page.MaxEntries = DefaultTrafficLogMaxEntries
 	}
-	past, err := v.loadSegments(ctx, tx, h, now)
+	return nil
+}
+
+func (v *historyView) finish(ctx context.Context, tx *sql.Tx, h *historyCache) error {
+	past, err := v.loadSegments(ctx, tx, h, time.Now())
 	if err != nil {
 		return err
 	}
@@ -297,10 +326,12 @@ func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache) err
 	}
 	if past != nil {
 		h.mu.Lock()
-		if v.version == h.revision.Load() {
+		if past.cut <= h.dirtyFrom {
 			h.past = past
 		}
 		h.mu.Unlock()
 	}
+	v.created = time.Now()
+	h.store(v)
 	return nil
 }
