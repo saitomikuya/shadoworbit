@@ -171,6 +171,7 @@ func (h *Hub) BuildPublicSnapshot(ctx context.Context) (protocol.PublicStatusSna
 		}
 		views = append(views, protocol.PublicNodeView{
 			LimitType:    limitType,
+			MetricsReady: isLive && telSnapshot[n.ID].MetricsReady,
 			CoreAEnabled: n.SnellConfig.Enabled, CoreBEnabled: n.SSConfig.Enabled,
 			MaintenanceUntil: n.MaintenanceUntil, MaintenanceReason: n.MaintenanceReason,
 			ID:                n.ID,

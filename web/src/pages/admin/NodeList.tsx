@@ -128,7 +128,7 @@ export function NodeToolbar({list, onAdd, ...refresh}: {
         <div className="so-filters">
           <fieldset>
             <legend>节点与配置状态</legend>
-            {(['all','online','issues','offline','unsynced','degraded','paused','maintenance','disabled'] as Filter[]).map(key =>
+            {(['all','online','issues','offline','unsynced','degraded','paused','maintenance','pending','disabled'] as Filter[]).map(key =>
               <button key={key} aria-pressed={status === key} onClick={() => patch({status: key})}>
                 {filters[key]} {counts.get(key) || 0}
               </button>)}
@@ -170,7 +170,7 @@ export function NodeSummary({node: n, expanded, toggle}: {node: NodeDTO; expande
       </span>
       <span title={modes[n.traffic_count_mode]}>周期 {usage(n)}{n.traffic_limit_bytes > 0 ?
         ' / ' + formatBytes(n.traffic_limit_bytes) : n.traffic_threshold_bytes > 0 ? ' · 仅阈值' : ' · 不限'}</span>
-      <span className="node-last">{n.last_seen_at ? '上报 ' + formatDateTimeMinute(n.last_seen_at) : '等待首次上报'}</span>
+      <span className="node-last">{n.last_seen_at ? '最近连接 ' + formatDateTimeMinute(n.last_seen_at) : '等待首次上报'}</span>
       <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} aria-hidden/>
     </button>
   );

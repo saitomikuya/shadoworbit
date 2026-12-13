@@ -64,7 +64,7 @@ func assertRedactedSnapshotJSON(t *testing.T, raw []byte) {
 		"uptime_seconds", "rx_bps", "tx_bps", "total_rx_bytes", "total_tx_bytes",
 		"traffic_used_bytes", "traffic_limit_bytes", "traffic_percent", "percentage_only",
 		"core_a_healthy", "core_b_healthy",
-		"core_a_enabled", "core_b_enabled", "limit_type", "maintenance_until", "maintenance_reason",
+		"metrics_ready", "core_a_enabled", "core_b_enabled", "limit_type", "maintenance_until", "maintenance_reason",
 	}
 	nodes, _ := top["nodes"].([]any)
 	for i, item := range nodes {

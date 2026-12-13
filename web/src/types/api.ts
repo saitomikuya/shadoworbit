@@ -34,6 +34,7 @@ export const CANONICAL_WEBHOOK_EVENTS = [
 ] as const;
 
 export interface PublicNodeView {
+  metrics_ready: boolean;
   limit_type: 'limit' | 'threshold' | 'unlimited';
   core_a_enabled: boolean;
   core_b_enabled: boolean;
@@ -120,6 +121,8 @@ export interface AgentVersions {
 }
 
 export interface NodeDTO {
+  metrics_ready: boolean;
+  resource_events?: {metric: string; active: boolean; fired_at: string; recovered_at?: string}[];
   maintenance?: { until: string; reason: string; mute_alerts: boolean };
   id: number;
   name: string;
@@ -194,7 +197,7 @@ export interface NodeDTO {
 
 export interface Overview {
   nodes: Array<Pick<NodeDTO, 'id' | 'name' | 'enabled' | 'region_tag' | 'agent_arch' | 'status' |
-    'maintenance' | 'core_a_healthy' | 'core_b_healthy' | 'rx_bps' | 'tx_bps' |
+    'maintenance' | 'metrics_ready' | 'core_a_healthy' | 'core_b_healthy' | 'rx_bps' | 'tx_bps' |
     'cycle_rx_bytes' | 'cycle_tx_bytes' | 'config_revision' | 'reported_config_revision'> & {
       snell_enabled: boolean;
       ss_enabled: boolean;
@@ -547,6 +550,10 @@ export interface SystemSettings {
   admin_sub_token_masked: string;
   alert_cooldown_minutes: number;
   warning_threshold_percent: number;
+  cpu_alert_percent: number;
+  memory_alert_percent: number;
+  cpu_alert_seconds: number;
+  memory_alert_seconds: number;
   offline_timeout_seconds: number;
   default_upstream_dns: string;
   default_local_dns_port: number;

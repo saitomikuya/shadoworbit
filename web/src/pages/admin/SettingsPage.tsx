@@ -129,6 +129,10 @@ export function SettingsPage() {
         admin_sub_token: form.admin_sub_token?.trim() || undefined,
         alert_cooldown_minutes: form.alert_cooldown_minutes,
         warning_threshold_percent: form.warning_threshold_percent,
+        cpu_alert_percent: form.cpu_alert_percent,
+        memory_alert_percent: form.memory_alert_percent,
+        cpu_alert_seconds: form.cpu_alert_seconds,
+        memory_alert_seconds: form.memory_alert_seconds,
         offline_timeout_seconds: form.offline_timeout_seconds,
         default_upstream_dns: form.default_upstream_dns,
         default_local_dns_port: form.default_local_dns_port,
@@ -524,6 +528,27 @@ export function SettingsPage() {
                 </p>
               </div>
             </div>
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold">持续高负载</legend>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {([
+                  ['cpu_alert_percent', 'CPU 阈值（%）', 0, 100],
+                  ['cpu_alert_seconds', 'CPU 持续（秒）', 10, 86400],
+                  ['memory_alert_percent', '内存阈值（%）', 0, 100],
+                  ['memory_alert_seconds', '内存持续（秒）', 10, 86400],
+                ] as const).map(([key, label, min, max]) => (
+                  <label key={key} className="text-xs font-medium">
+                    {label}
+                    <NumericInput min={min} max={max} required className="input-field mt-1"
+                      value={form[key]} onChange={v => setForm({...form, [key]: v})} aria-describedby="resource-help"/>
+                  </label>
+                ))}
+              </div>
+              <p id="resource-help" className="text-xs text-slate-600 dark:text-slate-300">
+                阈值 0 表示关闭。在线样本连续达标 10–86400 秒后触发。使用率降至阈值以下 5 个百分点（最低 0%）并保持 30 秒或更短的设定时长后通知恢复。请在通知通道订阅高负载事件。
+              </p>
+            </fieldset>
 
             <div className="flex flex-col gap-2.5 pt-1">
               <label className="flex items-center gap-2 text-sm">

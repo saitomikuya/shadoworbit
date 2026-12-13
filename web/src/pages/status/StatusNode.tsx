@@ -1,10 +1,10 @@
 import { memo, useId, useState } from 'react';
-import { AlertCircle, CheckCircle2, ChevronDown, CirclePause, MapPin, PlugZap, Wrench } from 'lucide-react';
+import { Clock, AlertCircle, CheckCircle2, ChevronDown, CirclePause, MapPin, PlugZap, Wrench } from 'lucide-react';
 import type { PublicNodeView } from '../../types/api';
 import { formatBytes, formatDateTimeMinute, formatSpeed, formatUptime } from '../../utils/format';
 import { channelHealth, healthLabels, type Health } from '../../utils/health';
 
-const icons = {online: CheckCircle2, degraded: AlertCircle, offline: PlugZap, maintenance: Wrench, paused: CirclePause, disabled: CirclePause};
+const icons = {pending: Clock, online: CheckCircle2, degraded: AlertCircle, offline: PlugZap, maintenance: Wrench, paused: CirclePause, disabled: CirclePause};
 
 export function HealthTag({state}: {state: Health}) {
   const Icon = icons[state];
@@ -41,7 +41,7 @@ function Usage({node, privateMode}: Omit<Props, 'health'>) {
 }
 
 function nodeDetails({node: n, privateMode, health}: Props) {
-  const online = n.status === 'online';
+  const online = n.status === 'online' && n.metrics_ready !== false;
   const metrics = [
     ['通道 A', channelHealth(n.core_a_enabled, n.core_a_healthy, online)],
     ['通道 B', channelHealth(n.core_b_enabled, n.core_b_healthy, online)],
@@ -55,9 +55,10 @@ function nodeDetails({node: n, privateMode, health}: Props) {
   if (!privateMode) metrics.push(['累计下行', formatBytes(n.total_rx_bytes)], ['累计上行', formatBytes(n.total_tx_bytes)]);
   return (
     <div className="so-details">
-      {health === 'maintenance' && <p>维护至 {formatDateTimeMinute(n.maintenance_until)} · {online ? '已连接' : '离线'}</p>}
+      {health === 'maintenance' && <p>维护至 {formatDateTimeMinute(n.maintenance_until)} · {n.status === 'online' ? '已连接' : '离线'}</p>}
       {health === 'paused' && <p>{n.paused_reason && n.paused_reason !== 'traffic threshold reached' ?
         n.paused_reason : '已达到流量保护阈值'}</p>}
+      {health === 'pending' && <p>节点已连接，正在等待首次指标上报。</p>}
       {health === 'offline' && <p>节点已离线，暂无实时指标。</p>}
       <dl>{metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </div>
@@ -76,7 +77,7 @@ export const StatusNode = memo(function StatusNode(props: Props & {table: boolea
   const chevron = <ChevronDown size={18} className="so-chevron" aria-hidden />;
   const note = health === 'maintenance' && n.maintenance_reason;
   const details = <div hidden={!expanded} id={id}>{expanded && nodeDetails(props)}</div>;
-  const online = n.status === 'online';
+  const online = n.status === 'online' && n.metrics_ready !== false;
   if (table) return (
     <tbody>
       <tr>

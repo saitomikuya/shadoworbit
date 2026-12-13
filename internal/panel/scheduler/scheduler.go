@@ -22,9 +22,10 @@ type userLifecycleState struct {
 // Scheduler coordinates periodic heartbeat sweeps, traffic threshold enforcement,
 // monthly billing resets, user expiry/quota hot-syncs, and kernel version synchronization.
 type Scheduler struct {
-	store    *store.Store
-	hub      *hub.Hub
-	notifier AlertNotifier
+	resources resourceMonitor
+	store     *store.Store
+	hub       *hub.Hub
+	notifier  AlertNotifier
 
 	logger                  *slog.Logger
 	now                     func() time.Time
@@ -64,22 +65,22 @@ type Scheduler struct {
 // NewScheduler constructs a Scheduler with the given dependencies and options.
 func NewScheduler(st *store.Store, h *hub.Hub, notifier AlertNotifier, opts ...Option) *Scheduler {
 	s := &Scheduler{
-		store:              st,
-		hub:                h,
-		notifier:           sanitizeNotifier(notifier),
+		store:                   st,
+		hub:                     h,
+		notifier:                sanitizeNotifier(notifier),
 		logger:                  slog.Default(),
 		now:                     time.Now,
 		sweepInterval:           defaultSweepInterval,
 		trafficLogPruneInterval: defaultTrafficLogPruneInterval,
 		kernelSyncInterval:      0,
-		githubAPIBaseURL:   defaultGitHubAPIBaseURL,
-		httpClient:         &http.Client{Timeout: defaultHTTPTimeout},
-		nodeLocks:          make(map[int64]*sync.Mutex),
-		userLocks:          make(map[int64]*sync.Mutex),
-		groupLocks:         make(map[int64]*sync.Mutex),
-		ddnsLocks:          make(map[int64]*sync.Mutex),
-		nodeWarned:         make(map[int64]bool),
-		userStates:         make(map[int64]userLifecycleState),
+		githubAPIBaseURL:        defaultGitHubAPIBaseURL,
+		httpClient:              &http.Client{Timeout: defaultHTTPTimeout},
+		nodeLocks:               make(map[int64]*sync.Mutex),
+		userLocks:               make(map[int64]*sync.Mutex),
+		groupLocks:              make(map[int64]*sync.Mutex),
+		ddnsLocks:               make(map[int64]*sync.Mutex),
+		nodeWarned:              make(map[int64]bool),
+		userStates:              make(map[int64]userLifecycleState),
 	}
 
 	for _, opt := range opts {
@@ -112,6 +113,15 @@ func (s *Scheduler) WireHub() {
 	if s.hub == nil {
 		return
 	}
+	if s.store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), trafficCallbackTimeout)
+		if all, err := s.store.GetAllSettings(ctx); err == nil {
+			s.ConfigureResources(ResourceConfigFromSettings(all))
+		} else {
+			s.logger.Warn("scheduler: failed to load resource settings")
+		}
+		cancel()
+	}
 	s.hub.SetOnTrafficUpdated(func(cbCtx context.Context, node *store.Node, updatedUserIDs []int64) {
 		s.lifecycleMu.Lock()
 		stopped := s.stopped
@@ -137,6 +147,7 @@ func (s *Scheduler) WireHub() {
 			if err := s.EvaluateNodeThreshold(detachedCtx, node.ID); err != nil {
 				s.logger.Warn("scheduler: evaluate node threshold failed", "node_id", node.ID, "err", err)
 			}
+			s.observeResources(detachedCtx, node)
 			if err := s.EvaluateLBGroupForNode(detachedCtx, node.ID); err != nil {
 				s.logger.Warn("scheduler: evaluate lb group on traffic update failed", "node_id", node.ID, "err", err)
 			}
@@ -169,6 +180,9 @@ func (s *Scheduler) WireHub() {
 		}
 		defer cancel()
 
+		if !s.hub.IsOnline(nodeID) {
+			s.forgetResources(nodeID)
+		}
 		if err := s.EvaluateLBGroupForNode(detachedCtx, nodeID); err != nil {
 			s.logger.Warn("scheduler: evaluate lb group on node state change failed", "node_id", nodeID, "err", err)
 		}

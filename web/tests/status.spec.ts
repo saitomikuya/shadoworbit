@@ -4,7 +4,7 @@ import { test, expect, accessible } from './panel';
 function frame(revision: number, count: number, epoch = 'a'): PublicStatusSnapshot {
   return { epoch, revision, site_title:'ShadowOrbit', announcement:'今晚进行例行维护。', percentage_only:false,
     nodes:Array.from({length:count}, (_, i): PublicNodeView => ({
-      id:i+1, name:'节点 ' + (i+1), region_tag: i%2 ? '东京' : '香港', sort_order:i,
+      metrics_ready:i!==7, id:i+1, name:'节点 ' + (i+1), region_tag: i%2 ? '东京' : '香港', sort_order:i,
       status:i===4 ? 'offline' : i===5 ? 'traffic_paused' : 'online', paused_reason:'',
       maintenance_until:i===6 ? new Date(Date.now() + 60_000).toISOString() : '', maintenance_reason:'例行检查',
       limit_type:i===0 ? 'threshold' : i===1 ? 'unlimited' : 'limit', percentage_only:false,
@@ -74,6 +74,7 @@ test('慢 GET、乱序、重启、服务健康和隐私切换', async ({page}) =
   await expect(rows.nth(4)).toContainText('离线');
   await expect(rows.nth(5)).toContainText('流量保护');
   await expect(rows.nth(6)).toContainText('维护中');
+  await expect(rows.nth(7)).toContainText('待上报');
   await page.getByRole('button',{name:/仅看异常/}).click();
   await expect(rows).toHaveCount(3);
   await page.getByRole('button',{name:/仅看异常/}).click();

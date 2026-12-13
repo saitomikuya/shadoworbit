@@ -1094,6 +1094,7 @@ func (s *server) handleListDailyTraffic(w http.ResponseWriter, r *http.Request, 
 // --- Settings ---
 
 type safeSettingsDTO struct {
+	scheduler.ResourceConfig
 	SiteTitle                  string `json:"site_title"`
 	Announcement               string `json:"announcement"`
 	PercentageOnly             bool   `json:"percentage_only"`
@@ -1181,6 +1182,7 @@ func buildSafeSettingsDTO(all map[string]string) safeSettingsDTO {
 	hwSK := strings.TrimSpace(all[scheduler.SettingHuaweiCloudDNSSK])
 
 	return safeSettingsDTO{
+		ResourceConfig:             scheduler.ResourceConfigFromSettings(all),
 		SiteTitle:                  siteTitle,
 		Announcement:               all["announcement"],
 		PercentageOnly:             parseBool("public_percentage_only", false),
@@ -1329,6 +1331,17 @@ func (s *server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, _ 
 				return
 			}
 			updates["alert_cooldown_minutes"] = strconv.Itoa(v)
+		case "cpu_alert_percent", "memory_alert_percent", "cpu_alert_seconds", "memory_alert_seconds":
+			v, err := parseFlexibleInt(rawVal)
+			low, high := 0, 100
+			if strings.HasSuffix(key, "_seconds") {
+				low, high = 10, 86400
+			}
+			if err != nil || v < low || v > high {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("%s must be between %d and %d", key, low, high))
+				return
+			}
+			updates[key] = strconv.Itoa(v)
 		case "warning_threshold_percent":
 			v, err := parseFlexibleInt(rawVal)
 			if err != nil || v < 0 || v > 100 {
@@ -1507,5 +1520,6 @@ func (s *server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, _ 
 		writeError(w, http.StatusInternalServerError, "failed to reload settings")
 		return
 	}
+	s.sched.ConfigureResources(scheduler.ResourceConfigFromSettings(latest))
 	writeJSON(w, http.StatusOK, buildSafeSettingsDTO(latest))
 }

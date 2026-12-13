@@ -1088,6 +1088,7 @@ type ServerServiceCtlPayload struct {
 }
 
 type PublicNodeViewDTO struct {
+	MetricsReady      bool    `json:"metrics_ready"`
 	ID                int64   `json:"id"`
 	Name              string  `json:"name"`
 	RegionTag         string  `json:"region_tag"`

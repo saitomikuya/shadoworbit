@@ -1305,6 +1305,12 @@ export function NodesPage() {
                             {node.maintenance.mute_alerts && ' · 已暂停部分告警'}
                           </span>
                         )}
+                        {node.resource_events?.map(event => (
+                          <span key={event.metric} className={event.active ? 'text-xs text-rose-700 dark:text-rose-300' : 'text-xs text-slate-600 dark:text-slate-300'}>
+                            {event.metric} 高负载 · {formatDateTime(event.fired_at)}
+                            {event.active ? ' · 告警中' : ' · 已恢复 ' + formatDateTime(event.recovered_at)}
+                          </span>
+                        ))}
                         {(node.meter_delayed || node.pending_batches > 1) && (
                           <span className="text-xs text-amber-800 dark:text-amber-300">计量补报中 · {node.pending_batches} 批</span>
                         )}

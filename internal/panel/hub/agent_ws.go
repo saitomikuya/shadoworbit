@@ -177,6 +177,13 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 	}
+	// Connected is not the same as having a sample from this connection.
+	// Never present the previous session's live counters as current.
+	tel.MetricsReady = false
+	tel.RxBPS, tel.TxBPS, tel.UptimeSeconds = 0, 0, 0
+	tel.MemUsedBytes, tel.MemTotalBytes, tel.CPUPercent, tel.DiskUsedPercent = 0, 0, 0, 0
+	tel.Health = protocol.AgentHealth{}
+	tel.MeterDelayed, tel.PendingBatches = false, 0
 	tel.Online = true
 	tel.LastSeenAt = now
 	h.telemetry[node.ID] = tel
@@ -644,6 +651,7 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 		tel.NodeID = s.nodeID
 		tel.Online = true
 		tel.CPUPercent = m.CPUPercent
+		tel.MetricsReady = true
 		tel.ConfirmedMeter = reliable
 		tel.PendingBatches = m.PendingBatches
 		if err == nil && tel.PendingBatches > 0 {

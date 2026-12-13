@@ -13,7 +13,7 @@ import { useStatusFeed } from './useStatusFeed';
 import './status.css';
 
 const connectionText = {connecting: '连接中', live: '实时', polling: '定时更新', offline: '连接中断'};
-const available: Health[] = ['online', 'degraded', 'offline', 'paused', 'maintenance'];
+const available: Health[] = ['online', 'pending', 'degraded', 'offline', 'paused', 'maintenance'];
 
 function summarize(nodes: PublicNodeView[], now: number) {
   let online = 0, issues = 0, rx = 0, tx = 0, used = 0, totalRx = 0, totalTx = 0;

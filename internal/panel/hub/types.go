@@ -43,6 +43,7 @@ type NodeStateChangedFunc func(ctx context.Context, nodeID int64)
 
 // NodeTelemetry holds the latest in-memory runtime telemetry for a node.
 type NodeTelemetry struct {
+	MetricsReady                             bool
 	SentConfigRevision, FailedConfigRevision int64
 	ConfirmedMeter                           bool
 	PendingBatches                           int

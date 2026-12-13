@@ -19,12 +19,14 @@ import (
 )
 
 type nodeDTO struct {
-	Maintenance          *store.Maintenance `json:"maintenance,omitempty"`
-	SentConfigRevision   int64              `json:"sent_config_revision"`
-	FailedConfigRevision int64              `json:"failed_config_revision"`
-	ConfirmedMeter       bool               `json:"confirmed_meter"`
-	PendingBatches       int                `json:"pending_batches"`
-	MeterDelayed         bool               `json:"meter_delayed"`
+	MetricsReady         bool                      `json:"metrics_ready"`
+	ResourceEvents       []scheduler.ResourceEvent `json:"resource_events,omitempty"`
+	Maintenance          *store.Maintenance        `json:"maintenance,omitempty"`
+	SentConfigRevision   int64                     `json:"sent_config_revision"`
+	FailedConfigRevision int64                     `json:"failed_config_revision"`
+	ConfirmedMeter       bool                      `json:"confirmed_meter"`
+	PendingBatches       int                       `json:"pending_batches"`
+	MeterDelayed         bool                      `json:"meter_delayed"`
 	store.Node
 	NodeToken         string  `json:"node_token,omitempty"`
 	LBGroupID         *int64  `json:"lb_group_id"`
@@ -217,10 +219,12 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 	}
 
 	dto := nodeDTO{
-		Node:      n,
-		NodeToken: rawToken,
+		ResourceEvents: s.sched.ResourceEvents(n.ID),
+		Node:           n,
+		NodeToken:      rawToken,
 	}
 	if tel, ok := s.hub.GetTelemetry(n.ID); ok {
+		dto.MetricsReady = tel.Online && tel.MetricsReady
 		dto.ConfirmedMeter = tel.ConfirmedMeter
 		dto.SentConfigRevision = tel.SentConfigRevision
 		dto.FailedConfigRevision = tel.FailedConfigRevision

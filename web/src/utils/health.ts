@@ -1,7 +1,7 @@
 import type { NodeDTO, Overview, PublicNodeView } from '../types/api';
 
 export const healthLabels = {
-  online: '在线', degraded: '部分异常', offline: '离线', paused: '流量保护',
+  pending: '待上报', online: '在线', degraded: '部分异常', offline: '离线', paused: '流量保护',
   maintenance: '维护中', disabled: '已停用',
 };
 export type Health = keyof typeof healthLabels;
@@ -18,6 +18,7 @@ export function nodeHealth(n: HealthSource, now = Date.now()): Health {
   const until = 'maintenance_until' in n ? n.maintenance_until : ('maintenance' in n ? n.maintenance?.until : null);
   if (until && Date.parse(until) > now) return 'maintenance';
   if (n.status !== 'online') return 'offline';
+  if (n.metrics_ready === false) return 'pending';
   const a = 'core_a_enabled' in n ? n.core_a_enabled : 'snell_enabled' in n ? n.snell_enabled : n.snell_config.enabled;
   const b = 'core_b_enabled' in n ? n.core_b_enabled : 'ss_enabled' in n ? n.ss_enabled : n.ss_config.enabled;
   return (a && !n.core_a_healthy) || (b && !n.core_b_healthy) ? 'degraded' : 'online';

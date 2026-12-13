@@ -4,6 +4,7 @@ package protocol
 // Compile-time safety: it must NEVER contain PublicIP, CustomEntryHost, CustomEntryPort,
 // SnellConfig, SSConfig, DNSUnlockServer, Token, TokenHash, or any user PII.
 type PublicNodeView struct {
+	MetricsReady      bool   `json:"metrics_ready"`
 	LimitType         string `json:"limit_type"`
 	CoreAEnabled      bool   `json:"core_a_enabled"`
 	CoreBEnabled      bool   `json:"core_b_enabled"`

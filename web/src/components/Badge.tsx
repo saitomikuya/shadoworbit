@@ -7,6 +7,7 @@ const styles: Record<Health, string> = {
   offline: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300',
   degraded: 'bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-300',
   maintenance: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300',
+  pending: 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-300',
   disabled: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
 };
 

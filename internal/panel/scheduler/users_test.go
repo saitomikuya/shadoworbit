@@ -206,8 +206,8 @@ func TestEvaluateUsers_QuotaExhaustedLargeByteAlertNoOverflow(t *testing.T) {
 		t.Fatalf("expected 1 user_quota_exhausted alert, got %+v", evts)
 	}
 	msg := evts[0].Message
-	if !strings.Contains(msg, "8.67 EB / 8.00 EB") || strings.Contains(msg, "(-") {
-		t.Fatalf("expected non-overflowed 8.67 EB / 8.00 EB in alert message, got %q", msg)
+	if !strings.Contains(msg, "8.67 EiB / 8.00 EiB") || strings.Contains(msg, "(-") {
+		t.Fatalf("expected non-overflowed 8.67 EiB / 8.00 EiB in alert message, got %q", msg)
 	}
 }
 

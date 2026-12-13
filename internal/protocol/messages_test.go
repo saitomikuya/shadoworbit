@@ -234,7 +234,7 @@ func TestPublicNodeView_ZeroSecretLeakAndUnknownFields(t *testing.T) {
 		"traffic_used_bytes": true, "traffic_limit_bytes": true,
 		"traffic_percent": true, "percentage_only": true,
 		"core_a_healthy": true, "core_b_healthy": true,
-		"core_a_enabled": true, "core_b_enabled": true, "limit_type": true, "maintenance_until": true, "maintenance_reason": true,
+		"metrics_ready": true, "core_a_enabled": true, "core_b_enabled": true, "limit_type": true, "maintenance_until": true, "maintenance_reason": true,
 	}
 	forbiddenSubstrings := []string{
 		"psk", "ipsk", "upsk", "stls_password", "node_token",

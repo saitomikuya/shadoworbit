@@ -282,6 +282,10 @@ func TestF16_Tier1_PublicPageBackedByLiveRedactedStatusAndWS(t *testing.T) {
 				t.Fatalf("unexpected public status settings: %+v", snap)
 			}
 			n := snap.Nodes[0]
+			if !n.MetricsReady {
+				time.Sleep(25 * time.Millisecond)
+				continue
+			}
 			if !n.CoreAHealthy || !n.CoreBHealthy || n.RxBPS != 50000 || n.TxBPS != 75000 {
 				t.Fatalf("unexpected public node metrics: %+v", n)
 			}
@@ -367,6 +371,10 @@ func TestF16_Tier1_PublicPagePercentageOnlyAndCoreHealth(t *testing.T) {
 			if !snap.PercentageOnly || !n.PercentageOnly || n.TrafficUsedBytes != 0 || n.TrafficLimitBytes != 0 || n.TrafficPercent < 49.0 {
 				t.Fatalf("percentage_only projection mismatch: %+v", n)
 			}
+			if !n.MetricsReady {
+				time.Sleep(25 * time.Millisecond)
+				continue
+			}
 			if n.CoreAHealthy || !n.CoreBHealthy {
 				t.Fatalf("expected CoreA=false CoreB=true, got %+v", n)
 			}
@@ -374,7 +382,7 @@ func TestF16_Tier1_PublicPagePercentageOnlyAndCoreHealth(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("node did not reach online state")
+	t.Fatalf("node did not deliver a live metrics sample")
 }
 
 func TestF16_Tier2_PublicPageZeroSecretsInHTMLAndAssets(t *testing.T) {
