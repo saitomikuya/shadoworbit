@@ -75,22 +75,22 @@ def request(path, data=None, token=""):
         res = conn.getresponse()
         body = res.read()
         if not 200 <= res.status < 300:
-            raise RuntimeError(f"{path}: HTTP {res.status}")
+            raise RuntimeError(f"fixture request failed, HTTP {res.status}")
         return body
     finally:
         conn.close()
 
 
-def ready():
+def ready(legacy):
     try:
-        request("/readyz")
+        request("/healthz" if legacy else "/readyz")
         return True
     except RuntimeError:
         return False
 
 
-def issue_token():
-    eventually("Panel readiness", ready)
+def issue_token(legacy=False):
+    eventually("Panel readiness", lambda: ready(legacy))
     password = (HERE / "admin").read_text()
     access = json.loads(request("/api/v1/auth/login", {"password": password}))
     (HERE / "session").write_text(access["token"])
@@ -129,8 +129,8 @@ def client_config(ipsk, user):
     return dict(log={"level": "error"}, inbounds=listeners, outbounds=outbounds, route=dict(rules=routes))
 
 
-def initialize():
-    issue_token()
+def initialize(legacy=False):
+    issue_token(legacy)
     markup = request("/").decode()
     assets = re.findall(r'["\x27](/assets/[^"\x27]+\.(?:js|css))["\x27]', markup)
     for ext in (".js", ".css"):
@@ -149,8 +149,34 @@ def initialize():
         ss_config=dict(enabled=True, tcp_port=21003, udp_port=21003,
                        cipher="2022-blake3-aes-128-gcm", ipsk=ipsk, stls_sni=HANDSHAKE)))
     (HERE / "agent.env").write_text("NODE_TOKEN=" + node["node_token"] + "\n")
-    client = client_config(ipsk, add_user("fixture-user"))
+    user = add_user("fixture-user")
+    client = client_config(ipsk, user)
+    if legacy:
+        (HERE / "original").write_text(json.dumps(
+            {k: user[k] for k in ("sub_token", "ss_upsk_16", "stls_password")}))
     (HERE / "client.json").write_text(json.dumps(client))
+
+
+def check_upgrade(phase, expected):
+    if phase in ("legacy", "mixed", "renegotiate"):
+        issue_token(legacy=phase == "legacy")
+    def check():
+        node = admin("nodes/1")
+        if phase == "mixed" and node.get("confirmed_meter") is not False:
+            raise RuntimeError("a legacy Agent was presented as confirmed")
+        if phase in ("current", "renegotiate") and not node.get("confirmed_meter"):
+            return False
+        return (node["status"] == "online" and node["core_a_healthy"] and
+                node["core_b_healthy"] and admin("users/1")["used_down_bytes"] == expected)
+    eventually(f"{phase} session and retained credits", check)
+    user = admin("users/1")
+    original = json.loads((HERE / "original").read_text())
+    if not all(user.get(k) == value and value for k, value in original.items()):
+        raise RuntimeError("credential changed across upgrade")
+    conf = request("/s/u/" + original["sub_token"] + "/ShadowOrbit.yaml?target=mihomo&mode=proxy")
+    if b"loopback" not in conf:
+        raise RuntimeError("subscription no longer resolves the original node")
+    print(phase, "original credentials, subscription and ledger verified", expected)
 
 
 def online():
@@ -217,8 +243,10 @@ def main():
     action = sys.argv[1]
     if action == "serve":
         serve()
-    elif action == "init":
-        initialize()
+    elif action in ("init", "legacy-init"):
+        initialize(legacy=action == "legacy-init")
+    elif action == "upgrade":
+        check_upgrade(sys.argv[2], int(sys.argv[3]) * SIZE)
     elif action == "online":
         online()
     elif action == "reload":

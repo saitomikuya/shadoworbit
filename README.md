@@ -281,6 +281,8 @@ bash tests/images/run.sh shadoworbit-panel:local shadoworbit-agent:local "linux/
 export SHADOWORBIT_PANEL_IMAGE=shadoworbit-panel:local
 ```
 
+如需演练滚动升级，在联测脚本的五个参数之后追加旧版 Panel 和 Agent 的完整镜像引用。脚本会从隔离空库创建用户，保留数据库、节点数据和客户端凭据，依次替换 Panel 和 Agent，并核对每个阶段的订阅与用量。第七个参数使用与第二个参数相同的新 Agent 镜像可检查旧 Panel 下的兼容模式及重新协商。测试数据在退出时清理。
+
 ### 发布流程
 
 [当前工作流](.github/workflows/ci-release.yml) 在构建、竞态和端到端测试通过后构建两个架构，主分支和版本标签推送到 GHCR。现有流程不发布到 Docker Hub。正式发布前还应执行上面的浏览器测试和各架构的容器联测。

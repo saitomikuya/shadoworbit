@@ -8,6 +8,9 @@ agent=${2:?agent image}
 platform=${3:?linux/amd64 or linux/arm64}
 version=${4:?version}
 commit=${5:?commit}
+previous_panel=${6:-}
+previous_agent=${7:-}
+[[ -z "$previous_panel" && -z "$previous_agent" || -n "$previous_panel" && -n "$previous_agent" ]]
 [[ "$platform" == linux/amd64 || "$platform" == linux/arm64 ]]
 case_dir=$(mktemp -d)
 fixture="so-check-$(openssl rand -hex 8)"
@@ -36,14 +39,29 @@ docker run -d --name "$fixture" --network none -v "$case_dir:/case" \
     python:3.13-alpine python -u /case/exercise.py serve >/dev/null
 exercise() { docker exec "$fixture" python -u /case/exercise.py "$@"; }
 shared=(--platform "$platform" --network "container:$fixture")
-docker run -d --name "$fixture-panel" "${shared[@]}" --env-file "$case_dir/panel.env" \
-    -e GITHUB_API_URL=http://127.0.0.1:1 "$panel" >/dev/null
-exercise init
-docker run -d --name "$fixture-agent" "${shared[@]}" --env-file "$case_dir/agent.env" \
-    -e PANEL_URL=ws://127.0.0.1:8080/api/v1/agent/ws -e PUBLIC_IP_REFRESH_INTERVAL=off \
-    "$agent" >/dev/null
-exercise online
-docker exec "$fixture-agent" /usr/local/bin/node-agent --healthcheck
+start_panel() {
+    docker run -d --name "$fixture-panel" "${shared[@]}" --env-file "$case_dir/panel.env" \
+        -v "$case_dir/panel-data:/app/data" -e GITHUB_API_URL=http://127.0.0.1:1 "$1" >/dev/null
+}
+start_agent() {
+    docker run -d --name "$fixture-agent" "${shared[@]}" --env-file "$case_dir/agent.env" \
+        -v "$case_dir/agent-data:/var/lib/node-agent" \
+        -e PANEL_URL=ws://127.0.0.1:8080/api/v1/agent/ws -e PUBLIC_IP_REFRESH_INTERVAL=off \
+        "$1" >/dev/null
+}
+mkdir "$case_dir/panel-data" "$case_dir/agent-data"
+if [[ -n "$previous_panel" ]]; then
+    start_panel "$previous_panel"
+    exercise legacy-init
+    start_agent "$previous_agent"
+    exercise upgrade legacy 0
+else
+    start_panel "$panel"
+    exercise init
+    start_agent "$agent"
+    exercise online
+    docker exec "$fixture-agent" /usr/local/bin/node-agent --healthcheck
+fi
 
 admin_pids() {
     docker exec "$fixture-agent" sh -ec '
@@ -52,14 +70,40 @@ admin_pids() {
             case "$name" in snell-server|shadow-tls) echo "$name $file";; esac
         done' | sort
 }
-before=$(admin_pids)
-[[ "$before" == *snell-server* && "$before" == *shadow-tls* ]]
 client=(-v "$case_dir/client.json:/client.json:ro" -v "$case_dir/fixture.crt:/fixture.crt:ro"
     --entrypoint /usr/local/bin/sing-box)
 docker run --rm "${shared[@]}" "${client[@]}" "$agent" check -c /client.json
 docker run -d --name "$fixture-client" "${shared[@]}" "${client[@]}" \
     "$agent" run -c /client.json >/dev/null
 
+# Optional upgrade rehearsal with old images, the same data directories,
+# the original subscription and an unchanged client.
+if [[ -n "$previous_panel" ]]; then
+    exercise download
+    exercise upgrade legacy 1
+    docker stop -t 30 "$fixture-panel" >/dev/null
+    docker rm -v "$fixture-panel" >/dev/null
+    start_panel "$panel"
+    phase=mixed
+    # Reuse the current Agent as the initial image to test its fallback
+    # against an old Panel, followed by a fresh protocol negotiation.
+    if [[ "$previous_agent" == "$agent" ]]; then phase=renegotiate; fi
+    exercise upgrade "$phase" 1
+    exercise download
+    exercise upgrade "$phase" 2
+    docker stop -t 30 "$fixture-agent" >/dev/null
+    docker rm -v "$fixture-agent" >/dev/null
+    start_agent "$agent"
+    exercise upgrade current 2
+    exercise download
+    exercise upgrade current 3
+    docker restart -t 30 "$fixture-agent" >/dev/null
+    exercise upgrade current 3
+    echo "Verified rolling upgrade on $platform"
+    exit 0
+fi
+before=$(admin_pids)
+[[ "$before" == *snell-server* && "$before" == *shadow-tls* ]]
 # Test the immediate reload path without waiting for a collector tick.
 exercise reload
 [[ "$before" == "$(admin_pids)" ]]
