@@ -217,6 +217,12 @@ func (s *Supervisor) stopProc(ctx context.Context, proc *procInstance) {
 	default:
 	}
 
+	if proc.kernel == protocol.KernelSingBox && s.opts.BeforeSingBoxStop != nil {
+		// A cancelled parent must not discard the last accounting interval.
+		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		s.opts.BeforeSingBoxStop(drainCtx)
+		cancel()
+	}
 	if proc.cmd.Process != nil {
 		_ = proc.cmd.Process.Signal(syscall.SIGTERM)
 	}

@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"snell-panel/internal/panel/hub"
-	"snell-panel/internal/panel/store"
 	"snell-panel/internal/panel/webhook"
 )
 
@@ -15,14 +15,34 @@ func daysInMonth(year int, month time.Month) int {
 	return time.Date(year, month+1, 0, 12, 0, 0, 0, time.UTC).Day()
 }
 
-func isOnOrAfterLocalResetDay(t time.Time, year int, month time.Month, effectiveDay int) bool {
-	ly, lm, ld := t.Date()
-	return ly > year || (ly == year && (lm > month || (lm == month && ld >= effectiveDay)))
+// MostRecentBoundary returns the latest due local reset, including a
+// short previous month missed while the Panel was offline. Resolve skipped
+// midnights to the first representable second of that civil day.
+func MostRecentBoundary(now time.Time, day int) time.Time {
+	day = min(31, max(1, day))
+	y, m, d := now.Date()
+	if d < min(day, daysInMonth(y, m)) {
+		prev := time.Date(y, m, 0, 12, 0, 0, 0, time.UTC)
+		y, m, _ = prev.Date()
+	}
+	target := min(day, daysInMonth(y, m))
+	loc := now.Location()
+	noon := time.Date(y, m, target, 12, 0, 0, 0, loc)
+	lo, hi := noon.Unix()-36*3600, noon.Unix()
+	for lo+1 < hi {
+		mid := lo + (hi-lo)/2
+		yy, mm, dd := time.Unix(mid, 0).In(loc).Date()
+		if yy == y && mm == m && dd == target {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return time.Unix(hi, 0).In(loc)
 }
 
-// RunBillingResets evaluates and executes due monthly billing resets for nodes and users
-// at 00:00 in now's time.Location, clamping days 29/30/31 to the month's actual length
-// and persisting last_node_reset_month:<id> / last_user_reset_month:<id> for restart idempotency.
+// RunBillingResets serializes settlement with threshold checks and performs
+// network work only after the atomic accounting changes have committed.
 func (s *Scheduler) RunBillingResets(ctx context.Context, now time.Time) error {
 	if s.store == nil {
 		return errors.New("scheduler: nil store")
@@ -33,225 +53,63 @@ func (s *Scheduler) RunBillingResets(ctx context.Context, now time.Time) error {
 	if now.IsZero() {
 		now = s.now()
 	}
-	loc := now.Location()
-	if loc == nil {
-		loc = time.UTC
-	}
-	nowLocal := now.In(loc)
-	nowUTC := now.UTC()
-	nowYear, nowMonth, nowDay := nowLocal.Date()
-	dim := daysInMonth(nowYear, nowMonth)
-	currentMonth := nowLocal.Format("2006-01")
-
-	if err := s.runNodeBillingResets(ctx, nowUTC, nowYear, nowMonth, nowDay, dim, currentMonth, loc); err != nil {
-		return err
-	}
-	return s.runUserBillingResets(ctx, nowUTC, nowYear, nowMonth, nowDay, dim, currentMonth, loc)
-}
-
-func (s *Scheduler) runNodeBillingResets(
-	ctx context.Context,
-	nowUTC time.Time,
-	nowYear int,
-	nowMonth time.Month,
-	nowDay int,
-	dim int,
-	currentMonth string,
-	loc *time.Location,
-) error {
-	nodes, err := s.store.ListNodes(ctx)
+	candidates, err := s.store.CycleCandidates(ctx)
 	if err != nil {
 		return err
 	}
-
-	for _, n := range nodes {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	for _, c := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		mu := s.nodeLock(n.ID)
-		mu.Lock()
-
-		node, err := s.store.GetNodeByID(ctx, n.ID)
+		boundary := MostRecentBoundary(now, c.Day)
+		month := boundary.Format("2006-01")
+		if c.Month >= month || (!c.Last.Before(boundary) && month != now.Format("2006-01")) {
+			continue
+		}
+		var lock sync.Locker
+		if c.User {
+			lock = s.userLock(c.ID)
+		} else {
+			lock = s.nodeLock(c.ID)
+		}
+		lock.Lock()
+		online := false
+		if !c.User {
+			online, _ = s.hubConnectionState(c.ID)
+		}
+		result, err := s.store.SettleCycle(ctx, c, boundary, online)
+		if err == nil && result.Changed {
+			if c.User {
+				s.clearUserExhausted(c.ID)
+			} else {
+				s.setNodeWarned(c.ID, false)
+			}
+		}
+		lock.Unlock()
 		if err != nil {
-			mu.Unlock()
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
 			return err
 		}
-
-		day := node.BillingResetDay
-		if day < 1 {
-			day = 1
-		} else if day > 31 {
-			day = 31
-		}
-		effectiveDay := min(day, dim)
-		if nowDay < effectiveDay {
-			mu.Unlock()
+		if !result.Changed {
 			continue
 		}
-
-		key := fmt.Sprintf("%s%d", nodeResetMonthPrefix, node.ID)
-		lastMonth, err := s.store.GetSettingOrDefault(ctx, key, "")
-		if err != nil {
-			mu.Unlock()
-			return err
-		}
-		if lastMonth == currentMonth {
-			mu.Unlock()
-			continue
-		}
-
-		// Creation/calibration guard: if never reset via scheduler yet and LastResetAt is
-		// already at or after this month's reset boundary, mark currentMonth without wiping.
-		if lastMonth == "" && node.LastResetAt != nil && isOnOrAfterLocalResetDay(node.LastResetAt.In(loc), nowYear, nowMonth, effectiveDay) {
-			err := s.store.SetSetting(ctx, key, currentMonth)
-			mu.Unlock()
-			if err != nil {
-				return err
-			}
-			continue
-		}
-
-		wasPaused := node.IsTrafficPaused
-		if err := s.store.ResetNodeCycleTraffic(ctx, node.ID, nowUTC); err != nil {
-			mu.Unlock()
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			return err
-		}
-		if err := s.store.SetSetting(ctx, key, currentMonth); err != nil {
-			mu.Unlock()
-			return err
-		}
-
-		online, lastSeen := s.hubConnectionState(node.ID)
-		if err := s.store.SetNodeConnectionStatus(ctx, node.ID, online, lastSeen); err != nil && !errors.Is(err, store.ErrNotFound) {
-			mu.Unlock()
-			return err
-		}
-		s.setNodeWarned(node.ID, false)
-		if s.hub != nil {
+		if !c.User && s.hub != nil {
 			s.hub.BroadcastPublicStatus()
 		}
-
-		if wasPaused {
-			if _, err := s.store.IncrementNodeConfigRevision(ctx, node.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				mu.Unlock()
-				return err
-			}
-			s.syncNodeIgnoringOffline(ctx, node.ID)
-			s.notify(ctx, webhook.AlertEvent{
-				Type:       webhook.EventTrafficRecovered,
-				Severity:   webhook.SeverityInfo,
-				TargetType: webhook.TargetTypeNode,
-				TargetID:   node.ID,
-				TargetName: node.Name,
-				Title:      fmt.Sprintf("节点月度重置恢复：%s", node.Name),
-				Message:    fmt.Sprintf("节点 %s 已完成 %s 月度流量清零，代理服务已自动恢复", node.Name, currentMonth),
-				Resolved:   true,
-				Timestamp:  nowUTC,
-			})
-		}
-
-		mu.Unlock()
-	}
-	return nil
-}
-
-func (s *Scheduler) runUserBillingResets(
-	ctx context.Context,
-	nowUTC time.Time,
-	nowYear int,
-	nowMonth time.Month,
-	nowDay int,
-	dim int,
-	currentMonth string,
-	loc *time.Location,
-) error {
-	users, err := s.store.ListUsers(ctx)
-	if err != nil {
-		return err
-	}
-
-	for _, u := range users {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		mu := s.userLock(u.ID)
-		mu.Lock()
-
-		user, err := s.store.GetUserByID(ctx, u.ID)
-		if err != nil {
-			mu.Unlock()
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			return err
-		}
-
-		if user.BillingResetDay <= 0 {
-			mu.Unlock()
+		if !result.Recovered {
 			continue
 		}
-		day := user.BillingResetDay
-		if day > 31 {
-			day = 31
-		}
-		effectiveDay := min(day, dim)
-		if nowDay < effectiveDay {
-			mu.Unlock()
-			continue
-		}
-
-		key := fmt.Sprintf("%s%d", userResetMonthPrefix, user.ID)
-		lastMonth, err := s.store.GetSettingOrDefault(ctx, key, "")
-		if err != nil {
-			mu.Unlock()
-			return err
-		}
-		if lastMonth == currentMonth {
-			mu.Unlock()
-			continue
-		}
-
-		if lastMonth == "" && user.LastResetAt != nil && isOnOrAfterLocalResetDay(user.LastResetAt.In(loc), nowYear, nowMonth, effectiveDay) {
-			err := s.store.SetSetting(ctx, key, currentMonth)
-			mu.Unlock()
-			if err != nil {
-				return err
-			}
-			continue
-		}
-
-		wasExhausted := isUserQuotaExhausted(user)
-		if err := s.store.ResetUserTraffic(ctx, user.ID, nowUTC); err != nil {
-			mu.Unlock()
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			return err
-		}
-		if err := s.store.SetSetting(ctx, key, currentMonth); err != nil {
-			mu.Unlock()
-			return err
-		}
-		s.clearUserExhausted(user.ID)
-		mu.Unlock()
-
-		if wasExhausted && user.Enabled && !isUserExpired(user, nowUTC) {
-			if _, err := s.store.IncrementConfigRevisionByUser(ctx, user.ID); err != nil {
-				return err
-			}
+		if c.User {
 			if s.hub != nil {
-				if err := s.hub.SyncNodesForUser(ctx, user.ID); err != nil &&
-					!errors.Is(err, hub.ErrNodeOffline) &&
-					!errors.Is(err, hub.ErrHubClosed) {
-					s.logger.Warn("scheduler: sync nodes for reset user failed", "user_id", user.ID, "err", err)
+				if err := s.hub.SyncNodesForUser(ctx, c.ID); err != nil && !errors.Is(err, hub.ErrNodeOffline) && !errors.Is(err, hub.ErrHubClosed) {
+					s.logger.Warn("sync after quota settlement", "user_id", c.ID, "error", err)
 				}
 			}
+		} else {
+			s.syncNodeIgnoringOffline(ctx, c.ID)
+			s.notify(ctx, webhook.AlertEvent{Type: webhook.EventTrafficRecovered, Severity: webhook.SeverityInfo,
+				TargetType: webhook.TargetTypeNode, TargetID: c.ID, TargetName: result.NodeName,
+				Title: fmt.Sprintf("节点月度重置恢复：%s", result.NodeName), Message: fmt.Sprintf("节点 %s 已完成 %s 账期结算，服务已恢复", result.NodeName, month),
+				Resolved: true, Timestamp: now.UTC()})
 		}
 	}
 	return nil

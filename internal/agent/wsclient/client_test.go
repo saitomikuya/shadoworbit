@@ -516,7 +516,7 @@ verified:
 	}
 	errClient.runMetricsLoop(context.Background(), func(context.Context, []byte) error {
 		return errors.New("simulated write failure")
-	}, func() {})
+	}, func() {}, nil)
 
 	retained, _, err := col.StageMetrics(context.Background(), protocol.AgentHealth{})
 	if err != nil {

@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -158,7 +159,9 @@ func parseUserTrafficStat(name string) (username string, isUplink bool, ok bool)
 }
 
 func (c *Collector) pollStats(ctx context.Context) error {
-	aggregated, activeSnapshot, err := c.fetchUserDeltas(ctx)
+	c.pollMu.Lock()
+	defer c.pollMu.Unlock()
+	aggregated, activeSnapshot, commit, err := c.sampleUsers(ctx)
 	if err != nil {
 		return err
 	}
@@ -167,7 +170,51 @@ func (c *Collector) pollStats(ctx context.Context) error {
 			return fmt.Errorf("persist user deltas: %w", err)
 		}
 	}
+	if commit != nil {
+		commit()
+	}
 	return nil
+}
+
+// FlushUserTraffic samples the still-running previous kernel, with the
+// previous username mapping, before the supervisor changes the process.
+// Serialized with periodic samples, including their persistence step.
+func (c *Collector) FlushUserTraffic(ctx context.Context) error {
+	err := c.pollStats(ctx)
+	c.closeGRPC()
+	return errors.Join(err, c.FlushWAL())
+}
+
+func (c *Collector) sampleUsers(ctx context.Context) (map[string]walUserDelta, map[string]int64, func(), error) {
+	pid := 0
+	if fn := c.opts.StatsPIDFunc; fn != nil {
+		pid = fn()
+		if pid <= 0 {
+			return nil, nil, nil, nil
+		}
+	}
+	counters, users, err := c.fetchUserDeltas(ctx)
+	if err != nil || pid == 0 || counters == nil {
+		return counters, users, nil, err
+	}
+	if pid != c.opts.StatsPIDFunc() {
+		return nil, nil, nil, errors.New("stats process changed during sample")
+	}
+	delta := make(map[string]walUserDelta, len(counters))
+	for name, cur := range counters {
+		if prev, ok := c.lastStats[name]; ok && pid == c.statsPID {
+			if cur.UpBytes >= prev.UpBytes {
+				cur.UpBytes -= prev.UpBytes
+			}
+			if cur.DownBytes >= prev.DownBytes {
+				cur.DownBytes -= prev.DownBytes
+			}
+		}
+		if cur.UpBytes > 0 || cur.DownBytes > 0 {
+			delta[name] = cur
+		}
+	}
+	return delta, users, func() { c.statsPID = pid; c.lastStats = counters }, nil
 }
 
 func (c *Collector) fetchUserDeltas(ctx context.Context) (map[string]walUserDelta, map[string]int64, error) {
@@ -187,7 +234,7 @@ func (c *Collector) fetchUserDeltas(ctx context.Context) (map[string]walUserDelt
 		return nil, nil, nil
 	}
 
-	reqBytes := encodeQueryStatsRequest(statsUserPattern, true)
+	reqBytes := encodeQueryStatsRequest(statsUserPattern, c.opts.StatsPIDFunc == nil)
 	var respBytes []byte
 
 	rpcCtx := ctx

@@ -330,6 +330,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_ddns_domain_unique
     ON nodes(ddns_domain) WHERE ddns_domain != '';
 `,
 	},
+	{
+		version: 8,
+		name:    "008_meter_receipts",
+		ddl: `
+CREATE TABLE IF NOT EXISTS meter_receipts (
+  node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  epoch TEXT NOT NULL,
+  sequence INTEGER NOT NULL CHECK(sequence>0),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(node_id,epoch)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cycle_credits (
+  node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  rx INTEGER NOT NULL CHECK(rx>=0 AND typeof(rx)='integer'),
+  tx INTEGER NOT NULL CHECK(tx>=0 AND typeof(tx)='integer'),
+  PRIMARY KEY(user_id,node_id,day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS cycle_credits_day ON cycle_credits(day);
+
+`,
+	},
 }
 
 // Migrate applies all pending schema migrations idempotently.

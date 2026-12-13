@@ -38,18 +38,22 @@ const (
 
 // Options configures the dual-layer traffic collector and WAL.
 type Options struct {
-	DataDir             string
-	WALPath             string
-	ProcRoot            string
-	ProcNetDevPath      string
-	ProcNetRoutePath    string
-	ProcStatPath        string
-	ProcMeminfoPath     string
-	ProcUptimePath      string
-	DiskPath            string
-	Interface           string
-	StatsAddr           string
-	SnellPIDFunc        func() int
+	DataDir          string
+	WALPath          string
+	ProcRoot         string
+	ProcNetDevPath   string
+	ProcNetRoutePath string
+	ProcStatPath     string
+	ProcMeminfoPath  string
+	ProcUptimePath   string
+	DiskPath         string
+	Interface        string
+	StatsAddr        string
+	SnellPIDFunc     func() int
+	// When a process identity is available, read cumulative counters and
+	// advance the baseline only after a successful WAL write.
+	StatsPIDFunc        func() int
+	MinuteBuckets       bool
 	NICInterval         time.Duration
 	StatsInterval       time.Duration
 	WALSyncInterval     time.Duration
@@ -85,6 +89,9 @@ type Collector struct {
 	lastSnellRChar uint64
 	lastSnellWChar uint64
 
+	pollMu     sync.Mutex
+	statsPID   int
+	lastStats  map[string]walUserDelta
 	statsMu    sync.Mutex
 	grpcConn   *grpc.ClientConn
 	grpcTarget string
@@ -225,12 +232,17 @@ func (c *Collector) SetStatsEnabled(enabled bool) {
 
 // PollOnce performs one synchronous coalesced NIC, Snell process I/O, and gRPC Stats poll.
 func (c *Collector) PollOnce(ctx context.Context) error {
+	c.pollMu.Lock()
+	defer c.pollMu.Unlock()
 	rxDelta, txDelta, commitNIC, nicErr := c.sampleNIC()
 	snellDelta, commitSnell := c.sampleSnellIO()
-	userDeltas, activeSnapshot, statsErr := c.fetchUserDeltas(ctx)
+	userDeltas, activeSnapshot, commitStats, statsErr := c.sampleUsers(ctx)
 
 	walErr := c.addCombinedDeltas(rxDelta, txDelta, snellDelta, userDeltas, activeSnapshot)
 	if walErr == nil {
+		if commitStats != nil {
+			commitStats()
+		}
 		if commitNIC != nil {
 			commitNIC()
 		}
@@ -347,6 +359,9 @@ func (c *Collector) runStatsLoop(ctx context.Context) {
 // StageMetrics collects live host telemetry and snapshots pending NIC and per-user WAL deltas.
 // Calling the returned ack() subtracts only the snapshotted deltas atomically from the WAL.
 func (c *Collector) StageMetrics(ctx context.Context, health protocol.AgentHealth) (protocol.AgentMetrics, func() error, error) {
+	if c.opts.MinuteBuckets {
+		return c.StageBatch(ctx, health, false)
+	}
 	return c.stageMetrics(ctx, health, true)
 }
 

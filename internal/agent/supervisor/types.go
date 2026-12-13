@@ -68,6 +68,7 @@ type Options struct {
 	LocalDNSPort            int
 	SSInnerTCPPort          int
 	OnEvent                 EventHandler
+	BeforeSingBoxStop       func(context.Context)
 	DisableBinaryValidation bool
 	Validator               ValidatorFunc
 

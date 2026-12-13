@@ -2,6 +2,8 @@ package protocol
 
 // WebSocket message types (Envelope.Type).
 const (
+	MetricsProtocol           = "shadoworbit.metrics.v1"
+	MsgTypeServerMetricsAck   = "server.metrics_ack"
 	MsgTypeAgentHello         = "agent.hello"
 	MsgTypeAgentMetrics       = "agent.metrics"
 	MsgTypeAgentEvent         = "agent.event"
@@ -69,6 +71,7 @@ const (
 // Agent event types and statuses (AgentEvent.Event / AgentEvent.Status).
 const (
 	EventConfigApplied        = "config_applied"
+	EventMeterError           = "meter_error"
 	EventConfigError          = "config_error"
 	EventProcessCrashed       = "process_crashed"
 	EventKernelUpdateProgress = "kernel_update_progress"
@@ -156,7 +159,7 @@ func IsValidServiceAction(a string) bool {
 // IsValidAgentEvent reports whether e is a recognized agent event type.
 func IsValidAgentEvent(e string) bool {
 	switch e {
-	case EventConfigApplied, EventConfigError, EventProcessCrashed, EventKernelUpdateProgress, EventKernelUpdateResult:
+	case EventConfigApplied, EventMeterError, EventConfigError, EventProcessCrashed, EventKernelUpdateProgress, EventKernelUpdateResult:
 		return true
 	default:
 		return false

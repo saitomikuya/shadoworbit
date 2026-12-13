@@ -26,7 +26,7 @@ func TestRunBillingResets_MonthEndClampingAndFebLeapYear(t *testing.T) {
 	if err := st.UpdateNode(ctx, n31); err != nil {
 		t.Fatalf("update node: %v", err)
 	}
-	if err := st.ResetNodeCycleTraffic(ctx, n31.ID, time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)); err != nil {
+	if err := st.ResetNodeCycleTraffic(ctx, n31.ID, time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("seed reset: %v", err)
 	}
 
@@ -36,7 +36,7 @@ func TestRunBillingResets_MonthEndClampingAndFebLeapYear(t *testing.T) {
 	if err := st.UpdateNode(ctx, n29); err != nil {
 		t.Fatalf("update node 29: %v", err)
 	}
-	if err := st.ResetNodeCycleTraffic(ctx, n29.ID, time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)); err != nil {
+	if err := st.ResetNodeCycleTraffic(ctx, n29.ID, time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("seed reset 29: %v", err)
 	}
 
@@ -83,6 +83,10 @@ func TestRunBillingResets_MonthEndClampingAndFebLeapYear(t *testing.T) {
 	}
 
 	// 30-day month (Apr 2025): Apr 29 does not reset day=31; Apr 30 00:00 resets day=31.
+	// Settle March first. Catch-up is covered separately.
+	if err := sched.RunBillingResets(ctx, time.Date(2025, 3, 31, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.CalibrateNodeTraffic(ctx, n31.ID, 700, 800); err != nil {
 		t.Fatalf("calibrate n31: %v", err)
 	}

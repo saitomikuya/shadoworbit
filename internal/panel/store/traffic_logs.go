@@ -28,6 +28,7 @@ const (
 
 // TrafficApplyResult summarizes the post-commit state after ApplyTrafficDeltas.
 type TrafficApplyResult struct {
+	Duplicate      bool
 	Node           *Node
 	UpdatedUserIDs []int64
 	SkippedUserIDs []int64
@@ -52,7 +53,7 @@ func (s *Store) ApplyTrafficDeltas(
 	if len(trimmedDate) == 10 && trimmedDate != nowUTC.Format("2006-01-02") {
 		logMinute = trimmedDate + "T" + nowUTC.Format("15:04") + ":00Z"
 	}
-	return s.applyTrafficDeltas(ctx, nodeID, nicRxDelta, nicTxDelta, userDeltas, 0, nil, trimmedDate, logMinute, nowUTC)
+	return s.applyTrafficDeltas(ctx, nodeID, nicRxDelta, nicTxDelta, userDeltas, 0, nil, trimmedDate, logMinute, nowUTC, nil)
 }
 
 // ApplyTrafficDeltasAt atomically applies traffic deltas using the provided timestamp for daily and minute buckets.
@@ -77,7 +78,7 @@ func (s *Store) ApplyTrafficDeltasAt(
 		nil,
 		utc.Format("2006-01-02"),
 		utc.Truncate(time.Minute).Format("2006-01-02T15:04:00Z"),
-		utc,
+		utc, nil,
 	)
 }
 
@@ -106,7 +107,7 @@ func (s *Store) ApplyAgentMetricsAt(
 		telemetry,
 		utc.Format("2006-01-02"),
 		utc.Truncate(time.Minute).Format("2006-01-02T15:04:00Z"),
-		utc,
+		utc, nil,
 	)
 }
 
@@ -126,6 +127,7 @@ func (s *Store) applyTrafficDeltas(
 	logDate string,
 	logMinute string,
 	at time.Time,
+	batch *protocol.AgentMetrics,
 ) (*TrafficApplyResult, error) {
 	if nodeID <= 0 || strings.TrimSpace(logDate) == "" {
 		return nil, fmt.Errorf("%w: node_id and log_date are required", ErrInvalidArgument)
@@ -184,7 +186,20 @@ func (s *Store) applyTrafficDeltas(
 	res := &TrafficApplyResult{}
 
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		// Resolve rare username-only deltas inside the transaction and merge into byID.
+
+		// Persist the sequence in the exact same commit as all ledger writes.
+		// An ACK lost after commit can therefore never add traffic twice.
+		if batch != nil && batch.BatchSequence > 0 {
+			duplicate, err := acceptSequence(ctx, tx, nodeID, batch.BatchEpoch, batch.BatchSequence, now)
+			if err != nil {
+				return err
+			}
+			if duplicate {
+				res.Duplicate = true
+				return nil
+			}
+		}
+		// Resolve username-only deltas inside the transaction.
 		if len(nameOrder) > 0 {
 			placeholders := strings.Repeat("?,", len(nameOrder))
 			placeholders = placeholders[:len(placeholders)-1]
@@ -235,6 +250,17 @@ func (s *Store) applyTrafficDeltas(
 		// 1. Single-statement node update + CHECK(>=0) overflow guard + optional telemetry + RETURNING readback.
 		var updatedNode *Node
 		var nodeErr error
+		cycleRX, cycleTX := nicRxDelta, nicTxDelta
+		if batch != nil && batch.CapturedAt > 0 && (nicRxDelta != 0 || nicTxDelta != 0) {
+			var last sql.NullString
+			if err := tx.QueryRowContext(ctx, "SELECT last_reset_at FROM nodes WHERE id=?", nodeID).Scan(&last); err != nil {
+				return mapSQLiteErr(err)
+			}
+			if last.Valid && last.String > sampleCutoff(at) {
+				cycleRX = 0
+				cycleTX = 0
+			}
+		}
 		if telemetry != nil {
 			lastSeen := telemetry.LastSeenAt
 			if lastSeen.IsZero() {
@@ -265,8 +291,8 @@ UPDATE nodes SET
     updated_at = ?
 WHERE id = ?
 RETURNING `+nodeColumns,
-				math.MaxInt64-nicRxDelta, nicRxDelta,
-				math.MaxInt64-nicTxDelta, nicTxDelta,
+				math.MaxInt64-cycleRX, cycleRX,
+				math.MaxInt64-cycleTX, cycleTX,
 				math.MaxInt64-nicRxDelta, nicRxDelta,
 				math.MaxInt64-nicTxDelta, nicTxDelta,
 				telemetry.PublicIP, telemetry.PublicIP,
@@ -286,8 +312,8 @@ UPDATE nodes SET
     updated_at = ?
 WHERE id = ?
 RETURNING `+nodeColumns,
-				math.MaxInt64-nicRxDelta, nicRxDelta,
-				math.MaxInt64-nicTxDelta, nicTxDelta,
+				math.MaxInt64-cycleRX, cycleRX,
+				math.MaxInt64-cycleTX, cycleTX,
 				math.MaxInt64-nicRxDelta, nicRxDelta,
 				math.MaxInt64-nicTxDelta, nicTxDelta,
 				now, nodeID,
@@ -300,6 +326,11 @@ RETURNING `+nodeColumns,
 			return nodeErr
 		}
 		res.Node = updatedNode
+		if batch != nil && (cycleRX > 0 || cycleTX > 0) {
+			if err := addCredits(ctx, tx, nodeID, 0, logDate, cycleRX, cycleTX); err != nil {
+				return err
+			}
+		}
 
 		// 2. Node daily traffic upsert with CHECK(>=0) overflow guard.
 		if nicRxDelta > 0 || nicTxDelta > 0 {
@@ -347,30 +378,35 @@ ON CONFLICT(node_id) DO UPDATE SET
 				acc := byID[uid]
 				updateArgs = append(updateArgs, uid, acc.upBytes, acc.downBytes, math.MaxInt64-acc.upBytes, math.MaxInt64-acc.downBytes)
 			}
-			updateArgs = append(updateArgs, now)
+			cutoff := "9999-12-31"
+			if batch != nil && batch.CapturedAt > 0 {
+				cutoff = sampleCutoff(at)
+			}
+			updateArgs = append(updateArgs, cutoff, cutoff, now)
 
 			uQuery := `
 WITH d(id, up_delta, down_delta, max_up, max_down) AS (VALUES ` + valuesBuf.String() + `)
 UPDATE users SET
-    used_up_bytes = CASE WHEN users.used_up_bytes > d.max_up THEN -1 ELSE users.used_up_bytes + d.up_delta END,
-    used_down_bytes = CASE WHEN users.used_down_bytes > d.max_down THEN -1 ELSE users.used_down_bytes + d.down_delta END,
+    used_up_bytes = CASE WHEN last_reset_at>? THEN used_up_bytes WHEN users.used_up_bytes > d.max_up THEN -1 ELSE users.used_up_bytes + d.up_delta END,
+    used_down_bytes = CASE WHEN last_reset_at>? THEN used_down_bytes WHEN users.used_down_bytes > d.max_down THEN -1 ELSE users.used_down_bytes + d.down_delta END,
     updated_at = ?
 FROM d
 WHERE users.id = d.id
-RETURNING users.id`
+RETURNING users.id, last_reset_at`
 
 			rows, err := tx.QueryContext(ctx, uQuery, updateArgs...)
 			if err != nil {
 				return mapSQLiteErr(err)
 			}
-			updatedSet := make(map[int64]struct{}, len(chunkIDs))
+			updatedSet := make(map[int64]bool, len(chunkIDs))
 			for rows.Next() {
 				var uid int64
-				if err := rows.Scan(&uid); err != nil {
+				var last sql.NullString
+				if err := rows.Scan(&uid, &last); err != nil {
 					_ = rows.Close()
 					return mapSQLiteErr(err)
 				}
-				updatedSet[uid] = struct{}{}
+				updatedSet[uid] = !last.Valid || last.String <= cutoff
 			}
 			if err := rows.Err(); err != nil {
 				_ = rows.Close()
@@ -402,14 +438,23 @@ RETURNING users.id`
 			for i, item := range validItems {
 				if i > 0 {
 					dailyVals.WriteByte(',')
-					untVals.WriteByte(',')
+					if updatedSet[item.userID] && untVals.Len() > 0 {
+						untVals.WriteByte(',')
+					}
 					logVals.WriteByte(',')
 				}
 				dailyVals.WriteString("('user', ?, ?, ?, ?)")
 				dailyArgs = append(dailyArgs, item.userID, logDate, item.downBytes, item.upBytes)
 
-				untVals.WriteString("(?, ?, ?, ?, ?)")
-				untArgs = append(untArgs, item.userID, nodeID, item.upBytes, item.downBytes, now)
+				if updatedSet[item.userID] {
+					untVals.WriteString("(?, ?, ?, ?, ?)")
+					untArgs = append(untArgs, item.userID, nodeID, item.upBytes, item.downBytes, now)
+					if batch != nil {
+						if err := addCredits(ctx, tx, nodeID, item.userID, logDate, item.downBytes, item.upBytes); err != nil {
+							return err
+						}
+					}
+				}
 
 				logVals.WriteString("(?, ?, ?, ?, ?, ?)")
 				logArgs = append(logArgs, nodeID, item.userID, logMinute, item.downBytes, item.upBytes, now)
@@ -426,18 +471,20 @@ ON CONFLICT(target_type, target_id, log_date) DO UPDATE SET
 				return mapSQLiteErr(err)
 			}
 
-			if _, err := tx.ExecContext(ctx, `
+			if untVals.Len() > 0 {
+				if _, err := tx.ExecContext(ctx, `
 INSERT INTO user_node_traffic(user_id, node_id, up_bytes, down_bytes, updated_at)
 VALUES `+untVals.String()+`
 ON CONFLICT(user_id, node_id) DO UPDATE SET
     up_bytes = CASE WHEN user_node_traffic.up_bytes > `+maxInt64SQL+` - excluded.up_bytes THEN -1 ELSE user_node_traffic.up_bytes + excluded.up_bytes END,
     down_bytes = CASE WHEN user_node_traffic.down_bytes > `+maxInt64SQL+` - excluded.down_bytes THEN -1 ELSE user_node_traffic.down_bytes + excluded.down_bytes END,
     updated_at = excluded.updated_at`,
-				untArgs...,
-			); err != nil {
-				return mapSQLiteErr(err)
-			}
+					untArgs...,
+				); err != nil {
+					return mapSQLiteErr(err)
+				}
 
+			}
 			if _, err := tx.ExecContext(ctx, `
 INSERT INTO traffic_usage_logs(node_id, user_id, log_minute, rx_bytes, tx_bytes, updated_at)
 VALUES `+logVals.String()+`
@@ -629,6 +676,9 @@ func (s *Store) PruneConfiguredTrafficUsageLogs(ctx context.Context) (int64, err
 	var pruned int64
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		maxEntries := DefaultTrafficLogMaxEntries
+		if _, err := tx.ExecContext(ctx, "DELETE FROM cycle_credits WHERE day<?", time.Now().AddDate(0, 0, -40).Format(time.DateOnly)); err != nil {
+			return err
+		}
 		var rawMax string
 		if err := tx.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = 'traffic_log_max_entries'`).Scan(&rawMax); err == nil {
 			if parsed, convErr := strconv.Atoi(strings.TrimSpace(rawMax)); convErr == nil && parsed > 0 {

@@ -21,6 +21,9 @@ import (
 )
 
 type nodeDTO struct {
+	ConfirmedMeter bool `json:"confirmed_meter"`
+	PendingBatches int  `json:"pending_batches"`
+	MeterDelayed   bool `json:"meter_delayed"`
 	store.Node
 	NodeToken         string  `json:"node_token,omitempty"`
 	LBGroupID         *int64  `json:"lb_group_id"`
@@ -213,6 +216,11 @@ func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroup
 	dto := nodeDTO{
 		Node:      n,
 		NodeToken: rawToken,
+	}
+	if tel, ok := s.hub.GetTelemetry(n.ID); ok {
+		dto.ConfirmedMeter = tel.ConfirmedMeter
+		dto.PendingBatches = tel.PendingBatches
+		dto.MeterDelayed = tel.MeterDelayed
 	}
 	if len(group) > 0 && group[0].ID > 0 {
 		gid := group[0].ID
@@ -901,7 +909,7 @@ func (s *server) handleCalibrateNodeTraffic(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := s.store.CalibrateNodeTraffic(r.Context(), id, rx, tx); err != nil {
+	if err := s.store.CalibrateCurrentCycle(r.Context(), id, rx, tx, time.Now()); err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeError(w, http.StatusNotFound, "node not found")

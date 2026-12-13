@@ -13,6 +13,11 @@ import (
 const currentWALVersion = 1
 
 type walState struct {
+	Epoch           string                  `json:"epoch,omitempty"`
+	Sequence        int64                   `json:"sequence,omitempty"`
+	InFlight        bool                    `json:"in_flight,omitempty"`
+	RequiresAck     bool                    `json:"requires_ack,omitempty"`
+	Windows         []trafficWindow         `json:"windows,omitempty"`
 	Version         int                     `json:"version"`
 	NICRxDelta      uint64                  `json:"nic_rx_delta"`
 	NICTxDelta      uint64                  `json:"nic_tx_delta"`
@@ -36,6 +41,8 @@ func newEmptyWAL() walState {
 
 func (w walState) clone() walState {
 	out := walState{
+		Epoch: w.Epoch, Sequence: w.Sequence, InFlight: w.InFlight, RequiresAck: w.RequiresAck,
+		Windows:         append([]trafficWindow(nil), w.Windows...),
 		Version:         w.Version,
 		NICRxDelta:      w.NICRxDelta,
 		NICTxDelta:      w.NICTxDelta,
@@ -107,6 +114,10 @@ func (c *Collector) loadWAL() error {
 	}
 
 	loaded.normalize()
+	if c.opts.MinuteBuckets && len(loaded.Windows) == 0 && (loaded.NICRxDelta > 0 || loaded.NICTxDelta > 0 || loaded.AdminSnellBytes > 0 || len(loaded.UserDeltas) > 0) {
+		// A legacy pending file has no acquisition time. Keep it separate.
+		loaded.Windows = []trafficWindow{{Rx: loaded.NICRxDelta, Tx: loaded.NICTxDelta, Admin: loaded.AdminSnellBytes, Users: loaded.UserDeltas, Approximate: true}}
+	}
 	c.wal = loaded
 	return nil
 }
@@ -205,6 +216,12 @@ func (c *Collector) addCombinedDeltas(
 	}
 	if !changed {
 		return nil
+	}
+	if c.opts.MinuteBuckets {
+		next.appendWindow(time.Now().Unix(), rxDelta, txDelta, adminSnellDelta, userDeltas, activeUsers)
+		if n := len(next.Windows); n >= 1440 && n%1440 == 0 && n != len(c.wal.Windows) {
+			c.logger.Warn("usage upload backlog", "minutes", n)
+		}
 	}
 	return c.commitWALWriteLocked(next, false)
 }

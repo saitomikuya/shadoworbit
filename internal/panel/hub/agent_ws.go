@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -29,6 +30,10 @@ type agentSession struct {
 	sendCh               chan []byte
 	superseded           atomic.Bool
 	connectedFromOffline atomic.Bool
+	// Legacy senders generate a fresh ID for every sample. Retain a small
+	// recent set scoped to the single reader; negotiated agents use SQLite.
+	recent [32][32]byte
+	seen   uint64
 
 	syncMu        sync.Mutex
 	lastSyncedRev int64
@@ -95,6 +100,7 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols:       []string{protocol.MetricsProtocol},
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
@@ -535,6 +541,25 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 	}
 
 	now := h.now().UTC()
+	reliable := s.conn != nil && s.conn.Subprotocol() == protocol.MetricsProtocol
+	if s.superseded.Load() {
+		return
+	}
+	var digest [32]byte
+	if !reliable {
+		// A legacy retry within the same session need not be counted twice.
+		m.BatchEpoch = ""
+		m.BatchSequence = 0
+		m.CapturedAt = 0
+		if env.ReqID != "" {
+			digest = sha256.Sum256(append([]byte(env.ReqID+"\x00"), env.Payload...))
+			for _, prev := range s.recent {
+				if prev == digest {
+					return
+				}
+			}
+		}
+	}
 	nicRx := clampUint64ToInt64(m.NicRxDelta)
 	nicTx := clampUint64ToInt64(m.NicTxDelta)
 
@@ -565,7 +590,24 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 		LastSeenAt:      now,
 	}
 
-	res, err := h.store.ApplyAgentMetricsAt(s.ctx, s.nodeID, nicRx, nicTx, userDeltas, adminBytes, &telUpd, now)
+	if !reliable {
+		m.NicRxDelta = uint64(nicRx)
+		m.NicTxDelta = uint64(nicTx)
+		m.AdminSnellBytes = uint64(adminBytes)
+		m.UserDeltas = userDeltas
+	}
+	res, err := h.store.ApplyReportedMetrics(s.ctx, s.nodeID, m, &telUpd, now)
+	if err == nil {
+		if reliable && m.BatchSequence > 0 {
+			payload, marshalErr := protocol.MarshalEnvelope(protocol.MsgTypeServerMetricsAck, env.ReqID, nil)
+			if marshalErr == nil {
+				_ = s.enqueue(payload)
+			}
+		} else if !reliable && env.ReqID != "" {
+			s.recent[s.seen%uint64(len(s.recent))] = digest
+			s.seen++
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !s.superseded.Load() {
 			h.logger.Warn("hub: apply traffic deltas failed", "node_id", s.nodeID, "err", err)
@@ -583,6 +625,12 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 		tel.NodeID = s.nodeID
 		tel.Online = true
 		tel.CPUPercent = m.CPUPercent
+		tel.ConfirmedMeter = reliable
+		tel.PendingBatches = m.PendingBatches
+		if err == nil && tel.PendingBatches > 0 {
+			tel.PendingBatches--
+		}
+		tel.MeterDelayed = m.ResolutionLost || err != nil
 		tel.MemUsedBytes = m.MemUsedBytes
 		tel.MemTotalBytes = m.MemTotalBytes
 		tel.DiskUsedPercent = m.DiskUsedPercent
@@ -655,6 +703,10 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 			h.mu.Unlock()
 		}
 
+	case protocol.EventMeterError:
+		h.notify(s.ctx, webhook.AlertEvent{Type: webhook.EventTrafficWarning, Severity: webhook.SeverityWarning,
+			TargetType: webhook.TargetTypeNode, TargetID: s.nodeID, TargetName: nodeName, Timestamp: now,
+			Title: "流量采集异常", Message: fmt.Sprintf("节点 %s 关闭前未能确认最终用量，请核实计量", nodeName)})
 	case protocol.EventConfigError:
 		msg := fmt.Sprintf("节点 %s 应用配置失败", nodeName)
 		if strings.TrimSpace(ev.Message) != "" {

@@ -566,15 +566,24 @@ func runWithOptions(
 		}
 	}
 
+	var col *collector.Collector
 	sup, err := supervisor.New(supervisor.Options{
-		DataDir:                 cfg.DataDir,
-		SnellBin:                cfg.SnellBin,
-		ShadowTLSBin:            cfg.ShadowTLSBin,
-		SingBoxBin:              cfg.SingBoxBin,
-		SingBoxLogLevel:         cfg.SingBoxLogLevel,
-		StatsPort:               cfg.StatsPort,
-		LocalDNSPort:            cfg.LocalDNSPort,
-		OnEvent:                 supervisorEventHandler(emitEvent),
+		DataDir:         cfg.DataDir,
+		SnellBin:        cfg.SnellBin,
+		ShadowTLSBin:    cfg.ShadowTLSBin,
+		SingBoxBin:      cfg.SingBoxBin,
+		SingBoxLogLevel: cfg.SingBoxLogLevel,
+		StatsPort:       cfg.StatsPort,
+		LocalDNSPort:    cfg.LocalDNSPort,
+		OnEvent:         supervisorEventHandler(emitEvent),
+		BeforeSingBoxStop: func(ctx context.Context) {
+			if col != nil {
+				if e := col.FlushUserTraffic(ctx); e != nil {
+					logger.Error("final user traffic sample failed; uncollected usage may be missing", "error", e)
+					emitEvent(protocol.AgentEvent{Event: protocol.EventMeterError, Kernel: protocol.KernelSingBox, Status: protocol.EventStatusFailed, Message: "final usage sample failed"})
+				}
+			}
+		},
 		DisableBinaryValidation: opts.DisableBinaryValidation,
 		StartupGrace:            opts.StartupGrace,
 	})
@@ -593,13 +602,15 @@ func runWithOptions(
 		}
 	}()
 
-	col, err := collector.New(collector.Options{
+	col, err = collector.New(collector.Options{
 		DataDir:             cfg.DataDir,
 		Interface:           cfg.Iface,
 		StatsAddr:           fmt.Sprintf("127.0.0.1:%d", cfg.StatsPort),
 		ProcNetDevPath:      procNetDevPath,
 		ProcNetRoutePath:    procNetRoutePath,
 		SnellPIDFunc:        func() int { return sup.KernelPID(protocol.KernelSnellServer) },
+		StatsPIDFunc:        func() int { return sup.KernelPID(protocol.KernelSingBox) },
+		MinuteBuckets:       true,
 		PublicIPEndpointsV4: opts.PublicIPEndpointsV4,
 		PublicIPEndpointsV6: opts.PublicIPEndpointsV6,
 		Logger:              logger,
@@ -689,6 +700,9 @@ func runWithOptions(
 		},
 		RefreshPublicIP:       col.DetectPublicIPs,
 		CurrentConfigRevision: coord.CurrentRevision,
+		StageBatch: func(mctx context.Context, reliable bool) (protocol.AgentMetrics, func() error, error) {
+			return col.StageBatch(mctx, sup.Health(), reliable)
+		},
 		StageMetrics: func(mctx context.Context) (protocol.AgentMetrics, func() error, error) {
 			return col.StageMetrics(mctx, sup.Health())
 		},
@@ -765,7 +779,7 @@ func runWithOptions(
 	<-hbDone
 	_ = os.Remove(filepath.Join(cfg.DataDir, heartbeatFilename))
 
-	// Clean reverse-order shutdown for tini: wsclient -> collector -> supervisor -> dnsproxy.
+	// Clean reverse-order shutdown for tini: wsclient -> supervisor (final counters) -> collector -> dnsproxy.
 	wsTimer := time.NewTimer(10 * time.Second)
 	select {
 	case wsErr := <-wsDone:
@@ -777,9 +791,6 @@ func runWithOptions(
 		logger.Warn("timed out waiting for wsclient shutdown")
 	}
 
-	col.Stop()
-	colStopped = true
-
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 
@@ -787,6 +798,8 @@ func runWithOptions(
 		logger.Warn("supervisor shutdown error", "error", err)
 	}
 	supStopped = true
+	col.Stop()
+	colStopped = true
 
 	if err := dnsSrv.Stop(shutdownCtx); err != nil {
 		logger.Warn("dnsproxy shutdown error", "error", err)

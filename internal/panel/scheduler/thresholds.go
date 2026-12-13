@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+
 	"strconv"
 	"strings"
 
@@ -13,34 +13,8 @@ import (
 	"snell-panel/internal/protocol"
 )
 
-// CountedTraffic computes a node's counted cycle traffic according to mode,
-// clamping negative inputs to 0 and preventing int64 overflow in "both" mode.
-func CountedTraffic(rx, tx int64, mode string) int64 {
-	if rx < 0 {
-		rx = 0
-	}
-	if tx < 0 {
-		tx = 0
-	}
-	switch mode {
-	case protocol.TrafficCountTxOnly:
-		return tx
-	case protocol.TrafficCountRxOnly:
-		return rx
-	case protocol.TrafficCountMaxDir:
-		if rx > tx {
-			return rx
-		}
-		return tx
-	case protocol.TrafficCountBoth:
-		fallthrough
-	default:
-		if rx > math.MaxInt64-tx {
-			return math.MaxInt64
-		}
-		return rx + tx
-	}
-}
+// CountedTraffic is shared with the end-of-cycle reconciliation.
+func CountedTraffic(rx, tx int64, mode string) int64 { return store.CountedTraffic(rx, tx, mode) }
 
 // EvaluateNodeThreshold evaluates a single node's traffic threshold state machine
 // under a per-node mutex, re-reading authoritative state from the store.

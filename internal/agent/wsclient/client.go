@@ -25,22 +25,22 @@ import (
 const (
 	AgentWSPath = "/api/v1/agent/ws"
 
-	defaultReadLimit            = int64(1 << 20) // 1 MiB, matching Panel Hub
-	defaultDialTimeout          = 15 * time.Second
-	defaultWriteTimeout         = 10 * time.Second
-	defaultHelloTimeout         = 5 * time.Second
+	defaultReadLimit               = int64(1 << 20) // 1 MiB, matching Panel Hub
+	defaultDialTimeout             = 15 * time.Second
+	defaultWriteTimeout            = 10 * time.Second
+	defaultHelloTimeout            = 5 * time.Second
 	defaultPingInterval            = 25 * time.Second
 	defaultPingTimeout             = 10 * time.Second
 	defaultMetricsInterval         = 5 * time.Second
 	maxAllowedMetricsInterval      = 10 * time.Second
 	defaultPublicIPRefreshInterval = 3 * time.Minute
-	defaultBackoffBase          = 1 * time.Second
-	defaultBackoffMax           = 30 * time.Second
-	maxAllowedBackoff           = 30 * time.Second
-	defaultHealthyResetDuration = 5 * time.Second
-	defaultEventQueueSize       = 128
-	defaultCommandQueueSize     = 64
-	defaultUpdateQueueSize      = 4
+	defaultBackoffBase             = 1 * time.Second
+	defaultBackoffMax              = 30 * time.Second
+	maxAllowedBackoff              = 30 * time.Second
+	defaultHealthyResetDuration    = 5 * time.Second
+	defaultEventQueueSize          = 128
+	defaultCommandQueueSize        = 64
+	defaultUpdateQueueSize         = 4
 )
 
 // Options configures the persistent outbound WebSocket client.
@@ -50,12 +50,12 @@ type Options struct {
 	TLSSkipVerify bool
 	HTTPClient    *http.Client
 
-	ReadLimit            int64
-	DialTimeout          time.Duration
-	WriteTimeout         time.Duration
-	HelloTimeout         time.Duration
-	PingInterval         time.Duration // < 0 disables client-initiated Ping keepalive; 0 uses default (25s)
-	PingTimeout          time.Duration
+	ReadLimit               int64
+	DialTimeout             time.Duration
+	WriteTimeout            time.Duration
+	HelloTimeout            time.Duration
+	PingInterval            time.Duration // < 0 disables client-initiated Ping keepalive; 0 uses default (25s)
+	PingTimeout             time.Duration
 	MetricsInterval         time.Duration // 0 uses default (5s); must be <= 10s
 	PublicIPRefreshInterval time.Duration // < 0 disables periodic public IP refresh; 0 uses default (3m)
 	BackoffBase             time.Duration // 0 uses default (1s)
@@ -71,10 +71,11 @@ type Options struct {
 	BuildHello            func(ctx context.Context) protocol.AgentHello
 	RefreshPublicIP       func(ctx context.Context) (ipv4, ipv6 string)
 	CurrentConfigRevision func() int64
+	StageBatch            func(ctx context.Context, reliable bool) (protocol.AgentMetrics, func() error, error)
 	StageMetrics          func(ctx context.Context) (protocol.AgentMetrics, func() error, error)
-	OnConfigSync   func(ctx context.Context, cfg protocol.ServerConfigSync)
-	OnServiceCtl   func(ctx context.Context, cmd protocol.ServerServiceCtl)
-	OnKernelUpdate func(ctx context.Context, cmd protocol.ServerKernelUpdate)
+	OnConfigSync          func(ctx context.Context, cfg protocol.ServerConfigSync)
+	OnServiceCtl          func(ctx context.Context, cmd protocol.ServerServiceCtl)
+	OnKernelUpdate        func(ctx context.Context, cmd protocol.ServerKernelUpdate)
 }
 
 type inboundCmd struct {
@@ -393,9 +394,14 @@ func (c *Client) Run(ctx context.Context) error {
 		headers := http.Header{
 			"Authorization": []string{"Bearer " + c.opts.NodeToken},
 		}
+		var protocols []string
+		if c.opts.StageBatch != nil {
+			protocols = []string{protocol.MetricsProtocol}
+		}
 		conn, resp, err := websocket.Dial(dialCtx, c.wsURL, &websocket.DialOptions{
-			HTTPClient: c.httpClient,
-			HTTPHeader: headers,
+			HTTPClient:   c.httpClient,
+			HTTPHeader:   headers,
+			Subprotocols: protocols,
 		})
 		dialCancel()
 		if resp != nil && resp.Body != nil {
@@ -465,6 +471,10 @@ func (c *Client) runSession(
 		return conn.Write(wctx, websocket.MessageText, payload)
 	}
 
+	var acks chan string
+	if conn.Subprotocol() == protocol.MetricsProtocol {
+		acks = make(chan string, 4)
+	}
 	var receivedFrame atomic.Bool
 	sessionStart := time.Now()
 
@@ -491,6 +501,13 @@ func (c *Client) runSession(
 				continue
 			}
 			receivedFrame.Store(true)
+			if env.Type == protocol.MsgTypeServerMetricsAck {
+				select {
+				case acks <- env.ReqID:
+				default:
+				}
+				continue
+			}
 			c.dispatchInbound(env, cmdCh, updateCh)
 		}
 	}()
@@ -531,11 +548,11 @@ func (c *Client) runSession(
 	var wg sync.WaitGroup
 
 	// Metrics & WAL flush loop: immediate flush right after agent.hello, then periodic.
-	if c.opts.StageMetrics != nil {
+	if c.opts.StageMetrics != nil || c.opts.StageBatch != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c.runMetricsLoop(sessCtx, writeText, sessCancel)
+			c.runMetricsLoop(sessCtx, writeText, sessCancel, acks)
 		}()
 	}
 
@@ -680,53 +697,85 @@ func (c *Client) runUpdateWorker(ctx context.Context, updateCh <-chan protocol.S
 }
 
 func (c *Client) runMetricsLoop(
-	sessCtx context.Context,
-	writeText func(context.Context, []byte) error,
-	sessCancel context.CancelFunc,
+	ctx context.Context, write func(context.Context, []byte) error, cancel context.CancelFunc,
+	acks <-chan string,
 ) {
-	flush := func() bool {
-		batch, ack, err := c.opts.StageMetrics(sessCtx)
-		if err != nil {
-			if sessCtx.Err() == nil {
-				c.logger.Warn("failed to stage agent metrics", "error", err)
-			}
-			return true
-		}
-		frame, err := protocol.MarshalEnvelope(protocol.MsgTypeAgentMetrics, c.nextReqID(), batch)
-		if err != nil {
-			c.logger.Warn("failed to marshal agent.metrics", "error", err)
-			return true
-		}
-		if err := writeText(sessCtx, frame); err != nil {
-			if sessCtx.Err() == nil {
-				c.logger.Warn("failed to write agent.metrics, retaining WAL", "error", err)
-			}
-			sessCancel()
-			return false
-		}
-		if ack != nil {
-			if err := ack(); err != nil {
-				c.logger.Warn("failed to ack flushed traffic WAL", "error", err)
-			}
-		}
-		return true
-	}
-
-	// Immediate flush after agent.hello succeeds to drain any offline WAL promptly.
-	if !flush() {
-		return
-	}
-
-	ticker := time.NewTicker(c.opts.MetricsInterval)
-	defer ticker.Stop()
-
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for {
 		select {
-		case <-sessCtx.Done():
+		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			if !flush() {
+		case <-timer.C:
+		}
+		var m protocol.AgentMetrics
+		var ack func() error
+		var err error
+		if c.opts.StageBatch != nil {
+			m, ack, err = c.opts.StageBatch(ctx, acks != nil)
+		} else {
+			m, ack, err = c.opts.StageMetrics(ctx)
+		}
+		if err != nil {
+			c.logger.Warn("retaining unconfirmed traffic", "error", err)
+			timer.Reset(c.opts.MetricsInterval)
+			continue
+		}
+		id := c.nextReqID()
+		frame, err := protocol.MarshalEnvelope(protocol.MsgTypeAgentMetrics, id, m)
+		if err == nil {
+			err = write(ctx, frame)
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				c.logger.Warn("metrics send failed, retaining WAL", "error", err)
+			}
+			cancel()
+			return
+		}
+		if ack != nil {
+			if acks != nil {
+				if !waitForCommit(ctx, acks, id) {
+					if ctx.Err() == nil {
+						c.logger.Warn("metrics acknowledgement timeout, retaining WAL")
+					}
+					cancel()
+					return
+				}
+			}
+			if ctx.Err() != nil {
 				return
+			}
+			if err := ack(); err != nil {
+				c.logger.Error("metrics commit checkpoint failed", "error", err)
+				timer.Reset(c.opts.MetricsInterval)
+				continue
+			}
+		}
+		// Throttle replay. Never send a second interval before retiring the first.
+		delay := c.opts.MetricsInterval
+		if m.PendingBatches > 1 {
+			delay = min(delay, 100*time.Millisecond)
+		}
+		timer.Reset(delay)
+	}
+}
+
+func waitForCommit(ctx context.Context, acks <-chan string, id string) bool {
+	timer := time.NewTimer(12 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case got, ok := <-acks:
+			if !ok {
+				return false
+			}
+			if got == id {
+				return true
 			}
 		}
 	}

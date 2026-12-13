@@ -37,6 +37,13 @@ type AgentHealth struct {
 
 // AgentMetrics is periodically sent by the agent (type: "agent.metrics").
 type AgentMetrics struct {
+	// One durable outstanding interval per node. Epoch changes on a new WAL,
+	// never on a reconnect. CapturedAt is the sample time, not the send time.
+	BatchEpoch      string             `json:"batch_epoch,omitempty"`
+	BatchSequence   int64              `json:"batch_sequence,omitempty"`
+	CapturedAt      int64              `json:"captured_at,omitempty"`
+	PendingBatches  int                `json:"pending_batches,omitempty"`
+	ResolutionLost  bool               `json:"resolution_lost,omitempty"`
 	TS              int64              `json:"ts"`
 	CPUPercent      float64            `json:"cpu_percent"`
 	MemUsedBytes    uint64             `json:"mem_used_bytes"`
