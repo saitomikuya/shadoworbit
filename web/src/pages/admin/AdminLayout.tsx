@@ -23,6 +23,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../api/client';
 import { Modal } from '../../components/Modal';
+import { NodeListProvider } from './NodeList';
 import { DialogSurface } from '../../components/DialogSurface';
 
 const NAV_ITEMS = [
@@ -189,7 +190,7 @@ export function AdminLayout() {
               <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-white dark:bg-indigo-500">
                 <Activity className="h-3.5 w-3.5" />
               </div>
-              <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              <span className="hidden truncate text-sm font-bold text-slate-900 min-[370px]:block dark:text-white">
                 ShadowOrbit
               </span>
             </div>
@@ -228,7 +229,7 @@ export function AdminLayout() {
         </header>
 
         <main className="flex-1 p-3 sm:p-6 lg:p-8">
-          <Outlet />
+          <NodeListProvider><Outlet /></NodeListProvider>
         </main>
       </div>
 

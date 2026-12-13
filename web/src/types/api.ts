@@ -194,7 +194,7 @@ export interface NodeDTO {
 
 export interface Overview {
   nodes: Array<Pick<NodeDTO, 'id' | 'name' | 'enabled' | 'region_tag' | 'agent_arch' | 'status' |
-    'core_a_healthy' | 'core_b_healthy' | 'rx_bps' | 'tx_bps' |
+    'maintenance' | 'core_a_healthy' | 'core_b_healthy' | 'rx_bps' | 'tx_bps' |
     'cycle_rx_bytes' | 'cycle_tx_bytes' | 'config_revision' | 'reported_config_revision'> & {
       snell_enabled: boolean;
       ss_enabled: boolean;

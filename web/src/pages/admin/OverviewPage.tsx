@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type { Overview } from '../../types/api';
-import { NodeStatusBadge, HealthPill } from '../../components/Badge';
+import { NodeHealthBadge, HealthPill } from '../../components/Badge';
 import { AutoRefreshControl } from '../../components/AutoRefreshControl';
 import { formatBytes, formatSpeed } from '../../utils/format';
 
@@ -186,7 +186,7 @@ export function OverviewPage() {
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <NodeStatusBadge status={n.status} />
+                      <NodeHealthBadge node={n} />
                       {isSynced ? (
                         <span className="inline-flex whitespace-nowrap items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
                           已同步
@@ -260,7 +260,7 @@ export function OverviewPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <NodeStatusBadge status={n.status} />
+                        <NodeHealthBadge node={n} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1.5">

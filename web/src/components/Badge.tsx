@@ -1,4 +1,21 @@
 import type { NodeStatus } from '../types/api';
+import { healthLabels, nodeHealth, type Health } from '../utils/health';
+
+const styles: Record<Health, string> = {
+  online: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
+  paused: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+  offline: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300',
+  degraded: 'bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-300',
+  maintenance: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300',
+  disabled: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+};
+
+export function NodeHealthBadge({node}: {node: Parameters<typeof nodeHealth>[0]}) {
+  const state = nodeHealth(node);
+  return <span className={'inline-flex w-fit shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ' + styles[state]}>
+    {healthLabels[state]}
+  </span>;
+}
 
 export function NodeStatusBadge({ status }: { status: NodeStatus }) {
   if (status === 'online') {

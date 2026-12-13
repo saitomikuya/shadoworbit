@@ -108,22 +108,23 @@ func (s *server) listUserSummaries(ctx context.Context, nodes []store.Node, now 
 }
 
 type overviewNode struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Region   string `json:"region_tag"`
-	Arch     string `json:"agent_arch"`
-	Status   string `json:"status"`
-	Enabled  bool   `json:"enabled"`
-	Snell    bool   `json:"snell_enabled"`
-	SS       bool   `json:"ss_enabled"`
-	CoreA    bool   `json:"core_a_healthy"`
-	CoreB    bool   `json:"core_b_healthy"`
-	RX       uint64 `json:"rx_bps"`
-	TX       uint64 `json:"tx_bps"`
-	CycleRX  int64  `json:"cycle_rx_bytes"`
-	CycleTX  int64  `json:"cycle_tx_bytes"`
-	Revision int64  `json:"config_revision"`
-	Reported int64  `json:"reported_config_revision"`
+	Maintenance *store.Maintenance `json:"maintenance,omitempty"`
+	ID          int64              `json:"id"`
+	Name        string             `json:"name"`
+	Region      string             `json:"region_tag"`
+	Arch        string             `json:"agent_arch"`
+	Status      string             `json:"status"`
+	Enabled     bool               `json:"enabled"`
+	Snell       bool               `json:"snell_enabled"`
+	SS          bool               `json:"ss_enabled"`
+	CoreA       bool               `json:"core_a_healthy"`
+	CoreB       bool               `json:"core_b_healthy"`
+	RX          uint64             `json:"rx_bps"`
+	TX          uint64             `json:"tx_bps"`
+	CycleRX     int64              `json:"cycle_rx_bytes"`
+	CycleTX     int64              `json:"cycle_tx_bytes"`
+	Revision    int64              `json:"config_revision"`
+	Reported    int64              `json:"reported_config_revision"`
 }
 
 func (s *server) handleOverview(w http.ResponseWriter, r *http.Request, _ *auth.AdminClaims) {
@@ -133,10 +134,15 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request, _ *auth.
 		writeError(w, http.StatusInternalServerError, "failed to read dashboard")
 		return
 	}
+	maint, err := s.store.ListMaintenance(ctx, time.Now())
+	if err != nil {
+		writeError(w, 500, "failed to read maintenance")
+		return
+	}
 	summaries := make([]overviewNode, 0, len(nodes))
 	for _, n := range nodes {
 		v := s.toNodeDTO(n, "")
-		summaries = append(summaries, overviewNode{ID: v.ID, Name: v.Name, Region: v.RegionTag, Arch: v.AgentArch, Status: v.Status, Enabled: v.Enabled, Snell: v.SnellConfig.Enabled, SS: v.SSConfig.Enabled, CoreA: v.CoreAHealthy, CoreB: v.CoreBHealthy, RX: v.RxBPS, TX: v.TxBPS, CycleRX: v.CycleRxBytes, CycleTX: v.CycleTxBytes, Revision: v.ConfigRevision, Reported: v.ReportedConfigRevision})
+		summaries = append(summaries, overviewNode{Maintenance: maint[v.ID], ID: v.ID, Name: v.Name, Region: v.RegionTag, Arch: v.AgentArch, Status: v.Status, Enabled: v.Enabled, Snell: v.SnellConfig.Enabled, SS: v.SSConfig.Enabled, CoreA: v.CoreAHealthy, CoreB: v.CoreBHealthy, RX: v.RxBPS, TX: v.TxBPS, CycleRX: v.CycleRxBytes, CycleTX: v.CycleTxBytes, Revision: v.ConfigRevision, Reported: v.ReportedConfigRevision})
 	}
 	result := map[string]any{"nodes": summaries, "database": s.store.DBTimings()}
 	if users, err := s.listUserSummaries(ctx, nodes, time.Now()); err == nil {
