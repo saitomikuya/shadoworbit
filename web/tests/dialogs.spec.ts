@@ -115,3 +115,60 @@ test('深色后台可读，DNS 规则可聚焦，窄屏用户操作保持一行'
   await expect(page.getByText('测试分组',{exact:true}).first()).toBeVisible();
   await accessible(page);
 });
+
+test('高低频分级导航与节点二级操作菜单无障碍交互', async ({admin: page}) => {
+  await page.setViewportSize({width:1280,height:860});
+  await page.goto('/admin/nodes');
+  const navToggle = page.getByRole('button', {name:/系统与进阶/});
+  await expect(navToggle).toBeVisible();
+  await navToggle.click();
+  await expect(page.getByRole('link', {name:'负载均衡'})).toBeVisible();
+  await accessible(page);
+
+  await page.locator('.node-summary').filter({hasText:'测试节点-02'}).click();
+  const moreBtn = page.getByRole('button', {name:/更多操作 · 测试节点-02/});
+  await expect(moreBtn).toBeVisible();
+  await moreBtn.click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name:/安装命令/})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name:/克隆节点配置/})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name:/流量校准/})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name:/重置周期流量/})).toBeVisible();
+  await expect(menu.getByRole('menuitem', {name:/删除节点/})).toBeVisible();
+  await accessible(page);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(moreBtn).toBeFocused();
+
+  // Also verify desktop Users table secondary menu & redesigned Traffic trend chart accessibility
+  await page.goto('/admin/users');
+  const userMore = page.getByRole('button', {name:/更多操作 · shadoworbit-test/});
+  await expect(userMore).toBeVisible();
+  await userMore.click();
+  await expect(page.getByRole('menu').getByRole('menuitem', {name:/密钥与订阅令牌/})).toBeVisible();
+  await accessible(page);
+  await page.keyboard.press('Escape');
+
+  await page.route('**/api/v1/admin/traffic/logs**', route => route.fulfill({json:{
+    items:[{id:1,node_id:1,user_id:1,username:'shadoworbit-test',node_name:'测试节点-01',
+      start_time:'2026-12-13T04:00:00Z',end_time:'2026-12-13T04:20:00Z',
+      rx_bytes:536870912,tx_bytes:134217728,log_minute:'2026-12-13T04:20:00Z'}],
+    summary:{
+      total_rx_bytes:805306368,total_tx_bytes:134217728,admin_bytes:268435456,total_bytes:939524096,
+      granularity:'day',
+      buckets:[
+        {bucket:'2026-12-12',rx_bytes:268435456,tx_bytes:67108864,admin_bytes:134217728,total_bytes:335544320},
+        {bucket:'2026-12-13',rx_bytes:536870912,tx_bytes:67108864,admin_bytes:134217728,total_bytes:603979776},
+      ],
+      top_nodes:[{id:1,name:'测试节点-01',rx_bytes:805306368,tx_bytes:134217728,total_bytes:939524096}],
+      top_users:[{id:1,name:'shadoworbit-test',rx_bytes:536870912,tx_bytes:134217728,total_bytes:671088640}],
+    },
+    total_stored:2,matched:1,max_entries:1000,has_more:false,billing_zone:'Asia/Shanghai',today:'2026-12-13',
+  }}));
+  await page.goto('/admin/traffic');
+  await expect(page.getByText('每日流量趋势')).toBeVisible();
+  await expect(page.getByText('日均流量')).toBeVisible();
+  await expect(page.getByText('最近活跃')).toBeVisible();
+  await accessible(page);
+});

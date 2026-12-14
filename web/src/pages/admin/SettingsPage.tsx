@@ -630,11 +630,11 @@ export function SettingsPage() {
                   className="input-field font-mono text-xs"
                   value={form.agent_docker_image}
                   onChange={(e) => setForm({ ...form, agent_docker_image: e.target.value })}
-                  placeholder="saitomikuya/shadoworbit-agent:v1.2.1"
+                  placeholder="saitomikuya/shadoworbit-agent:v1.2.2"
                   required
                 />
                 <p id="settings-agent_docker_image-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.1</code>。
+                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.2</code>。
                 </p>
               </div>
               <div>

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
+  ChevronDown,
   Cpu,
   ExternalLink,
   FileCode2,
@@ -26,22 +27,66 @@ import { Modal } from '../../components/Modal';
 import { NodeListProvider } from './NodeList';
 import { DialogSurface } from '../../components/DialogSurface';
 
-const NAV_ITEMS = [
+const PRIMARY_NAV_ITEMS = [
   { to: '/admin', label: '概览', icon: LayoutDashboard, end: true },
   { to: '/admin/nodes', label: '节点管理', icon: Server, end: false },
-  { to: '/admin/lb-groups', label: '负载均衡', icon: GitFork, end: false },
   { to: '/admin/users', label: '用户管理', icon: Users, end: false },
-  { to: '/admin/templates', label: '订阅模板', icon: FileCode2, end: false },
-  { to: '/admin/kernels', label: '内核管理', icon: Cpu, end: false },
   { to: '/admin/traffic', label: '流量统计', icon: BarChart3, end: false },
+];
+
+const SECONDARY_NAV_ITEMS = [
+  { to: '/admin/lb-groups', label: '负载均衡', icon: GitFork, end: false },
+  { to: '/admin/kernels', label: '内核管理', icon: Cpu, end: false },
+  { to: '/admin/templates', label: '订阅模板', icon: FileCode2, end: false },
   { to: '/admin/settings', label: '系统设置', icon: Settings, end: false },
 ];
+
+const ALL_NAV_ITEMS = [...PRIMARY_NAV_ITEMS, ...SECONDARY_NAV_ITEMS];
 
 export function AdminLayout() {
   const { logout, endSession } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const toast = useToast();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const isSecondaryRoute = SECONDARY_NAV_ITEMS.some((item) =>
+    location.pathname === item.to || location.pathname.startsWith(item.to + '/')
+  );
+
+  const [secondaryOpen, setSecondaryOpen] = useState<boolean>(() => {
+    if (isSecondaryRoute) return true;
+    try {
+      return sessionStorage.getItem('so_nav_secondary_open') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (isSecondaryRoute) {
+      setSecondaryOpen(true);
+    }
+  }, [isSecondaryRoute]);
+
+  const toggleSecondaryNav = () => {
+    setSecondaryOpen((prev) => {
+      const next = !prev;
+      try {
+        sessionStorage.setItem('so_nav_secondary_open', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const currentNavItem =
+    ALL_NAV_ITEMS.find((item) =>
+      item.end
+        ? location.pathname === item.to
+        : location.pathname === item.to || location.pathname.startsWith(item.to + '/')
+    ) || PRIMARY_NAV_ITEMS[0];
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -119,28 +164,81 @@ export function AdminLayout() {
         </button>
       </div>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
-                }`
-              }
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.label}</span>
-            </NavLink>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-4" aria-label="后台主导航">
+        <div className="space-y-1">
+          <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            日常运维
+          </div>
+          {PRIMARY_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setSidebarOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </div>
+
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <button
+            type="button"
+            onClick={toggleSecondaryNav}
+            aria-expanded={secondaryOpen}
+            className="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-100/80 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200 transition cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5">
+              <span>系统与进阶</span>
+              {!secondaryOpen && isSecondaryRoute && (
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" aria-hidden />
+              )}
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${
+                secondaryOpen ? 'rotate-180' : ''
+              }`}
+              aria-hidden
+            />
+          </button>
+
+          {secondaryOpen && (
+            <div className="mt-1 space-y-1">
+              {SECONDARY_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onClick={() => setSidebarOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+                      }`
+                    }
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </nav>
 
       <div className="border-t border-slate-200 p-3 dark:border-slate-800">
@@ -194,9 +292,24 @@ export function AdminLayout() {
                 ShadowOrbit
               </span>
             </div>
+            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>{isSecondaryRoute ? '系统与进阶' : '日常运维'}</span>
+              <span aria-hidden>/</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                {currentNavItem.label}
+              </span>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <Link
+              to="/"
+              className="btn-secondary hidden md:inline-flex px-2.5 py-1.5 text-xs"
+              title="查看公开状态页"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>状态页</span>
+            </Link>
             <button
               type="button"
               onClick={openPwModal}

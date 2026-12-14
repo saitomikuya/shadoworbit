@@ -23,9 +23,17 @@ function formatBucketLabel(bucket: string, granularity: 'hour' | 'day'): string 
 function TrafficTrendChart({
   buckets,
   granularity,
+  totalBytes,
+  totalRxBytes,
+  totalTxBytes,
+  adminBytes,
 }: {
   buckets: TrafficUsageChartBucket[];
   granularity: 'hour' | 'day';
+  totalBytes: number;
+  totalRxBytes: number;
+  totalTxBytes: number;
+  adminBytes: number;
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const maxVal = useMemo(
@@ -33,96 +41,207 @@ function TrafficTrendChart({
     [buckets]
   );
 
+  const stats = useMemo(() => {
+    if (buckets.length === 0) {
+      return { avgBytes: 0, activeCount: 0, peakBucket: null as TrafficUsageChartBucket | null, defaultIdx: 0 };
+    }
+    let peak = buckets[0];
+    let activeCount = 0;
+    let lastActiveIdx = buckets.length - 1;
+    buckets.forEach((b, idx) => {
+      if (b.total_bytes > 0) {
+        activeCount++;
+        lastActiveIdx = idx;
+      }
+      if (b.total_bytes > peak.total_bytes) {
+        peak = b;
+      }
+    });
+    const sum = buckets.reduce((acc, b) => acc + b.total_bytes, 0);
+    return {
+      avgBytes: Math.round(sum / buckets.length),
+      activeCount,
+      peakBucket: peak,
+      defaultIdx: lastActiveIdx,
+    };
+  }, [buckets]);
+
   if (buckets.length === 0) {
     return (
-      <div className="flex h-44 items-center justify-center text-xs text-slate-400">
+      <div className="flex flex-1 min-h-[14rem] items-center justify-center text-xs text-slate-400">
         当前时间范围暂无趋势数据
       </div>
     );
   }
 
-  const hovered = hoveredIdx !== null ? buckets[hoveredIdx] : null;
+  const activeIdx = hoveredIdx !== null && buckets[hoveredIdx] ? hoveredIdx : stats.defaultIdx;
+  const activeBucket = buckets[activeIdx] ?? buckets[buckets.length - 1];
+  const activeUserRx = Math.max(0, activeBucket.rx_bytes - activeBucket.admin_bytes);
   const step = Math.max(1, Math.ceil(buckets.length / 6));
 
+  const userRxTotal = Math.max(0, totalRxBytes - adminBytes);
+  const safeTotal = Math.max(1, totalBytes);
+  const rxShare = (userRxTotal / safeTotal) * 100;
+  const txShare = (totalTxBytes / safeTotal) * 100;
+  const adminShare = (adminBytes / safeTotal) * 100;
+  const ssShare = Math.min(100, Math.max(0, rxShare + txShare));
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
-            下载
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" />
-            上传
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
-            Snell 估算
-          </span>
-        </div>
-        <div className="min-h-[18px] font-mono text-[11px] text-slate-600 dark:text-slate-300">
-          {hovered ? (
-            <span>
-              {formatBucketLabel(hovered.bucket, granularity)} · 合计{' '}
-              <strong>{formatBytes(hovered.total_bytes)}</strong>（↓{formatBytes(hovered.rx_bytes - hovered.admin_bytes)} / ↑
-              {formatBytes(hovered.tx_bytes)} · 估 {formatBytes(hovered.admin_bytes)}）
+    <div className="flex flex-1 flex-col justify-between gap-3">
+      {/* 3-Tile Trend Insights Strip */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span>{granularity === 'hour' ? '小时均值' : '日均流量'}</span>
+            <span className="font-mono text-[11px]">
+              活跃 {stats.activeCount}/{buckets.length}
             </span>
-          ) : (
-            <span className="text-slate-400">轻触或悬停查看明细</span>
+          </div>
+          <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {formatBytes(stats.avgBytes)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span>峰值{granularity === 'hour' ? '时段' : '单日'}</span>
+            {stats.peakBucket && (
+              <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
+                {formatBucketLabel(stats.peakBucket.bucket, granularity)}
+              </span>
+            )}
+          </div>
+          <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {formatBytes(stats.peakBucket?.total_bytes ?? 0)}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <span>流量构成</span>
+            <span className="font-mono text-[11px]">
+              用户 {ssShare.toFixed(0)}% · Snell {adminShare.toFixed(0)}%
+            </span>
+          </div>
+          <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-700/70">
+            {rxShare > 0 && (
+              <div className="h-full bg-emerald-500" style={{ width: `${rxShare}%` }} />
+            )}
+            {txShare > 0 && (
+              <div className="h-full bg-indigo-500" style={{ width: `${txShare}%` }} />
+            )}
+            {adminShare > 0 && (
+              <div className="h-full bg-amber-500" style={{ width: `${adminShare}%` }} />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Flexible Plot Canvas with Y-Axis Scale & Reference Gridlines */}
+      <div className="flex flex-1 flex-col justify-end rounded-xl border border-slate-200/70 bg-slate-50/60 p-3 dark:border-slate-800/80 dark:bg-slate-800/35">
+        <div className="flex flex-1 min-h-[12.5rem] gap-2">
+          {/* Y-Axis Labels */}
+          <div className="hidden sm:flex flex-col justify-between py-0.5 text-right font-mono text-[10px] text-slate-400 select-none shrink-0 w-14">
+            <span>{formatBytes(maxVal)}</span>
+            <span>{formatBytes(Math.round(maxVal * 0.5))}</span>
+            <span>0 B</span>
+          </div>
+
+          {/* Bars + Horizontal Dashed Grid */}
+          <div className="relative flex flex-1 items-end gap-1 sm:gap-1.5 pt-2 pb-0.5">
+            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between py-1" aria-hidden>
+              <div className="border-t border-dashed border-slate-200/90 dark:border-slate-700/60" />
+              <div className="border-t border-dashed border-slate-200/90 dark:border-slate-700/60" />
+              <div className="border-t border-slate-200 dark:border-slate-700/80" />
+            </div>
+
+            {buckets.map((b, idx) => {
+              const totalH = Math.max(b.total_bytes > 0 ? 4 : 0, (b.total_bytes / maxVal) * 100);
+              const rxRatio =
+                b.total_bytes > 0 ? (Math.max(0, b.rx_bytes - b.admin_bytes) / b.total_bytes) * 100 : 0;
+              const txRatio = b.total_bytes > 0 ? (b.tx_bytes / b.total_bytes) * 100 : 0;
+              const isSelected = activeIdx === idx;
+              const isDimmed = hoveredIdx !== null && hoveredIdx !== idx;
+              return (
+                <button
+                  key={b.bucket}
+                  type="button"
+                  onClick={() => setHoveredIdx(idx)}
+                  onFocus={() => setHoveredIdx(idx)}
+                  onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+                  onPointerDown={() => setHoveredIdx(idx)}
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+                  aria-label={`${formatBucketLabel(b.bucket, granularity)} 合计 ${formatBytes(b.total_bytes)}`}
+                  className="group relative z-10 flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-end rounded-t border-0 bg-transparent p-0 focus:outline-none"
+                >
+                  <div
+                    className={`flex w-full flex-col overflow-hidden rounded-t-md transition-all ${
+                      isDimmed ? 'opacity-50' : 'opacity-100'
+                    } ${isSelected ? 'ring-2 ring-indigo-500/60 dark:ring-indigo-400/70' : ''}`}
+                    style={{ height: `${totalH}%` }}
+                  >
+                    {b.admin_bytes > 0 && (
+                      <div
+                        className="w-full bg-amber-500"
+                        style={{ height: `${(b.admin_bytes / b.total_bytes) * 100}%` }}
+                      />
+                    )}
+                    {txRatio > 0 && (
+                      <div
+                        className="w-full bg-indigo-500 dark:bg-indigo-400"
+                        style={{ height: `${txRatio}%` }}
+                      />
+                    )}
+                    {rxRatio > 0 && (
+                      <div
+                        className="w-full bg-emerald-500 dark:bg-emerald-400"
+                        style={{ height: `${rxRatio}%` }}
+                      />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-2 flex justify-between sm:pl-16 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+          {buckets.map((b, idx) =>
+            idx === 0 || idx === buckets.length - 1 || idx % step === 0 ? (
+              <span key={b.bucket} className="truncate">
+                {formatBucketLabel(b.bucket, granularity)}
+              </span>
+            ) : null
           )}
         </div>
       </div>
 
-      <div className="relative flex h-40 items-end gap-1 rounded-lg bg-slate-50/70 px-2 pt-3 pb-1 dark:bg-slate-800/40">
-        {buckets.map((b, idx) => {
-          const totalH = Math.max(b.total_bytes > 0 ? 4 : 0, (b.total_bytes / maxVal) * 100);
-          const rxRatio = b.total_bytes > 0 ? ((b.rx_bytes - b.admin_bytes) / b.total_bytes) * 100 : 0;
-          const txRatio = b.total_bytes > 0 ? (b.tx_bytes / b.total_bytes) * 100 : 0;
-          const isHovered = hoveredIdx === idx;
-          return (
-            <div
-              key={b.bucket}
-              onPointerDown={() => setHoveredIdx(idx)}
-              onMouseEnter={() => setHoveredIdx(idx)}
-              onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
-              className="group flex h-full min-w-0 flex-1 flex-col justify-end"
-            >
-              <div
-                className={`flex w-full flex-col overflow-hidden rounded-t-sm transition-opacity ${
-                  hoveredIdx !== null && !isHovered ? 'opacity-55' : 'opacity-100'
-                }`}
-                style={{ height: `${totalH}%` }}
-              >
-                {b.admin_bytes > 0 && (
-                  <div className="w-full bg-amber-500" style={{ height: `${(b.admin_bytes / b.total_bytes) * 100}%` }} />
-                )}
-                {txRatio > 0 && (
-                  <div
-                    className="w-full bg-indigo-500 dark:bg-indigo-400"
-                    style={{ height: `${txRatio}%` }}
-                  />
-                )}
-                {rxRatio > 0 && (
-                  <div
-                    className="w-full bg-emerald-500 dark:bg-emerald-400"
-                    style={{ height: `${rxRatio}%` }}
-                  />
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {/* Persistent Selected / Latest Period Breakdown Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/50">
+        <div className="flex items-center gap-2">
+          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+            {hoveredIdx !== null ? '选中时段' : '最近活跃'}
+          </span>
+          <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">
+            {formatBucketLabel(activeBucket.bucket, granularity)}
+          </span>
+        </div>
 
-      <div className="flex justify-between font-mono text-[10px] text-slate-400">
-        {buckets.map((b, idx) =>
-          idx === 0 || idx === buckets.length - 1 || idx % step === 0 ? (
-            <span key={b.bucket} className="truncate">
-              {formatBucketLabel(b.bucket, granularity)}
-            </span>
-          ) : null
-        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs">
+          <span className="text-emerald-600 dark:text-emerald-400">
+            下载 ↓ {formatBytes(activeUserRx)}
+          </span>
+          <span className="text-indigo-600 dark:text-indigo-400">
+            上传 ↑ {formatBytes(activeBucket.tx_bytes)}
+          </span>
+          <span className="text-amber-600 dark:text-amber-400">
+            Snell {formatBytes(activeBucket.admin_bytes)}
+          </span>
+          <span className="font-semibold text-slate-900 dark:text-white">
+            合计 {formatBytes(activeBucket.total_bytes)}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -369,25 +488,60 @@ export function TrafficPage() {
           <div className="card h-64 animate-pulse p-5" />
         </div>
       ) : summary && summary.total_bytes > 0 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="card p-4 sm:p-5 lg:col-span-2">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                <TrendingUp className="h-4 w-4 text-indigo-500" />
-                {summary.granularity === 'hour' ? '小时级流量趋势' : '每日流量趋势'}
-              </h2>
-              <span className="text-[11px] text-slate-400">
-                共 {summary.buckets.length} 个{summary.granularity === 'hour' ? '小时' : '自然日'}
-              </span>
+        <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3">
+          <div className="card flex flex-col p-4 sm:p-5 lg:col-span-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <TrendingUp className="h-4 w-4 text-indigo-500" aria-hidden />
+                  {summary.granularity === 'hour' ? '小时级流量趋势' : '每日流量趋势'}
+                </h2>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  共 {summary.buckets.length} 个{summary.granularity === 'hour' ? '小时' : '自然日'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
+                  下载
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-indigo-500" />
+                  上传
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+                  Snell 估算
+                </span>
+              </div>
             </div>
-            <TrafficTrendChart buckets={summary.buckets} granularity={summary.granularity} />
+            <TrafficTrendChart
+              buckets={summary.buckets}
+              granularity={summary.granularity}
+              totalBytes={summary.total_bytes}
+              totalRxBytes={summary.total_rx_bytes}
+              totalTxBytes={summary.total_tx_bytes}
+              adminBytes={summary.admin_bytes}
+            />
           </div>
 
           <div className="card flex flex-col justify-between gap-4 p-4 sm:p-5">
             <div>
-              <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Top 节点（点击筛选）
-              </h3>
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Top 节点（点击筛选）
+                </h3>
+                {nodeId !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setNodeId('')}
+                    className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    取消节点筛选
+                  </button>
+                )}
+              </div>
               <div className="space-y-2">
                 {summary.top_nodes.slice(0, 5).map((item) => {
                   const pct =
@@ -400,7 +554,7 @@ export function TrafficPage() {
                       key={item.id}
                       type="button"
                       onClick={() => setNodeId(active ? '' : String(item.id))}
-                      className={`block w-full rounded-lg px-2 py-1 text-left transition-colors ${
+                      className={`block w-full rounded-lg px-2 py-1.5 text-left transition-colors ${
                         active
                           ? 'bg-indigo-50 ring-1 ring-indigo-300 dark:bg-indigo-950/50 dark:ring-indigo-700'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -410,8 +564,8 @@ export function TrafficPage() {
                         <span className="truncate font-medium text-slate-800 dark:text-slate-200">
                           {item.name}
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] text-slate-500">
-                          {formatBytes(item.total_bytes)}
+                        <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatBytes(item.total_bytes)} · {pct.toFixed(0)}%
                         </span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
@@ -426,10 +580,21 @@ export function TrafficPage() {
               </div>
             </div>
 
-            <div>
-              <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Top 用户（点击筛选）
-              </h3>
+            <div className="border-t border-slate-100 pt-3 dark:border-slate-800/80">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Top 用户（点击筛选）
+                </h3>
+                {userId !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setUserId('')}
+                    className="text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    取消用户筛选
+                  </button>
+                )}
+              </div>
               <div className="space-y-2">
                 {summary.top_users.slice(0, 5).map((item) => {
                   const pct =
@@ -442,7 +607,7 @@ export function TrafficPage() {
                       key={item.id}
                       type="button"
                       onClick={() => setUserId(active ? '' : String(item.id))}
-                      className={`block w-full rounded-lg px-2 py-1 text-left transition-colors ${
+                      className={`block w-full rounded-lg px-2 py-1.5 text-left transition-colors ${
                         active
                           ? 'bg-indigo-50 ring-1 ring-indigo-300 dark:bg-indigo-950/50 dark:ring-indigo-700'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -452,8 +617,8 @@ export function TrafficPage() {
                         <span className="truncate font-medium text-slate-800 dark:text-slate-200">
                           {item.name}
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] text-slate-500">
-                          {formatBytes(item.total_bytes)}
+                        <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatBytes(item.total_bytes)} · {pct.toFixed(0)}%
                         </span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">

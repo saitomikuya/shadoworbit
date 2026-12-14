@@ -19,7 +19,7 @@ function frame(revision: number, count: number, epoch = 'a'): PublicStatusSnapsh
 test('公开首屏、表格、筛选与隐私', async ({page}) => {
   await page.goto('/');
   await expect(page.locator('.so-node')).toHaveCount(14);
-  await expect(page.locator('a[href*="admin"]')).toHaveCount(0);
+  await expect(page.getByRole('link', {name: '管理后台'})).toHaveAttribute('href', '/admin');
   expect(await page.locator('.so-node-title strong').first().evaluate(e=>e.getBoundingClientRect().top)).toBeLessThanOrEqual(330);
   await expect(page.locator('.so-node').nth(1)).toBeInViewport();
   await accessible(page);
@@ -94,7 +94,7 @@ test('慢 GET、乱序、重启、服务健康和隐私切换', async ({page}) =
   current = frame(2,0,'b');
   push!(current);
   await expect(page.getByText('暂无公开节点')).toBeVisible();
-  await expect(page.locator('a[href*="admin"]')).toHaveCount(0);
+  await expect(page.getByRole('link', {name: '管理后台'})).toHaveAttribute('href', '/admin');
 });
 
 test('断线保留更新时间，恢复后重连', async ({page}) => {

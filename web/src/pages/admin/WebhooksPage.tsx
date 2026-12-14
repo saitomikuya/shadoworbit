@@ -10,6 +10,7 @@ import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ActionMenu } from '../../components/ActionMenu';
 
 interface HeaderRow {
   key: string;
@@ -384,14 +385,22 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                   <Edit3 className="h-3.5 w-3.5" />
                   编辑
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(w)}
-                  className="btn-danger px-2.5 py-1 text-xs"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除
-                </button>
+                <ActionMenu
+                  size="sm"
+                  label="更多"
+                  ariaLabel={`更多操作 · ${w.name}`}
+                  items={[
+                    {
+                      key: 'delete-webhook',
+                      label: '删除通知通道',
+                      description: '停止向该 Webhook 推送告警事件',
+                      icon: <Trash2 size={14} aria-hidden />,
+                      tone: 'danger',
+                      sectionLabel: '危险操作',
+                      onClick: () => setDeleteTarget(w),
+                    },
+                  ]}
+                />
               </div>
             </div>
           ))}

@@ -51,6 +51,7 @@ import { NodeSummary, NodeToolbar, synced, useNodeList } from './NodeList';
 import { MaintenanceDialog } from './MaintenanceDialog';
 import { isIssue, nodeHealth } from '../../utils/health';
 import { HealthPill } from '../../components/Badge';
+import { ActionMenu, type ActionMenuItem } from '../../components/ActionMenu';
 import { CopyButton } from '../../components/CopyButton';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
 import { NumericInput } from '../../components/NumericInput';
@@ -1256,29 +1257,116 @@ export function NodesPage() {
             ? clusterCtx.group.pinned_node_id === node.id
             : false;
           const standaloneIdx = positions.get(node.id) ?? -1;
+          const baseEntryHost =
+            node.custom_entry_host ||
+            (node.ddns_enabled && node.ddns_domain) ||
+            node.public_ip ||
+            node.public_ipv6 ||
+            '';
+          const entryEndpoint = baseEntryHost
+            ? `${baseEntryHost}${node.custom_entry_port > 0 ? `:${node.custom_entry_port}` : ''}`
+            : '';
+          const memPercent =
+            node.mem_total_bytes > 0
+              ? Math.min(100, Math.max(0, (node.mem_used_bytes / node.mem_total_bytes) * 100))
+              : 0;
+          const cpuClamped = Math.min(100, Math.max(0, node.cpu_percent));
+          const diskClamped = Math.min(100, Math.max(0, node.disk_used_percent));
+          const hasAlerts =
+            Boolean(node.maintenance) ||
+            Boolean(node.resource_events && node.resource_events.length > 0) ||
+            Boolean(node.meter_interrupted_at) ||
+            node.meter_delayed ||
+            node.pending_batches > 1 ||
+            (node.status === 'online' && !node.confirmed_meter);
+
+          const secondaryActions: ActionMenuItem[] = [
+            {
+              key: 'install',
+              label: '安装命令',
+              description: '查看一键部署或更新 Agent 脚本',
+              icon: <Terminal size={14} aria-hidden />,
+              sectionLabel: '低频工具',
+              onClick: () => void openInstallCmd(node.id),
+            },
+            {
+              key: 'clone',
+              label: '克隆节点配置',
+              description: '复制当前内核与计费参数新建节点',
+              icon: <Copy size={14} aria-hidden />,
+              onClick: () => openClone(node),
+            },
+            {
+              key: 'calibrate',
+              label: '流量校准',
+              description: '手动对齐当前账期上下行读数',
+              icon: <Scale size={14} aria-hidden />,
+              onClick: () => {
+                setCalNode(node);
+                setCalRx(String(node.cycle_rx_bytes));
+                setCalTx(String(node.cycle_tx_bytes));
+              },
+            },
+            ...(!clusterCtx
+              ? [
+                  {
+                    key: 'move-up',
+                    label: '上移排序',
+                    description: !canReorder ? '清空搜索并切回“全部”后可排序' : undefined,
+                    icon: <ArrowUp size={14} aria-hidden />,
+                    dividerBefore: true,
+                    disabled: !canReorder || standaloneIdx <= 0,
+                    onClick: () => void handleMoveStandalone(node.id, -1),
+                  },
+                  {
+                    key: 'move-down',
+                    label: '下移排序',
+                    description: !canReorder ? '清空搜索并切回“全部”后可排序' : undefined,
+                    icon: <ArrowDown size={14} aria-hidden />,
+                    disabled: !canReorder || standaloneIdx >= standaloneNodesList.length - 1,
+                    onClick: () => void handleMoveStandalone(node.id, 1),
+                  },
+                ]
+              : []),
+            {
+              key: 'reset-traffic',
+              label: '重置周期流量',
+              description: '清零当前计费周期已统计流量',
+              icon: <RotateCcw size={14} aria-hidden />,
+              tone: 'danger',
+              dividerBefore: true,
+              sectionLabel: '危险操作',
+              onClick: () => setConfirmState({ type: 'reset_traffic', node }),
+            },
+            {
+              key: 'delete-node',
+              label: '删除节点',
+              description: '永久移除该节点及其授权绑定',
+              icon: <Trash2 size={14} aria-hidden />,
+              tone: 'danger',
+              onClick: () => setConfirmState({ type: 'delete', node }),
+            },
+          ];
+
           return (
             <article key={node.id} id={'node-' + node.id}
               className={'card node-row ' + (isSyncHighlighted ? 'ring-2 ring-amber-400' : '')}>
               <NodeSummary node={node} expanded={expanded} toggle={() => list.toggleRow(node.id)}/>
               <div hidden={!expanded} id={'details-' + node.id}>
-                {expanded && <div className="border-t border-slate-200 p-3 sm:p-4 dark:border-slate-800">
-                  <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    {/* Left Info */}
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
+                {expanded && (
+                  <div className="border-t border-slate-200 p-3 sm:p-4 dark:border-slate-800 space-y-3">
+                    {/* Top Operational Header: Core Status + High-Frequency Actions + Secondary Menu */}
+                    <div className="flex flex-col gap-2.5 border-b border-slate-100 pb-3 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800/80">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          #{node.id}
+                        </span>
                         {clusterCtx && clusterCtx.priorityIndex >= 0 && (
                           <span
                             className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300"
                             title="集群成员优先级"
                           >
                             成员 #{clusterCtx.priorityIndex + 1}
-                          </span>
-                        )}
-                        <span className="font-mono text-xs text-slate-400">#{node.id}</span>
-                        <h3 className="text-base font-semibold text-slate-900 dark:text-white">{node.name}</h3>
-                        {node.region_tag && (
-                          <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            {node.region_tag}
                           </span>
                         )}
                         {isActiveInCluster && (
@@ -1300,253 +1388,359 @@ export function NodesPage() {
                             分组: {node.lb_group_name || `#${node.lb_group_id}`}
                           </Link>
                         )}
-                        {node.maintenance && (
-                          <span className="text-xs text-indigo-700 dark:text-indigo-300">
-                            维护至 {formatDateTime(node.maintenance.until)} · {node.maintenance.reason || '无公开原因'}
-                            {node.maintenance.mute_alerts && ' · 已暂停部分告警'}
-                          </span>
-                        )}
-                        {node.resource_events?.map(event => (
-                          <span key={event.metric} className={event.active ? 'text-xs text-rose-700 dark:text-rose-300' : 'text-xs text-slate-600 dark:text-slate-300'}>
-                            {event.metric} 高负载 · {formatDateTime(event.fired_at)}
-                            {event.active ? ' · 告警中' : ' · 已恢复 ' + formatDateTime(event.recovered_at)}
-                          </span>
-                        ))}
-                        {!!node.meter_interrupted_at && (
-                          <span className="text-xs text-amber-800 dark:text-amber-300">
-                            {formatDateTime(new Date(node.meter_interrupted_at * 1000).toISOString())} 检测到上次计量意外中断，已保存的用量会补报，最后一次采集后的流量可能缺失。
-                          </span>
-                        )}
-                        {(node.meter_delayed || node.pending_batches > 1) && (
-                          <span className="text-xs text-amber-800 dark:text-amber-300">计量补报中 · {node.pending_batches} 批</span>
-                        )}
-                        {node.status === 'online' && !node.confirmed_meter && (
-                          <span className="text-xs text-amber-800 dark:text-amber-300">未启用入账确认</span>
-                        )}
                         {!node.enabled && (
                           <span className="shrink-0 whitespace-nowrap rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                             已禁用
                           </span>
                         )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-mono">
-                          入口：{node.custom_entry_host || (node.ddns_enabled && node.ddns_domain) || node.public_ip || node.public_ipv6 || '等待节点上报'}
-                          {node.custom_entry_port > 0 ? `:${node.custom_entry_port}` : ''}
-                        </span>
-                        {node.public_ip && <span className="font-mono">IPv4：{node.public_ip}</span>}
-                        {node.public_ipv6 && <span className="font-mono break-all">IPv6：{node.public_ipv6}</span>}
-                        <span>
-                          系统架构：<strong className="font-mono">{node.agent_os || '—'}/{node.agent_arch || '—'}</strong>
-                        </span>
-                        <span>最后在线：{formatDateTime(node.last_seen_at)}</span>
-                      </div>
-
-                      {node.ddns_enabled && node.ddns_domain && (
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
-                          <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
-                            <Globe className="h-3.5 w-3.5 text-indigo-500" />
-                            DDNS 出口：
-                          </span>
-                          <code className="rounded bg-white px-1.5 py-0.5 font-mono font-semibold text-slate-900 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-100 dark:ring-slate-700">
-                            {node.ddns_domain}
-                          </code>
-                          <CopyButton text={node.ddns_domain} label="复制" />
-                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                            {DDNS_RECORD_TYPE_LABELS[node.ddns_record_type] || node.ddns_record_type}
-                          </span>
-                          {node.ddns_last_synced_ipv4 || node.ddns_last_synced_ipv6 ? (
-                            <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                              已解析:{' '}
-                              {[node.ddns_last_synced_ipv4, node.ddns_last_synced_ipv6]
-                                .filter(Boolean)
-                                .join(' / ')}
-                              {node.ddns_last_sync_at ? ` (${formatDateTime(node.ddns_last_sync_at)})` : ''}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">待同步</span>
-                          )}
-                          {node.ddns_last_sync_error ? (
-                            <span
-                              className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/60"
-                              title={node.ddns_last_sync_error}
-                            >
-                              同步失败：{node.ddns_last_sync_error}
-                            </span>
-                          ) : (
-                            node.ddns_record_type === 'dual' &&
-                            (!node.public_ip || !node.public_ipv6) && (
-                              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                                {!node.public_ip && !node.public_ipv6
-                                  ? '双栈暂无公网 IP'
-                                  : !node.public_ipv6
-                                    ? '双栈缺 IPv6，已仅同步 A 记录'
-                                    : '双栈缺 IPv4，已仅同步 AAAA 记录'}
-                              </span>
-                            )
-                          )}
-                          <button
-                            type="button"
-                            disabled={ddnsSyncingId === node.id}
-                            onClick={() => void handleSyncDDNS(node)}
-                            className="ml-auto inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                          >
-                            <RefreshCw
-                              className={`h-3 w-3 ${ddnsSyncingId === node.id ? 'animate-spin' : ''}`}
-                            />
-                            {ddnsSyncingId === node.id ? '同步中...' : '同步 DDNS'}
-                          </button>
-                        </div>
-                      )}
-
-                      <DNSStatus item={node}/>
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                        {node.snell_config.enabled && <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />}
-                        {node.ss_config.enabled && <HealthPill label="sing-box" healthy={node.core_b_healthy} />}
-                        <span className="inline-flex max-w-full items-start gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] break-words text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
-                          <span className="min-w-0 leading-snug">
-                            Agent: {node.reported_versions?.agent || '旧版'} · Snell:{' '}
-                            {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS:{' '}
-                            {formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box:{' '}
+                        {node.snell_config.enabled && (
+                          <HealthPill label="Snell + ShadowTLS" healthy={node.core_a_healthy} />
+                        )}
+                        {node.ss_config.enabled && (
+                          <HealthPill label="sing-box" healthy={node.core_b_healthy} />
+                        )}
+                        <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-100/90 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
+                          <Cpu className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
+                          <span className="min-w-0 truncate" title={`Agent: ${node.reported_versions?.agent || '旧版'} · Snell: ${formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS: ${formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box: ${formatKernelVersion(node.reported_versions?.sing_box)}`}>
+                            Agent {node.reported_versions?.agent || '旧版'} · Snell{' '}
+                            {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS{' '}
+                            {formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box{' '}
                             {formatKernelVersion(node.reported_versions?.sing_box)}
                           </span>
                         </span>
                       </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleSync(node)}
+                          className={`px-2.5 py-1.5 text-xs ${isSynced ? 'btn-secondary' : 'btn-primary'}`}
+                        >
+                          <Zap className="h-3.5 w-3.5" aria-hidden />
+                          同步配置
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(node)}
+                          className="btn-secondary px-2.5 py-1.5 text-xs"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" aria-hidden />
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCtlNode(node)}
+                          className="btn-secondary px-2.5 py-1.5 text-xs"
+                        >
+                          <SlidersHorizontal size={14} aria-hidden />
+                          服务控制
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMaintNode(node)}
+                          className="btn-secondary px-2.5 py-1.5 text-xs"
+                        >
+                          <Wrench size={14} aria-hidden />
+                          维护
+                        </button>
+                        <ActionMenu
+                          label="更多"
+                          ariaLabel={`更多操作 · ${node.name}`}
+                          items={secondaryActions}
+                        />
+                      </div>
                     </div>
 
-                    {/* Telemetry */}
-                    <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60 sm:grid-cols-3 xl:w-[600px] xl:shrink-0 xl:grid-cols-6">
-                      <div>
-                        <div className="text-slate-400">CPU / 磁盘</div>
-                        <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
-                          {node.cpu_percent.toFixed(1)}% / {node.disk_used_percent.toFixed(0)}%
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">内存</div>
-                        <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
-                          {formatBytes(node.mem_used_bytes)}
-                        </div>
-                        {node.mem_total_bytes > 0 && (
-                          <div className="whitespace-nowrap text-[10px] font-mono text-slate-400">
-                            / {formatBytes(node.mem_total_bytes)}
-                          </div>
+                    {/* Conditional Alert Strip (renders only when maintenance or abnormal telemetry exists) */}
+                    {hasAlerts && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+                        {node.maintenance && (
+                          <span className="font-medium text-indigo-700 dark:text-indigo-300">
+                            维护至 {formatDateTime(node.maintenance.until)} ·{' '}
+                            {node.maintenance.reason || '无公开原因'}
+                            {node.maintenance.mute_alerts && ' · 已暂停部分告警'}
+                          </span>
                         )}
-                      </div>
-                      <div>
-                        <div className="text-slate-400">运行时长</div>
-                        <div className="mt-0.5 whitespace-nowrap font-mono font-semibold text-slate-800 dark:text-slate-200">
-                          {formatUptime(node.uptime_seconds)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">实时速率</div>
-                        <div className="mt-0.5 whitespace-nowrap font-mono text-[11px]">
-                          <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(node.rx_bps)}</span>
-                          <br />
-                          <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(node.tx_bps)}</span>
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">周期流量</div>
-                        <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                          ↓{formatBytes(node.cycle_rx_bytes)}
-                          <br />↑{formatBytes(node.cycle_tx_bytes)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-slate-400">累计流量</div>
-                        <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                          ↓{formatBytes(node.total_rx_bytes)}
-                          <br />↑{formatBytes(node.total_tx_bytes)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Actions Bar */}
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-                    {clusterCtx ? (
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                        集群内成员优先级可在「负载均衡」页面调整
-                      </span>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={!canReorder || standaloneIdx <= 0}
-                          onClick={() => void handleMoveStandalone(node.id, -1)}
-                          className="btn-secondary px-2 py-1 text-xs"
-                          title={canReorder ? '上移' : '请先清空搜索并切回“全部”再调整排序'}
-                        >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canReorder || standaloneIdx >= standaloneNodesList.length - 1}
-                          onClick={() => void handleMoveStandalone(node.id, 1)}
-                          className="btn-secondary px-2 py-1 text-xs"
-                          title={canReorder ? '下移' : '请先清空搜索并切回“全部”再调整排序'}
-                        >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </button>
+                        {node.resource_events?.map((event) => (
+                          <span
+                            key={event.metric}
+                            className={
+                              event.active
+                                ? 'font-medium text-rose-700 dark:text-rose-300'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }
+                          >
+                            {event.metric} 高负载 · {formatDateTime(event.fired_at)}
+                            {event.active ? ' · 告警中' : ' · 已恢复 ' + formatDateTime(event.recovered_at)}
+                          </span>
+                        ))}
+                        {!!node.meter_interrupted_at && (
+                          <span className="text-amber-800 dark:text-amber-300">
+                            {formatDateTime(new Date(node.meter_interrupted_at * 1000).toISOString())}{' '}
+                            检测到上次计量中断，已存用量将自动补报。
+                          </span>
+                        )}
+                        {(node.meter_delayed || node.pending_batches > 1) && (
+                          <span className="text-amber-800 dark:text-amber-300">
+                            计量补报中 · {node.pending_batches} 批
+                          </span>
+                        )}
+                        {node.status === 'online' && !node.confirmed_meter && (
+                          <span className="text-amber-800 dark:text-amber-300">未启用入账确认</span>
+                        )}
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void openInstallCmd(node.id)}
-                        className="btn-secondary px-2.5 py-1 text-xs"
-                      >
-                        <Terminal className="h-3.5 w-3.5" />
-                        安装命令
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSync(node)}
-                        className={`px-2.5 py-1 text-xs ${isSynced ? 'btn-secondary' : 'btn-primary'}`}
-                      >
-                        <Zap className="h-3.5 w-3.5" />
-                        同步配置
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(node)}
-                        className="btn-secondary px-2.5 py-1 text-xs"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        编辑
-                      </button>
+                    {/* Balanced 2-Column Bento Grid: Network & DNS (Left) + 6-Tile Telemetry (Right) */}
+                    <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-12">
+                      {/* Left Column: Structured Network Metadata + DDNS / DNS Status */}
+                      <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 lg:col-span-6 dark:border-slate-800 dark:bg-slate-800/40">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                          <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
+                            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>连接入口</span>
+                              {entryEndpoint && <CopyButton text={entryEndpoint} label="复制" />}
+                            </div>
+                            <div
+                              className="mt-0.5 truncate font-mono font-semibold text-slate-800 dark:text-slate-100"
+                              title={entryEndpoint || '等待节点上报'}
+                            >
+                              {entryEndpoint || '等待节点上报'}
+                            </div>
+                          </div>
 
-                      <button type="button" onClick={() => setMaintNode(node)} className="btn-secondary px-2.5 text-xs">
-                        <Wrench size={14}/>维护
-                      </button>
-                      <button type="button" onClick={() => openClone(node)} className="btn-secondary px-2.5 text-xs">
-                        <Copy size={14}/>克隆节点配置
-                      </button>
-                      <button type="button" onClick={() => setCtlNode(node)} className="btn-secondary px-2.5 text-xs">
-                        <SlidersHorizontal size={14}/>服务控制
-                      </button>
-                      <button type="button" onClick={() => {
-                        setCalNode(node);
-                        setCalRx(String(node.cycle_rx_bytes));
-                        setCalTx(String(node.cycle_tx_bytes));
-                      }} className="btn-secondary px-2.5 text-xs"><Scale size={14}/>流量校准</button>
+                          <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
+                            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>架构 / 最后在线</span>
+                              <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                                {node.agent_os || '—'}/{node.agent_arch || '—'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-slate-700 dark:text-slate-200">
+                              {formatDateTime(node.last_seen_at)}
+                            </div>
+                          </div>
+
+                          <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
+                            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>公网 IPv4</span>
+                              {node.public_ip && <CopyButton text={node.public_ip} label="复制" />}
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-slate-800 dark:text-slate-200">
+                              {node.public_ip || '未上报'}
+                            </div>
+                          </div>
+
+                          <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
+                            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>公网 IPv6</span>
+                              {node.public_ipv6 && <CopyButton text={node.public_ipv6} label="复制" />}
+                            </div>
+                            <div
+                              className="mt-0.5 truncate font-mono text-slate-800 dark:text-slate-200"
+                              title={node.public_ipv6 || '未上报'}
+                            >
+                              {node.public_ipv6 || '未上报'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {node.ddns_enabled && node.ddns_domain ? (
+                          <div className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 text-xs dark:border-slate-700/70 dark:bg-slate-900/70">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
+                                <Globe className="h-3.5 w-3.5 text-indigo-500" aria-hidden />
+                                DDNS 出口
+                              </span>
+                              <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono font-semibold text-slate-900 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700">
+                                {node.ddns_domain}
+                              </code>
+                              <CopyButton text={node.ddns_domain} label="复制" />
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                                {DDNS_RECORD_TYPE_LABELS[node.ddns_record_type] || node.ddns_record_type}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={ddnsSyncingId === node.id}
+                                onClick={() => void handleSyncDDNS(node)}
+                                className="ml-auto inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50/80 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                              >
+                                <RefreshCw
+                                  className={`h-3 w-3 ${ddnsSyncingId === node.id ? 'animate-spin' : ''}`}
+                                  aria-hidden
+                                />
+                                {ddnsSyncingId === node.id ? '同步中...' : '同步 DDNS'}
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
+                              {node.ddns_last_synced_ipv4 || node.ddns_last_synced_ipv6 ? (
+                                <span
+                                  className="min-w-0 truncate font-mono text-emerald-700 dark:text-emerald-400"
+                                  title={`${[node.ddns_last_synced_ipv4, node.ddns_last_synced_ipv6]
+                                    .filter(Boolean)
+                                    .join(' / ')}${
+                                    node.ddns_last_sync_at ? ` (${formatDateTime(node.ddns_last_sync_at)})` : ''
+                                  }`}
+                                >
+                                  已解析:{' '}
+                                  {[node.ddns_last_synced_ipv4, node.ddns_last_synced_ipv6]
+                                    .filter(Boolean)
+                                    .join(' / ')}
+                                  {node.ddns_last_sync_at ? ` (${formatDateTime(node.ddns_last_sync_at)})` : ''}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">待首次同步</span>
+                              )}
+                              {node.ddns_last_sync_error ? (
+                                <span
+                                  className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/60"
+                                  title={node.ddns_last_sync_error}
+                                >
+                                  同步失败：{node.ddns_last_sync_error}
+                                </span>
+                              ) : (
+                                node.ddns_record_type === 'dual' &&
+                                (!node.public_ip || !node.public_ipv6) && (
+                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                                    {!node.public_ip && !node.public_ipv6
+                                      ? '双栈暂无公网 IP'
+                                      : !node.public_ipv6
+                                        ? '双栈缺 IPv6，已仅同步 A 记录'
+                                        : '双栈缺 IPv4，已仅同步 AAAA 记录'}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                            <DNSStatus item={node} />
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 text-xs text-slate-500 dark:border-slate-700/70 dark:bg-slate-900/70 dark:text-slate-400">
+                            <span>
+                              {clusterCtx
+                                ? `已纳入集群「${clusterCtx.group.name}」统一域名调度（成员优先级可在负载均衡页调整）`
+                                : node.lb_group_id
+                                  ? `已绑定负载均衡分组「${node.lb_group_name || `#${node.lb_group_id}`}」`
+                                  : '直连入口模式 · 未启用独立 DDNS 域名'}
+                            </span>
+                            <DNSStatus item={node} />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Right Column: 3x2 Equal-Height Telemetry Bento Grid */}
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:col-span-6">
+                        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                            <span>CPU / 磁盘</span>
+                            <span className="font-mono text-[11px]">磁盘 {diskClamped.toFixed(0)}%</span>
+                          </div>
+                          <div className="mt-1.5">
+                            <div className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {node.cpu_percent.toFixed(1)}%
+                            </div>
+                            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-700/80">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  cpuClamped >= 85
+                                    ? 'bg-rose-500'
+                                    : cpuClamped >= 65
+                                      ? 'bg-amber-500'
+                                      : 'bg-indigo-500'
+                                }`}
+                                style={{ width: `${Math.max(cpuClamped > 0 ? 3 : 0, cpuClamped)}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                            <span>内存占用</span>
+                            {node.mem_total_bytes > 0 && (
+                              <span className="font-mono text-[11px]">{memPercent.toFixed(0)}%</span>
+                            )}
+                          </div>
+                          <div className="mt-1.5">
+                            <div className="truncate font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {formatBytes(node.mem_used_bytes)}
+                              {node.mem_total_bytes > 0 && (
+                                <span className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                                  / {formatBytes(node.mem_total_bytes)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-700/80">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  memPercent >= 88
+                                    ? 'bg-rose-500'
+                                    : memPercent >= 70
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-500'
+                                }`}
+                                style={{ width: `${Math.max(memPercent > 0 ? 3 : 0, memPercent)}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                          <div className="text-slate-500 dark:text-slate-400">运行时长</div>
+                          <div className="mt-1.5">
+                            <div className="truncate font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                              {formatUptime(node.uptime_seconds)}
+                            </div>
+                            <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              计费重置：每月 {node.billing_reset_day} 日
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                          <div className="text-slate-500 dark:text-slate-400">实时速率</div>
+                          <div className="mt-1 space-y-0.5 font-mono text-xs">
+                            <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400">
+                              <span>下行 ↓</span>
+                              <span className="font-semibold">{formatSpeed(node.rx_bps)}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-indigo-600 dark:text-indigo-400">
+                              <span>上行 ↑</span>
+                              <span className="font-semibold">{formatSpeed(node.tx_bps)}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                          <div className="text-slate-500 dark:text-slate-400">周期流量</div>
+                          <div className="mt-1 space-y-0.5 font-mono text-xs text-slate-700 dark:text-slate-200">
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-500 dark:text-slate-400">↓</span>
+                              <span className="font-medium">{formatBytes(node.cycle_rx_bytes)}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-500 dark:text-slate-400">↑</span>
+                              <span className="font-medium">{formatBytes(node.cycle_tx_bytes)}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                          <div className="text-slate-500 dark:text-slate-400">累计流量</div>
+                          <div className="mt-1 space-y-0.5 font-mono text-xs text-slate-700 dark:text-slate-200">
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-500 dark:text-slate-400">↓</span>
+                              <span className="font-medium">{formatBytes(node.total_rx_bytes)}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-500 dark:text-slate-400">↑</span>
+                              <span className="font-medium">{formatBytes(node.total_tx_bytes)}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <details className="mt-3 rounded-lg border border-rose-200 px-3 text-rose-800 dark:border-rose-900 dark:text-rose-300">
-                    <summary className="cursor-pointer py-3 text-xs font-medium">危险操作 · {node.name}</summary>
-                    <div className="mb-3 flex flex-wrap gap-2">
-                      <button type="button" onClick={() => setConfirmState({ type: 'reset_traffic', node })}
-                        className="btn-secondary text-xs"><RotateCcw size={14}/>重置周期流量</button>
-                      <button type="button" onClick={() => setConfirmState({ type: 'delete', node })}
-                        className="btn-danger text-xs"><Trash2 size={14}/>删除节点</button>
-                    </div>
-                  </details>
-                </div>}
+                )}
               </div>
             </article>
           );

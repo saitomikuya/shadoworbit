@@ -5,6 +5,7 @@ import type { SubTemplate, TemplateClientType } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ActionMenu } from '../../components/ActionMenu';
 import { formatDateTime } from '../../utils/format';
 
 const PLACEHOLDERS_BY_TYPE: Record<TemplateClientType, { token: string; desc: string }[]> = {
@@ -240,13 +241,26 @@ export function TemplatesPage() {
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                 <span className="text-[11px] text-slate-400">更新于 {formatDateTime(t.updated_at)}</span>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-1.5">
                   <button type="button" onClick={() => openEdit(t)} className="btn-secondary px-2.5 py-1 text-xs">
                     <Edit3 className="h-3.5 w-3.5" /> 编辑
                   </button>
-                  <button type="button" onClick={() => setDeleteTarget(t)} className="btn-danger px-2.5 py-1 text-xs">
-                    <Trash2 className="h-3.5 w-3.5" /> 删除
-                  </button>
+                  <ActionMenu
+                    size="sm"
+                    label="更多"
+                    ariaLabel={`更多操作 · ${t.name}`}
+                    items={[
+                      {
+                        key: 'delete-template',
+                        label: '删除模板',
+                        description: '永久移除该订阅模板配置',
+                        icon: <Trash2 size={14} aria-hidden />,
+                        tone: 'danger',
+                        sectionLabel: '危险操作',
+                        onClick: () => setDeleteTarget(t),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
             </div>

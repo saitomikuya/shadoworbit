@@ -30,6 +30,7 @@ import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ActionMenu } from '../../components/ActionMenu';
 import { QrCodeBox } from '../../components/QrCodeBox';
 import { CopyButton } from '../../components/CopyButton';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
@@ -952,20 +953,27 @@ export function UsersPage() {
                         setAdminPreview(null);
                         void showAdminSubscription();
                       }}
-                      className="btn-secondary px-2 py-1 text-xs"
+                      className="btn-secondary px-2.5 py-1 text-xs"
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       订阅
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmState({ type: 'reset_admin_traffic' })}
-                      className="btn-secondary px-2 py-1 text-xs"
-                      title="清零管理员流量统计"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      清零
-                    </button>
+                    <ActionMenu
+                      size="sm"
+                      label="更多"
+                      ariaLabel="更多操作 · 管理员"
+                      items={[
+                        {
+                          key: 'reset-admin-traffic',
+                          label: '清零管理员流量统计',
+                          description: '重置管理员 Snell 累计估算流量',
+                          icon: <RotateCcw size={14} aria-hidden />,
+                          tone: 'danger',
+                          sectionLabel: '低频与危险操作',
+                          onClick: () => setConfirmState({ type: 'reset_admin_traffic' }),
+                        },
+                      ]}
+                    />
                   </div>
                 </td>
               </tr>
@@ -1055,52 +1063,57 @@ export function UsersPage() {
                               setSubTplId('');
                               setSubPreview(null);
                             }}
-                            className="btn-secondary px-2 py-1 text-xs"
+                            className="btn-secondary px-2.5 py-1 text-xs"
                           >
                             <Link2 className="h-3.5 w-3.5" />
                             订阅
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              void showUser(u.id, setKeysUser);
-                              setResetSubToken(false);
-                            }}
-                            className="btn-secondary px-2 py-1 text-xs"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" />
-                            密钥
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmState({ type: 'reset_user_traffic', user: u })}
-                            className="btn-secondary px-1.5 py-1 text-xs"
-                            title="清零已用流量"
-                            aria-label="清零已用流量"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            清零
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => openEdit(u)}
-                            className="btn-secondary px-1.5 py-1 text-xs"
+                            className="btn-secondary px-2.5 py-1 text-xs"
                             title="编辑用户"
                             aria-label="编辑用户"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                             编辑
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmState({ type: 'delete_user', user: u })}
-                            className="btn-danger px-1.5 py-1 text-xs"
-                            title="删除用户"
-                            aria-label="删除用户"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            删除
-                          </button>
+                          <ActionMenu
+                            size="sm"
+                            label="更多"
+                            ariaLabel={`更多操作 · ${u.username}`}
+                            items={[
+                              {
+                                key: 'keys',
+                                label: '密钥与订阅令牌',
+                                description: '查看或轮换 SS2022 密钥与订阅地址',
+                                icon: <KeyRound size={14} aria-hidden />,
+                                sectionLabel: '低频管理',
+                                onClick: () => {
+                                  void showUser(u.id, setKeysUser);
+                                  setResetSubToken(false);
+                                },
+                              },
+                              {
+                                key: 'reset-traffic',
+                                label: '清零已用流量',
+                                description: '重置该用户当前累计上下行统计',
+                                icon: <RotateCcw size={14} aria-hidden />,
+                                tone: 'danger',
+                                dividerBefore: true,
+                                sectionLabel: '危险操作',
+                                onClick: () => setConfirmState({ type: 'reset_user_traffic', user: u }),
+                              },
+                              {
+                                key: 'delete-user',
+                                label: '删除用户',
+                                description: '永久移除账号并吊销所有节点授权',
+                                icon: <Trash2 size={14} aria-hidden />,
+                                tone: 'danger',
+                                onClick: () => setConfirmState({ type: 'delete_user', user: u }),
+                              },
+                            ]}
+                          />
                         </div>
                       </td>
                     </tr>

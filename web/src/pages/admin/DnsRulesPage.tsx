@@ -5,6 +5,7 @@ import type { DNSRuleGroup } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ActionMenu } from '../../components/ActionMenu';
 import { DNSInspector } from './DNSInspector';
 import { formatDateTime } from '../../utils/format';
 
@@ -167,13 +168,26 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                 <span className="text-[11px] text-slate-400">更新于 {formatDateTime(g.updated_at)}</span>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-1.5">
                   <button type="button" onClick={() => openEdit(g)} className="btn-secondary px-2.5 py-1 text-xs">
                     <Edit3 className="h-3.5 w-3.5" /> 编辑
                   </button>
-                  <button type="button" onClick={() => setDeleteTarget(g)} className="btn-danger px-2.5 py-1 text-xs">
-                    <Trash2 className="h-3.5 w-3.5" /> 删除
-                  </button>
+                  <ActionMenu
+                    size="sm"
+                    label="更多"
+                    ariaLabel={`更多操作 · ${g.name}`}
+                    items={[
+                      {
+                        key: 'delete-rule-group',
+                        label: '删除规则组',
+                        description: '解除关联节点绑定并移除规则列表',
+                        icon: <Trash2 size={14} aria-hidden />,
+                        tone: 'danger',
+                        sectionLabel: '危险操作',
+                        onClick: () => setDeleteTarget(g),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
             </div>

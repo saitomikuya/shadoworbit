@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowDown, ArrowUp, ChevronDown, CircleAlert, LayoutGrid, List, Megaphone,
-  Moon, Orbit, RefreshCw, Search, Server, SlidersHorizontal, Sun, WifiOff,
+  Moon, Orbit, RefreshCw, Search, Server, Shield, SlidersHorizontal, Sun, WifiOff,
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -145,6 +146,10 @@ export function StatusPage() {
         <button aria-label={'切换至' + (theme === 'dark' ? '浅色' : '深色') + '模式'} onClick={toggleTheme}>
           {theme === 'dark' ? <Sun size={19}/> : <Moon size={19}/>}
         </button>
+        <Link to="/admin" className="so-admin-link" aria-label="管理后台" title="管理后台">
+          <Shield size={17} aria-hidden/>
+          <span>管理后台</span>
+        </Link>
       </header>
 
       {stale && (

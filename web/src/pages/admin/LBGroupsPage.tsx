@@ -37,6 +37,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { DNSStatus } from './DNSStatus';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ActionMenu } from '../../components/ActionMenu';
 import { CopyButton } from '../../components/CopyButton';
 import { HealthPill, NodeStatusBadge } from '../../components/Badge';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
@@ -623,14 +624,22 @@ export function LBGroupsPage() {
                     <Edit3 className="h-3.5 w-3.5" />
                     编辑
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(g)}
-                    className="btn-danger px-2.5 py-1 text-xs"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    删除
-                  </button>
+                  <ActionMenu
+                    size="sm"
+                    label="更多"
+                    ariaLabel={`更多操作 · ${g.name}`}
+                    items={[
+                      {
+                        key: 'delete-group',
+                        label: '删除负载均衡分组',
+                        description: '移除分组域名调度，不影响成员节点本身',
+                        icon: <Trash2 size={14} aria-hidden />,
+                        tone: 'danger',
+                        sectionLabel: '危险操作',
+                        onClick: () => setDeleteTarget(g),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
 
