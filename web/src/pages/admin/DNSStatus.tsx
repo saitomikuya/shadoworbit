@@ -11,9 +11,9 @@ export function DNSStatus({item: {dns_progress: progress, previous_dns: previous
   const trigger = progress?.last_check_trigger;
   return (
     <div className="space-y-1 break-words text-xs text-slate-600 empty:hidden dark:text-slate-300">
-      {trigger && <div>最近核对原因 · {triggers[trigger] || trigger}</div>}
       {progress && progress.state !== 'idle' && <div role="status" className="text-amber-800 dark:text-amber-300">
         {{queued:'等待核对', running:'正在核对', retrying:'核对失败'}[progress.state]}
+        {trigger && '（' + (triggers[trigger] || trigger) + '）'}
         {progress.next_retry && ' · 下次重试 ' + formatDateTime(progress.next_retry)}
       </div>}
       {!!previous?.length && <details>

@@ -31,7 +31,7 @@ type historyCache struct {
 	loads, hits, scanned atomic.Int64
 	incomplete           atomic.Int64
 	closed               bool
-	past                 *historySegment
+	pasts                []*historySegment
 	build                chan struct{}
 	filling              *pendingHistory
 	dirtyFrom            string         // earliest change since the sole builder started
@@ -47,8 +47,14 @@ func (c *historyCache) changed(minute string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.dirtyFrom = min(c.dirtyFrom, minute)
-	if c.past != nil && minute < c.past.cut {
-		c.past = nil
+	if len(c.pasts) > 0 {
+		kept := c.pasts[:0]
+		for _, p := range c.pasts {
+			if minute >= p.cut {
+				kept = append(kept, p)
+			}
+		}
+		c.pasts = kept
 	}
 	c.revision.Add(1)
 }
@@ -84,6 +90,7 @@ type historyView struct {
 	version       uint64
 	nodes         map[int64]trafficNodeMeta
 	users         map[int64]string
+	prunedCutoff  string
 	summaryOnly   bool
 	partial       bool
 	recent, older []historyEntry
@@ -305,8 +312,9 @@ func (v *historyView) metadata(ctx context.Context, tx *sql.Tx) error {
    (SELECT COUNT(*) FROM traffic_usage_logs),
    COALESCE((SELECT MIN(log_minute) FROM traffic_usage_logs),''),
    COALESCE((SELECT MAX(log_minute) FROM traffic_usage_logs),''),
-   COALESCE((SELECT value FROM system_settings WHERE key = 'traffic_log_max_entries'),'')`).
-		Scan(&v.page.TotalStored, &v.page.Earliest, &v.page.Latest, &maxEntries); err != nil {
+   COALESCE((SELECT value FROM system_settings WHERE key = 'traffic_log_max_entries'),''),
+   COALESCE((SELECT pruned_cutoff FROM traffic_log_meta WHERE id = 1),'')`).
+		Scan(&v.page.TotalStored, &v.page.Earliest, &v.page.Latest, &maxEntries, &v.prunedCutoff); err != nil {
 		return err
 	}
 	v.page.MaxEntries, _ = strconv.Atoi(strings.TrimSpace(maxEntries))
@@ -327,7 +335,21 @@ func (v *historyView) finish(ctx context.Context, tx *sql.Tx, h *historyCache) e
 	if past != nil {
 		h.mu.Lock()
 		if past.cut <= h.dirtyFrom {
-			h.past = past
+			const maxCheckpoints = 6
+			next := make([]*historySegment, 1, maxCheckpoints)
+			next[0] = past
+			budget := len(past.entries)
+			for _, old := range h.pasts {
+				if old.key == past.key || time.Since(old.created) > historyLifetime {
+					continue
+				}
+				if len(next) >= maxCheckpoints || budget+len(old.entries) > historyRowBudget/2 {
+					continue
+				}
+				budget += len(old.entries)
+				next = append(next, old)
+			}
+			h.pasts = next
 		}
 		h.mu.Unlock()
 	}

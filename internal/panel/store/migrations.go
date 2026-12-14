@@ -396,6 +396,62 @@ CREATE TRIGGER clear_node_history AFTER DELETE ON nodes
 BEGIN DELETE FROM dns_changes WHERE scope='node' AND target_id=OLD.id; END;
 CREATE TRIGGER clear_group_history AFTER DELETE ON lb_groups
 BEGIN DELETE FROM dns_changes WHERE scope='group' AND target_id=OLD.id; END;`},
+	{version: 11, name: "011_traffic_hourly_rollups", ddl: `
+CREATE TABLE IF NOT EXISTS traffic_log_meta (
+  id            INTEGER PRIMARY KEY CHECK(id = 1),
+  pruned_cutoff TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO traffic_log_meta(id, pruned_cutoff) VALUES (1, '');
+
+CREATE TABLE IF NOT EXISTS traffic_hourly_rollups (
+  log_hour TEXT NOT NULL,
+  node_id  INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  user_id  INTEGER NOT NULL,
+  rx_bytes INTEGER NOT NULL DEFAULT 0 CHECK(rx_bytes >= 0),
+  tx_bytes INTEGER NOT NULL DEFAULT 0 CHECK(tx_bytes >= 0),
+  PRIMARY KEY (log_hour, node_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_traffic_hourly_rollups_node
+  ON traffic_hourly_rollups(node_id, log_hour DESC);
+CREATE INDEX IF NOT EXISTS idx_traffic_hourly_rollups_user
+  ON traffic_hourly_rollups(user_id, log_hour DESC);
+
+INSERT INTO traffic_hourly_rollups(log_hour, node_id, user_id, rx_bytes, tx_bytes)
+SELECT substr(log_minute, 1, 13) || ':00:00Z', node_id, user_id, SUM(rx_bytes), SUM(tx_bytes)
+FROM traffic_usage_logs
+WHERE length(log_minute) >= 13 AND rx_bytes >= 0 AND tx_bytes >= 0
+GROUP BY substr(log_minute, 1, 13), node_id, user_id
+ON CONFLICT(log_hour, node_id, user_id) DO UPDATE SET
+  rx_bytes = excluded.rx_bytes,
+  tx_bytes = excluded.tx_bytes;
+
+CREATE TRIGGER IF NOT EXISTS trg_traffic_rollup_insert
+AFTER INSERT ON traffic_usage_logs
+WHEN length(NEW.log_minute) >= 13 AND NEW.rx_bytes >= 0 AND NEW.tx_bytes >= 0
+BEGIN
+  INSERT INTO traffic_hourly_rollups(log_hour, node_id, user_id, rx_bytes, tx_bytes)
+  VALUES (substr(NEW.log_minute, 1, 13) || ':00:00Z', NEW.node_id, NEW.user_id, NEW.rx_bytes, NEW.tx_bytes)
+  ON CONFLICT(log_hour, node_id, user_id) DO UPDATE SET
+    rx_bytes = CASE WHEN traffic_hourly_rollups.rx_bytes > 9223372036854775807 - excluded.rx_bytes THEN 9223372036854775807 ELSE traffic_hourly_rollups.rx_bytes + excluded.rx_bytes END,
+    tx_bytes = CASE WHEN traffic_hourly_rollups.tx_bytes > 9223372036854775807 - excluded.tx_bytes THEN 9223372036854775807 ELSE traffic_hourly_rollups.tx_bytes + excluded.tx_bytes END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_traffic_rollup_update
+AFTER UPDATE OF rx_bytes, tx_bytes ON traffic_usage_logs
+WHEN length(NEW.log_minute) >= 13 AND NEW.rx_bytes >= OLD.rx_bytes AND NEW.tx_bytes >= OLD.tx_bytes
+BEGIN
+  INSERT INTO traffic_hourly_rollups(log_hour, node_id, user_id, rx_bytes, tx_bytes)
+  VALUES (substr(NEW.log_minute, 1, 13) || ':00:00Z', NEW.node_id, NEW.user_id, NEW.rx_bytes - OLD.rx_bytes, NEW.tx_bytes - OLD.tx_bytes)
+  ON CONFLICT(log_hour, node_id, user_id) DO UPDATE SET
+    rx_bytes = CASE WHEN traffic_hourly_rollups.rx_bytes > 9223372036854775807 - excluded.rx_bytes THEN 9223372036854775807 ELSE traffic_hourly_rollups.rx_bytes + excluded.rx_bytes END,
+    tx_bytes = CASE WHEN traffic_hourly_rollups.tx_bytes > 9223372036854775807 - excluded.tx_bytes THEN 9223372036854775807 ELSE traffic_hourly_rollups.tx_bytes + excluded.tx_bytes END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_traffic_rollup_user_delete
+AFTER DELETE ON users
+BEGIN
+  DELETE FROM traffic_hourly_rollups WHERE user_id = OLD.id;
+END;`},
 }
 
 func LatestSchema() int { return migrations[len(migrations)-1].version }

@@ -180,8 +180,8 @@ func TestStableHistoryDuringRetentionAndUpsert(t *testing.T) {
 			f.Before = ""
 			fresh, e := s.QueryTrafficView(ctx, f, true)
 			must(t, e)
-			if fresh.TotalStored != 2 || fresh.Summary.TotalBytes != 62 {
-				t.Fatalf("stale first page: %+v", fresh)
+			if fresh.TotalStored != 2 || fresh.Matched != 2 || fresh.Summary.TotalBytes != 184 {
+				t.Fatalf("stale first page or lost historical rollup: %+v", fresh)
 			}
 			f.Before = at.Add(5 * time.Hour).Format(time.RFC3339)
 			legacy, e := s.QueryTrafficView(ctx, f, false)
@@ -298,5 +298,38 @@ func TestConcurrentHistoryCheckpoints(t *testing.T) {
 	must(t, e)
 	if p.Matched != 1 || p.TotalStored != 11 || p.Items[0].RxBytes != 100 || p.Summary.TotalBytes != 100 {
 		t.Fatalf("final state: %+v", p)
+	}
+}
+
+func TestDailyTrendRetainedAfterLogPruning(t *testing.T) {
+	s := db(t)
+	n1, n2 := node(t, s, 1), node(t, s, 2)
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	// Record 10 calendar days of traffic across 2 nodes (20 minute rows total).
+	for d := 0; d < 10; d++ {
+		day := base.AddDate(0, 0, d)
+		must(t, s.RecordAdminSnellTraffic(ctx, n1.ID, int64((d+1)*100), day))
+		must(t, s.RecordAdminSnellTraffic(ctx, n2.ID, int64((d+1)*50), day.Add(5*time.Minute)))
+	}
+	// Prune minute-level logs aggressively down to 3 rows (less than 2 days!).
+	pruned, err := s.PruneTrafficUsageLogs(ctx, 3)
+	must(t, err)
+	if pruned != 17 {
+		t.Fatalf("expected 17 minute rows pruned, got %d", pruned)
+	}
+	page, err := s.QueryTrafficView(ctx, store.TrafficUsageLogFilter{Limit: 100, Merge: true}, true)
+	must(t, err)
+	if page.TotalStored != 3 {
+		t.Fatalf("expected 3 retained minute logs, got %d", page.TotalStored)
+	}
+	// All 10 daily buckets and full per-node totals must remain intact!
+	if page.Summary == nil || len(page.Summary.Buckets) != 10 || page.Summary.TotalBytes != 55*150 {
+		t.Fatalf("expected all 10 daily buckets (8250 B) retained after pruning, got %+v", page.Summary)
+	}
+	// Node-filtered summary must also retain all 10 days for n1 (55 * 100 = 5500 B).
+	n1Sum, err := s.QueryTrafficUsageSummary(ctx, store.TrafficUsageLogFilter{NodeID: n1.ID})
+	must(t, err)
+	if len(n1Sum.Buckets) != 10 || n1Sum.TotalBytes != 5500 {
+		t.Fatalf("expected n1 10-day rollup (5500 B) retained, got %+v", n1Sum)
 	}
 }

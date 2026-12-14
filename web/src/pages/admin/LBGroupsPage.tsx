@@ -467,14 +467,9 @@ export function LBGroupsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">负载均衡分组</h1>
-          <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
-            将多台节点合并为单一域名入口，基于华为云国际版 DNS 按剩余流量均衡与自动故障转移
-          </p>
-        </div>
+        <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">负载均衡</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/admin/settings?tab=cloud-dns" className="btn-secondary px-2 text-xs sm:px-3.5">
             <Settings className="h-3.5 w-3.5" />

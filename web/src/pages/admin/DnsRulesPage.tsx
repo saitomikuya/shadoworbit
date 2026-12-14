@@ -106,16 +106,11 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
   const Heading = embedded ? 'h2' : 'h1';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Heading className={`${embedded ? 'text-lg' : 'text-xl'} font-bold text-slate-900 dark:text-white`}>
-            DNS 解锁规则组
-          </Heading>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            管理可复用的流媒体与 AI 解锁域名规则组，下发至各节点的本地 DNS 分流器
-          </p>
-        </div>
+        <Heading className={`${embedded ? 'text-lg' : 'text-xl'} font-bold text-slate-900 dark:text-white`}>
+          DNS 解锁规则组
+        </Heading>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -126,13 +121,6 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
             新建规则组
           </button>
         </div>
-      </div>
-
-      <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200">
-        <strong className="font-semibold">域名匹配语法说明：</strong>{' '}
-        <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">abc.com</code> 匹配主域名及全部子域名 ·{' '}
-        <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">^abc.com</code> 仅精确匹配主域名 ·{' '}
-        <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono dark:bg-slate-900">*.abc.com</code> 仅匹配子域名（不含根域名）。
       </div>
 
       <DNSInspector />

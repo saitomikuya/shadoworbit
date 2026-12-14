@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { BarChart3, ChevronDown, Info, RefreshCw, TrendingUp } from 'lucide-react';
+import { BarChart3, ChevronDown, RefreshCw, TrendingUp } from 'lucide-react';
 import { api } from '../../api/client';
 import type {
   NodeDTO,
@@ -11,7 +10,21 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatBytes } from '../../utils/format';
 import { billingClock, useTrafficHistory } from './useTrafficHistory';
 
-const preset = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+type PresetKey = '1h' | '24h' | '7d' | '30d' | 'all' | 'custom';
+
+function buildPresetFrom(key: Exclude<PresetKey, 'custom'>): string {
+  if (key === 'all') return '';
+  const now = Date.now();
+  if (key === '1h') {
+    const snappedMinute = Math.floor(now / 60_000) * 60_000;
+    return new Date(snappedMinute - 3600_000).toISOString();
+  }
+  const snappedHour = Math.floor(now / 3600_000) * 3600_000;
+  const hours = key === '24h' ? 24 : key === '7d' ? 24 * 7 : 24 * 30;
+  return new Date(snappedHour - hours * 3600_000).toISOString();
+}
+
+let cachedMeta: { nodes: NodeDTO[]; users: UserDTO[]; at: number } | null = null;
 
 function formatBucketLabel(bucket: string, granularity: 'hour' | 'day'): string {
   if (granularity === 'hour' && bucket.length >= 13) {
@@ -249,12 +262,13 @@ function TrafficTrendChart({
 
 export function TrafficPage() {
   const toast = useToast();
-  const [nodes, setNodes] = useState<NodeDTO[]>([]);
-  const [users, setUsers] = useState<UserDTO[]>([]);
+  const [nodes, setNodes] = useState<NodeDTO[]>(() => cachedMeta?.nodes ?? []);
+  const [users, setUsers] = useState<UserDTO[]>(() => cachedMeta?.users ?? []);
   const [nodeId, setNodeId] = useState('');
   const [userId, setUserId] = useState('');
-  const [fromTime, setFromTime] = useState(() => preset(-7 * 1440));
-  const [toTime, setToTime] = useState(() => preset(1));
+  const [activePreset, setActivePreset] = useState<PresetKey>('7d');
+  const [fromTime, setFromTime] = useState(() => buildPresetFrom('7d'));
+  const [toTime, setToTime] = useState('');
   const [merge, setMerge] = useState(true);
   const query = useMemo(() => ({
     node_id: nodeId ? Number(nodeId) : undefined,
@@ -263,7 +277,7 @@ export function TrafficPage() {
     to: toTime || undefined,
     merge,
   }), [nodeId, userId, fromTime, toTime, merge]);
-  const { page, loading, loadingMore, failed, loadLogs, handleLoadMore } = useTrafficHistory(query);
+  const { page, loading, refreshing, loadingMore, failed, loadLogs, handleLoadMore } = useTrafficHistory(query);
   const entries = page?.items ?? [];
   const summary = page?.summary;
   const hasMore = page?.has_more;
@@ -276,12 +290,14 @@ export function TrafficPage() {
   const formatDateTimeMinute = useMemo(() => billingClock(zone || 'UTC'), [zone]);
 
   const loadMeta = useCallback(async () => {
+    if (cachedMeta && Date.now() - cachedMeta.at < 30_000) return;
     try {
       const [n, u] = await Promise.all([api.listNodes(), api.listUsers()]);
+      cachedMeta = { nodes: n, users: u, at: Date.now() };
       setNodes(n);
       setUsers(u);
     } catch {
-      toast.error('暂时无法获取筛选选项');
+      if (!cachedMeta) toast.error('暂时无法获取筛选选项');
     }
   }, [toast]);
 
@@ -289,33 +305,37 @@ export function TrafficPage() {
     void loadMeta();
   }, [loadMeta]);
 
-  const applyPresetHours = (hours: number) => {
-    setFromTime(preset(-hours * 60));
-    setToTime(preset(1));
+  const selectPreset = (key: Exclude<PresetKey, 'custom'>) => {
+    setActivePreset(key);
+    setFromTime(buildPresetFrom(key));
+    setToTime('');
   };
 
+  const matchedLabel =
+    page && page.matched >= 0 ? `${entries.length}/${page.matched}` : `${entries.length}`;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">节点流量明细日志</h1>
-          <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
-            按节点与用户汇总流量趋势与排行，并合并展示连续使用时段明细
-          </p>
-        </div>
-        <button type="button" onClick={() => void loadLogs()} className="btn-secondary" disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">流量统计</h1>
+        <button
+          type="button"
+          onClick={() => void loadLogs()}
+          className="btn-secondary px-3 py-1.5 text-xs sm:text-sm"
+          disabled={loading || refreshing}
+        >
+          <RefreshCw className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
           刷新
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="card space-y-3 p-4">
-        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
+      {/* Compact Filters */}
+      <div className="card space-y-2.5 p-3 sm:p-3.5">
+        <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label htmlFor="traffic-nodeId" className="mb-1 block text-xs font-medium">筛选节点</label>
+            <label htmlFor="traffic-nodeId" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">筛选节点</label>
             <select
-              className="input-field"
+              className="input-field py-1.5 text-xs sm:text-sm"
               id="traffic-nodeId"
               value={nodeId}
               onChange={(e) => setNodeId(e.target.value)}
@@ -330,9 +350,9 @@ export function TrafficPage() {
           </div>
 
           <div>
-            <label htmlFor="traffic-userId" className="mb-1 block text-xs font-medium">筛选用户</label>
+            <label htmlFor="traffic-userId" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">筛选用户</label>
             <select
-              className="input-field"
+              className="input-field py-1.5 text-xs sm:text-sm"
               id="traffic-userId"
               value={userId}
               onChange={(e) => setUserId(e.target.value)}
@@ -348,83 +368,70 @@ export function TrafficPage() {
           </div>
 
           <div className="max-sm:col-span-full">
-            <label htmlFor="traffic-fromTime" className="mb-1 block text-xs font-medium">开始时间</label>
+            <label htmlFor="traffic-fromTime" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">开始时间</label>
             <input
               type="datetime-local"
-              className="input-field text-xs"
+              className="input-field py-1.5 text-xs"
               id="traffic-fromTime"
               value={formatDateTimeMinute(fromTime).replace(' ', 'T')}
-              onChange={(e) => setFromTime(e.target.value)}
+              onChange={(e) => {
+                setActivePreset('custom');
+                setFromTime(e.target.value);
+              }}
             />
           </div>
 
           <div className="max-sm:col-span-full">
-            <label htmlFor="traffic-toTime" className="mb-1 block text-xs font-medium">结束时间</label>
+            <label htmlFor="traffic-toTime" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">结束时间</label>
             <input
               type="datetime-local"
-              className="input-field text-xs"
+              className="input-field py-1.5 text-xs"
               id="traffic-toTime"
               value={formatDateTimeMinute(toTime).replace(' ', 'T')}
-              onChange={(e) => setToTime(e.target.value)}
+              onChange={(e) => {
+                setActivePreset('custom');
+                setToTime(e.target.value);
+              }}
             />
           </div>
         </div>
 
-        <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-medium text-slate-500 dark:text-slate-400 max-sm:sr-only">
-              快捷范围
-            </span>
-            <button type="button" onClick={() => applyPresetHours(1)} className="btn-secondary px-2 py-1 text-xs sm:px-2.5">
-              近 1 小时
-            </button>
-            <button type="button" onClick={() => applyPresetHours(24)} className="btn-secondary px-2 py-1 text-xs sm:px-2.5">
-              24 小时
-            </button>
-            <button type="button" onClick={() => applyPresetHours(24 * 7)} className="btn-secondary px-2 py-1 text-xs sm:px-2.5">
-              近 7 天
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFromTime('');
-                setToTime('');
-              }}
-              className="btn-secondary px-2 py-1 text-xs sm:px-2.5"
-            >
-              全部
-            </button>
+            {([
+              ['1h', '近 1 小时'],
+              ['24h', '24 小时'],
+              ['7d', '近 7 天'],
+              ['30d', '近 30 天'],
+              ['all', '全部'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => selectPreset(key)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                  activePreset === key
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-300'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            {failed ? <span>日志状态暂不可用</span> : totalStored === null ? (
-              <span className="inline-block h-4 w-48 animate-pulse rounded bg-slate-200 align-middle dark:bg-slate-800" />
-            ) : (
-              <>
-                原始分钟日志已保存{' '}
-                <strong className="font-mono text-slate-800 dark:text-slate-200">{totalStored}</strong> /{' '}
-                <strong className="font-mono text-slate-800 dark:text-slate-200">{maxEntries}</strong> 条（可在{' '}
-                <Link to="/admin/settings" className="text-indigo-600 underline underline-offset-2 dark:text-indigo-400">
-                  系统设置
-                </Link>{' '}
-                中调整上限）
-              </>
+          <div className="flex flex-wrap items-center gap-3 text-slate-500 dark:text-slate-400">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={merge} onChange={(event) => setMerge(event.target.checked)} />
+              <span>合并 5 分钟内连续记录</span>
+            </label>
+            {!failed && totalStored !== null && (
+              <span className="font-mono text-[11px]">
+                {zone || 'UTC'} · 趋势永久保留 · 明细 {totalStored}/{maxEntries}
+              </span>
             )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
-          <div>
-            计费时区 {zone || '读取中'}
-            {page?.earliest && <> · 已保留 {formatDateTimeMinute(page.earliest)} 至 {formatDateTimeMinute(page.latest)}</>}
-          </div>
-          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={merge} onChange={(event) => setMerge(event.target.checked)} />
-            合并同一节点和用户间隔不超过 5 分钟的记录
-          </label>
-        </div>
-        {page && page.total_stored >= page.max_entries && (
-          <p className="text-sm text-amber-800 dark:text-amber-300">已达到保留上限。更早的分钟明细可能已清理，图表仅统计保留范围。</p>
-        )}
       </div>
       {failed ? (
         <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-5">
@@ -432,52 +439,44 @@ export function TrafficPage() {
           <button type="button" className="btn-secondary" onClick={loadLogs}>重新加载</button>
         </div>
       ) : <>
-      {/* Summary KPIs */}
-      <div className="space-y-2">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 sm:gap-4">
-          {loading ? (
-            [0, 1, 2, 3].map((i) => (
-              <div key={i} className="card space-y-2 p-4">
-                <div className="h-3.5 w-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-                <div className="h-7 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
-              </div>
-            ))
-          ) : (
-            <>
-              <div className="card p-4">
-                <span className="text-xs font-medium text-slate-500">普通用户下载</span>
-                <p className="mt-1 font-mono text-xl font-bold text-emerald-600 dark:text-emerald-400">
-                  {formatBytes((summary?.total_rx_bytes ?? 0) - (summary?.admin_bytes ?? 0))}
-                </p>
-              </div>
-              <div className="card p-4">
-                <span className="text-xs font-medium text-slate-500">普通用户上传</span>
-                <p className="mt-1 font-mono text-xl font-bold text-indigo-600 dark:text-indigo-400">
-                  {formatBytes(summary?.total_tx_bytes ?? 0)}
-                </p>
-              </div>
-              <div className="card p-4">
-                <span className="text-xs font-medium text-slate-500">管理员估算 · Snell</span>
-                <p className="mt-1 font-mono text-xl font-bold text-amber-700 dark:text-amber-400">
-                  {formatBytes(summary?.admin_bytes ?? 0)}
-                </p>
-              </div>
-              <div className="card p-4">
-                <span className="text-xs font-medium text-slate-500">
-                  筛选合计 · {entries.length}/{page?.matched} {merge ? '段' : '条'}
-                </span>
-                <p className="mt-1 font-mono text-xl font-bold text-slate-900 dark:text-white">
-                  {formatBytes(summary?.total_bytes ?? 0)}
-                </p>
-              </div>
-            </>
-          )}
-        </div>
-        {!loading && (
-          <p className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-            <Info className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            普通用户取 sing-box 上下行统计，管理员按 Snell 进程读写量估算。节点按网卡计量，含协议开销和其他流量。请以供应商账单核对费用。
-          </p>
+      {/* Compact Summary KPIs */}
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 sm:gap-3">
+        {loading ? (
+          [0, 1, 2, 3].map((i) => (
+            <div key={i} className="card space-y-1.5 px-3.5 py-3">
+              <div className="h-3 w-20 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="h-6 w-28 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+            </div>
+          ))
+        ) : (
+          <>
+            <div className="card px-3.5 py-2.5">
+              <span className="text-xs font-medium text-slate-500">普通用户下载</span>
+              <p className="mt-0.5 font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                {formatBytes((summary?.total_rx_bytes ?? 0) - (summary?.admin_bytes ?? 0))}
+              </p>
+            </div>
+            <div className="card px-3.5 py-2.5">
+              <span className="text-xs font-medium text-slate-500">普通用户上传</span>
+              <p className="mt-0.5 font-mono text-lg font-bold text-indigo-600 dark:text-indigo-400">
+                {formatBytes(summary?.total_tx_bytes ?? 0)}
+              </p>
+            </div>
+            <div className="card px-3.5 py-2.5" title="管理员 Snell 通道按进程总读写量估算">
+              <span className="text-xs font-medium text-slate-500">管理员 · Snell</span>
+              <p className="mt-0.5 font-mono text-lg font-bold text-amber-700 dark:text-amber-400">
+                {formatBytes(summary?.admin_bytes ?? 0)}
+              </p>
+            </div>
+            <div className="card px-3.5 py-2.5">
+              <span className="text-xs font-medium text-slate-500">
+                筛选合计 · {matchedLabel} {merge ? '段' : '条'}
+              </span>
+              <p className="mt-0.5 font-mono text-lg font-bold text-slate-900 dark:text-white">
+                {formatBytes(summary?.total_bytes ?? 0)}
+              </p>
+            </div>
+          </>
         )}
       </div>
 
@@ -721,13 +720,13 @@ export function TrafficPage() {
               <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
                 <thead className="bg-slate-50 text-left text-xs font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
                   <tr>
-                    <th className="px-4 py-3">开始时间</th>
-                    <th className="px-4 py-3">结束时间</th>
-                    <th className="px-4 py-3">节点</th>
-                    <th className="px-4 py-3">用户</th>
-                    <th className="px-4 py-3">下载 (RX)</th>
-                    <th className="px-4 py-3">上传 (TX)</th>
-                    <th className="px-4 py-3">合计</th>
+                    <th className="px-3.5 py-2.5">开始时间</th>
+                    <th className="px-3.5 py-2.5">结束时间</th>
+                    <th className="px-3.5 py-2.5">节点</th>
+                    <th className="px-3.5 py-2.5">用户</th>
+                    <th className="px-3.5 py-2.5">下载 (RX)</th>
+                    <th className="px-3.5 py-2.5">上传 (TX)</th>
+                    <th className="px-3.5 py-2.5">合计</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -741,21 +740,21 @@ export function TrafficPage() {
                         key={`${entry.node_id}-${entry.user_id}-${entry.start_time || entry.log_minute}-${entry.id}`}
                         className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                       >
-                        <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-300">
+                        <td className="px-3.5 py-2 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-300">
                           {startText}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-300">
+                        <td className="px-3.5 py-2 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-300">
                           {endText}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-xs font-medium">
+                        <td className="px-3.5 py-2 whitespace-nowrap text-xs font-medium">
                           <span className="text-slate-900 dark:text-white">{entry.node_name}</span>
                           {entry.region_tag && (
-                            <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                               {entry.region_tag}
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-xs">
+                        <td className="px-3.5 py-2 whitespace-nowrap text-xs">
                           <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-0.5 font-medium text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
                             {isSnellAdmin ? (
                               <span>{entry.username || '管理员 (Snell)'}</span>
@@ -768,7 +767,7 @@ export function TrafficPage() {
                           </span>
                         </td>
                         <td
-                          className="px-4 py-3 whitespace-nowrap font-mono text-xs text-emerald-600 dark:text-emerald-400"
+                          className="px-3.5 py-2 whitespace-nowrap font-mono text-xs text-emerald-600 dark:text-emerald-400"
                           title={isSnellAdmin ? 'Snell 内核仅统计双向总流量，不区分上下行' : undefined}
                         >
                           {isSnellAdmin ? (
@@ -778,7 +777,7 @@ export function TrafficPage() {
                           )}
                         </td>
                         <td
-                          className="px-4 py-3 whitespace-nowrap font-mono text-xs text-indigo-600 dark:text-indigo-400"
+                          className="px-3.5 py-2 whitespace-nowrap font-mono text-xs text-indigo-600 dark:text-indigo-400"
                           title={isSnellAdmin ? 'Snell 内核仅统计双向总流量，不区分上下行' : undefined}
                         >
                           {isSnellAdmin ? (
@@ -787,7 +786,7 @@ export function TrafficPage() {
                             formatBytes(entry.tx_bytes)
                           )}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap font-mono text-xs font-semibold">
+                        <td className="px-3.5 py-2 whitespace-nowrap font-mono text-xs font-semibold">
                           {formatBytes(sum)}
                           {isSnellAdmin && (
                             <span className="ml-1.5 font-sans text-[10px] font-normal text-slate-400">

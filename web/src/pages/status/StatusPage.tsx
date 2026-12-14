@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowDown, ArrowUp, ChevronDown, CircleAlert, LayoutGrid, List, Megaphone,
+  Activity, ArrowDown, ArrowUp, ChevronDown, CircleAlert, LayoutGrid, List, Megaphone,
   Moon, Orbit, RefreshCw, Search, Server, Shield, SlidersHorizontal, Sun, WifiOff,
 } from 'lucide-react';
 import { Modal } from '../../components/Modal';
@@ -41,30 +41,40 @@ function summarize(nodes: PublicNodeView[], now: number) {
 }
 
 function Summary({stats, privateMode}: {stats: ReturnType<typeof summarize>; privateMode: boolean}) {
-  const [expanded, setExpanded] = useState(false);
   return (
     <section className="so-summary" aria-label="全部节点概览">
       <div className="so-summary-row">
-        <div><span><Server/>在线节点</span><b>{stats.online}<small> / {stats.rows.length}</small></b></div>
-        <div><span><ArrowDown/>下行</span><b>{formatSpeed(stats.rx)}</b></div>
-        <div><span><ArrowUp/>上行</span><b>{formatSpeed(stats.tx)}</b></div>
-        {!privateMode &&
-          <button aria-expanded={expanded} aria-controls="so-totals" aria-label="流量汇总" title="流量汇总"
-            onClick={() => setExpanded(v => !v)}>
-            <ChevronDown size={18} className="so-chevron" aria-hidden/>
-          </button>}
-      </div>
-      {!privateMode && (
-        <div id="so-totals" hidden={!expanded}>
-          <dl>
-            <div><dt>当前周期</dt><dd>{formatBytes(stats.used)}</dd></div>
-            <div><dt>累计下行</dt><dd>{formatBytes(stats.totalRx)}</dd></div>
-            <div><dt>累计上行</dt><dd>{formatBytes(stats.totalTx)}</dd></div>
-            <div><dt>累计收发</dt><dd>{formatBytes(stats.totalRx + stats.totalTx)}</dd></div>
-          </dl>
-          <p>周期用量按各节点的计费方式合计，累计收发包括双向原始流量。</p>
+        <div className="so-kpi">
+          <span className="so-kpi-icon so-kpi-nodes" aria-hidden><Server size={16}/></span>
+          <div>
+            <span className="so-kpi-label">在线节点</span>
+            <b>{stats.online}<small> / {stats.rows.length}</small></b>
+          </div>
         </div>
-      )}
+        <div className="so-kpi">
+          <span className="so-kpi-icon so-kpi-rx" aria-hidden><ArrowDown size={16}/></span>
+          <div>
+            <span className="so-kpi-label">实时下行</span>
+            <b>{formatSpeed(stats.rx)}</b>
+          </div>
+        </div>
+        <div className="so-kpi">
+          <span className="so-kpi-icon so-kpi-tx" aria-hidden><ArrowUp size={16}/></span>
+          <div>
+            <span className="so-kpi-label">实时上行</span>
+            <b>{formatSpeed(stats.tx)}</b>
+          </div>
+        </div>
+        {!privateMode && (
+          <div className="so-kpi so-kpi-traffic">
+            <span className="so-kpi-icon so-kpi-vol" aria-hidden><Activity size={16}/></span>
+            <div>
+              <span className="so-kpi-label">当前周期 <em className="so-kpi-sub">· 累计 {formatBytes(stats.totalRx + stats.totalTx)}</em></span>
+              <b>{formatBytes(stats.used)}</b>
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -177,12 +187,14 @@ export function StatusPage() {
                 <input type="search" placeholder="搜索节点或地区" aria-label="搜索节点或地区" value={search}
                   onChange={e => setSearch(e.target.value)}/>
               </label>
-              <button className="so-alerts" aria-pressed={issuesOnly} onClick={() => {
-                setIssuesOnly(v => !v);
-                setState(null);
-              }}>
-                <CircleAlert size={16} aria-hidden/>仅看异常 <b>{stats.issues}</b>
-              </button>
+              {(stats.issues > 0 || issuesOnly) && (
+                <button className="so-alerts" aria-pressed={issuesOnly} onClick={() => {
+                  setIssuesOnly(v => !v);
+                  setState(null);
+                }}>
+                  <CircleAlert size={16} aria-hidden/>仅看异常 <b>{stats.issues}</b>
+                </button>
+              )}
               <button aria-label="筛选节点" title="筛选节点" aria-haspopup="dialog"
                 className={activeFilters ? 'so-selected' : ''} onClick={() => setFilters(true)}>
                 <SlidersHorizontal size={18}/><span>筛选</span>
@@ -206,7 +218,7 @@ export function StatusPage() {
               </div>
             ) : asTable ? (
               <div className="so-panel so-table"><table aria-label="节点详情">
-                <thead><tr><th>节点</th><th>地区</th><th>状态</th><th>下行</th><th>上行</th><th>流量用量</th></tr></thead>
+                <thead><tr><th>节点</th><th>地区</th><th>状态</th><th>下行</th><th>上行</th><th>CPU / 内存</th><th>在线时长</th><th>流量用量</th></tr></thead>
                 {rows}
               </table></div>
             ) : <div className="so-cards">{rows}</div>}

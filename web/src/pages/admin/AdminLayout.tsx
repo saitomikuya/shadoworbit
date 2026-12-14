@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
-  ChevronDown,
   Cpu,
   ExternalLink,
   FileCode2,
@@ -54,32 +53,16 @@ export function AdminLayout() {
     location.pathname === item.to || location.pathname.startsWith(item.to + '/')
   );
 
-  const [secondaryOpen, setSecondaryOpen] = useState<boolean>(() => {
-    if (isSecondaryRoute) return true;
-    try {
-      return sessionStorage.getItem('so_nav_secondary_open') === '1';
-    } catch {
-      return false;
-    }
-  });
-
+  // Preload core daily-operations chunks in idle time so tab switching has zero JS wait.
   useEffect(() => {
-    if (isSecondaryRoute) {
-      setSecondaryOpen(true);
-    }
-  }, [isSecondaryRoute]);
-
-  const toggleSecondaryNav = () => {
-    setSecondaryOpen((prev) => {
-      const next = !prev;
-      try {
-        sessionStorage.setItem('so_nav_secondary_open', next ? '1' : '0');
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
+    const timer = window.setTimeout(() => {
+      void import('./OverviewPage');
+      void import('./NodesPage');
+      void import('./UsersPage');
+      void import('./TrafficPage');
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const currentNavItem =
     ALL_NAV_ITEMS.find((item) =>
@@ -192,52 +175,31 @@ export function AdminLayout() {
           })}
         </div>
 
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
-          <button
-            type="button"
-            onClick={toggleSecondaryNav}
-            aria-expanded={secondaryOpen}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 hover:bg-slate-100/80 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-200 transition cursor-pointer"
-          >
-            <span className="flex items-center gap-1.5">
-              <span>系统与进阶</span>
-              {!secondaryOpen && isSecondaryRoute && (
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-indigo-500" aria-hidden />
-              )}
-            </span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${
-                secondaryOpen ? 'rotate-180' : ''
-              }`}
-              aria-hidden
-            />
-          </button>
-
-          {secondaryOpen && (
-            <div className="mt-1 space-y-1">
-              {SECONDARY_NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    onClick={() => setSidebarOpen(false)}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                        isActive
-                          ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
-                      }`
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </NavLink>
-                );
-              })}
-            </div>
-          )}
+        <div className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            系统与进阶
+          </div>
+          {SECONDARY_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setSidebarOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
         </div>
       </nav>
 
@@ -302,14 +264,6 @@ export function AdminLayout() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <Link
-              to="/"
-              className="btn-secondary hidden md:inline-flex px-2.5 py-1.5 text-xs"
-              title="查看公开状态页"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>状态页</span>
-            </Link>
             <button
               type="button"
               onClick={openPwModal}
@@ -341,7 +295,7 @@ export function AdminLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-3 sm:p-6 lg:p-8">
+        <main className="flex-1 p-3 sm:p-5 lg:p-6">
           <NodeListProvider><Outlet /></NodeListProvider>
         </main>
       </div>

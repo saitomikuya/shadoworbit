@@ -1962,7 +1962,7 @@ func TestTrafficLogsAndDockerImageSettingsAPI(t *testing.T) {
 	if err := json.Unmarshal(rawSet, &setDTO); err != nil {
 		t.Fatal(err)
 	}
-	if setDTO.AgentDockerImage != "saitomikuya/shadoworbit-agent:v1.2.2" || setDTO.GitHubProxy != "" || setDTO.TrafficLogMaxEntries != 10000 {
+	if setDTO.AgentDockerImage != "saitomikuya/shadoworbit-agent:v1.2.3" || setDTO.GitHubProxy != "" || setDTO.TrafficLogMaxEntries != 10000 {
 		t.Fatalf("unexpected default docker/log settings: %+v", setDTO)
 	}
 

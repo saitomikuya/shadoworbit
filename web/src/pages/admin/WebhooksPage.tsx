@@ -266,16 +266,11 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
   const Heading = embedded ? 'h2' : 'h1';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Heading className={`${embedded ? 'text-lg' : 'text-xl'} font-bold text-slate-900 dark:text-white`}>
-            告警通知中心
-          </Heading>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            配置飞书、钉钉、企业微信、Server酱及自定义 JSON Webhook 告警通知与事件订阅
-          </p>
-        </div>
+        <Heading className={`${embedded ? 'text-lg' : 'text-xl'} font-bold text-slate-900 dark:text-white`}>
+          告警通知中心
+        </Heading>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />

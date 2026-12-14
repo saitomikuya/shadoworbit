@@ -3,24 +3,61 @@ import { api, ApiError } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import type { TrafficUsageLogQuery, TrafficUsageLogsResponse } from '../../types/api';
 
+const SNAPSHOT_TTL_MS = 15_000;
+const MAX_CACHED_QUERIES = 8;
+const snapshotCache = new Map<string, { at: number; data: TrafficUsageLogsResponse }>();
+
+function queryKey(q: TrafficUsageLogQuery): string {
+  return JSON.stringify([q.node_id ?? 0, q.user_id ?? -1, q.from ?? '', q.to ?? '', q.merge !== false]);
+}
+
+function readCachedSnapshot(q: TrafficUsageLogQuery): TrafficUsageLogsResponse | undefined {
+  const hit = snapshotCache.get(queryKey(q));
+  if (!hit || Date.now() - hit.at > SNAPSHOT_TTL_MS) return undefined;
+  return hit.data;
+}
+
+function writeCachedSnapshot(q: TrafficUsageLogQuery, data: TrafficUsageLogsResponse) {
+  const k = queryKey(q);
+  snapshotCache.delete(k);
+  snapshotCache.set(k, { at: Date.now(), data });
+  while (snapshotCache.size > MAX_CACHED_QUERIES) {
+    const oldest = snapshotCache.keys().next().value;
+    if (oldest === undefined) break;
+    snapshotCache.delete(oldest);
+  }
+}
+
 export function useTrafficHistory(query: TrafficUsageLogQuery) {
   const toast = useToast();
-  const [page, setPage] = useState<TrafficUsageLogsResponse>();
+  const [page, setPage] = useState<TrafficUsageLogsResponse | undefined>(() => readCachedSnapshot(query));
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const current = useRef<AbortController>();
+
   const request = useCallback(async (cursor?: string) => {
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
-    setLoadingMore(Boolean(cursor));
+    if (cursor) {
+      setLoadingMore(true);
+    } else {
+      setRefreshing(true);
+      const cached = readCachedSnapshot(query);
+      if (cached) {
+        setPage((prev) => prev ?? cached);
+      }
+    }
     setFailed(false);
-    if (!cursor) setPage(undefined);
     try {
       const next = await api.getTrafficLogs({
         ...query, limit: 100, before: cursor, include_summary: !cursor,
       }, controller.signal);
       if (controller.signal.aborted || current.current !== controller) return;
+      if (!cursor) {
+        writeCachedSnapshot(query, next);
+      }
       setPage((previous) => {
         if (!cursor) return next;
         if (!previous || previous.next_before !== cursor) return previous;
@@ -38,12 +75,18 @@ export function useTrafficHistory(query: TrafficUsageLogQuery) {
         void request();
         return;
       }
-      if (!cursor) setFailed(true);
+      if (!cursor) {
+        setPage(undefined);
+        setFailed(true);
+      }
       toast.error(error instanceof ApiError && error.status === 400
         ? '请检查筛选时间，开始时间应早于结束时间'
         : cursor ? '追加失败，可重新加载本页' : '暂时无法读取流量明细，请重试或缩小时间范围');
     } finally {
-      if (current.current === controller) setLoadingMore(false);
+      if (current.current === controller) {
+        setRefreshing(false);
+        setLoadingMore(false);
+      }
     }
   }, [query, toast]);
 
@@ -53,7 +96,11 @@ export function useTrafficHistory(query: TrafficUsageLogQuery) {
   }, [request]);
 
   return {
-    page, failed, loadingMore, loading: !page && !failed,
+    page,
+    failed,
+    refreshing,
+    loadingMore,
+    loading: !page && !failed,
     loadLogs: () => request(),
     handleLoadMore: () => {
       if (page?.has_more && page.next_before && !loadingMore) void request(page.next_before);
@@ -76,6 +123,7 @@ export function billingClock(zone: string) {
     formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
   }
   return (value: string) => {
+    if (!value) return '';
     if (!value.endsWith('Z')) return value.replace('T', ' ');
     return formatter.format(new Date(Date.parse(value) + offset * 60_000));
   };

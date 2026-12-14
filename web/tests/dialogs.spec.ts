@@ -119,9 +119,8 @@ test('深色后台可读，DNS 规则可聚焦，窄屏用户操作保持一行'
 test('高低频分级导航与节点二级操作菜单无障碍交互', async ({admin: page}) => {
   await page.setViewportSize({width:1280,height:860});
   await page.goto('/admin/nodes');
-  const navToggle = page.getByRole('button', {name:/系统与进阶/});
-  await expect(navToggle).toBeVisible();
-  await navToggle.click();
+  await expect(page.getByText('日常运维').first()).toBeVisible();
+  await expect(page.getByText('系统与进阶').first()).toBeVisible();
   await expect(page.getByRole('link', {name:'负载均衡'})).toBeVisible();
   await accessible(page);
 

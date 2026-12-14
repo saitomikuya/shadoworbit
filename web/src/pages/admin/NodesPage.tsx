@@ -1277,8 +1277,7 @@ export function NodesPage() {
             Boolean(node.resource_events && node.resource_events.length > 0) ||
             Boolean(node.meter_interrupted_at) ||
             node.meter_delayed ||
-            node.pending_batches > 1 ||
-            (node.status === 'online' && !node.confirmed_meter);
+            node.pending_batches > 1;
 
           const secondaryActions: ActionMenuItem[] = [
             {
@@ -1485,9 +1484,6 @@ export function NodesPage() {
                             计量补报中 · {node.pending_batches} 批
                           </span>
                         )}
-                        {node.status === 'online' && !node.confirmed_meter && (
-                          <span className="text-amber-800 dark:text-amber-300">未启用入账确认</span>
-                        )}
                       </div>
                     )}
 
@@ -1613,18 +1609,18 @@ export function NodesPage() {
                             </div>
                             <DNSStatus item={node} />
                           </div>
-                        ) : (
+                        ) : (clusterCtx || node.lb_group_id || (node.dns_progress && node.dns_progress.state !== 'idle') || !!node.previous_dns?.length) ? (
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 text-xs text-slate-500 dark:border-slate-700/70 dark:bg-slate-900/70 dark:text-slate-400">
-                            <span>
-                              {clusterCtx
-                                ? `已纳入集群「${clusterCtx.group.name}」统一域名调度（成员优先级可在负载均衡页调整）`
-                                : node.lb_group_id
-                                  ? `已绑定负载均衡分组「${node.lb_group_name || `#${node.lb_group_id}`}」`
-                                  : '直连入口模式 · 未启用独立 DDNS 域名'}
-                            </span>
+                            {(clusterCtx || node.lb_group_id) && (
+                              <span>
+                                {clusterCtx
+                                  ? `集群「${clusterCtx.group.name}」统一域名出口`
+                                  : `已绑定负载均衡分组「${node.lb_group_name || `#${node.lb_group_id}`}」`}
+                              </span>
+                            )}
                             <DNSStatus item={node} />
                           </div>
-                        )}
+                        ) : null}
                       </div>
 
                       {/* Right Column: 3x2 Equal-Height Telemetry Bento Grid */}
@@ -1747,7 +1743,7 @@ export function NodesPage() {
         };
 
         return (
-          <div className="space-y-4">
+          <div className="space-y-2.5">
             {displayEntries.map((entry) => {
               if (entry.type === 'node') {
                 return renderNodeCard(entry.node);

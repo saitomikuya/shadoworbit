@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, CircleAlert, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import type { NodeDTO } from '../../types/api';
-import { formatBytes, formatDateTimeMinute } from '../../utils/format';
+import { formatBytes, formatDateTimeMinute, formatSpeed } from '../../utils/format';
 import { healthLabels, nodeHealth, isIssue } from '../../utils/health';
 import { AutoRefreshControl } from '../../components/AutoRefreshControl';
 import { Modal } from '../../components/Modal';
@@ -90,17 +90,20 @@ export function NodeToolbar({list, onAdd, ...refresh}: {
   const [open, setOpen] = useState(false);
   const {view: {status, search, region}, filteredNodes, counts, canReorder, patch, clear} = list;
   const issues = status === 'issues';
+  const issueCount = counts.get('issues') || 0;
   const selected = region !== null || (!issues && status !== 'all');
   return (
     <>
       <div className="admin-sticky-header node-toolbar space-y-2">
         <div className="flex items-center gap-1.5 sm:gap-3">
           <h1 className="mr-auto text-base font-bold sm:text-xl">节点管理</h1>
-          <button type="button" className={'btn-secondary px-2 text-xs ' + (issues ? 'border-indigo-600 bg-indigo-50 dark:border-indigo-300' : '')}
-            onClick={() => patch({status: issues ? 'all' : 'issues'})} aria-pressed={issues}>
-            <CircleAlert size={15} className="hidden text-rose-700 sm:block dark:text-rose-300"/>
-            异常 {counts.get('issues') || 0}
-          </button>
+          {(issueCount > 0 || issues) && (
+            <button type="button" className={'btn-secondary px-2 text-xs ' + (issues ? 'border-indigo-600 bg-indigo-50 dark:border-indigo-300' : '')}
+              onClick={() => patch({status: issues ? 'all' : 'issues'})} aria-pressed={issues}>
+              <CircleAlert size={15} className="hidden text-rose-700 sm:block dark:text-rose-300"/>
+              异常 {issueCount}
+            </button>
+          )}
           <AutoRefreshControl {...refresh} compact paused={open || refresh.paused}/>
           <button type="button" aria-label="添加节点" className="btn-primary px-2.5 text-xs sm:text-sm" onClick={onAdd}>
             <Plus size={16} aria-hidden/><span>添加<span className="hidden sm:inline">节点</span></span>
@@ -158,20 +161,35 @@ export function NodeSummary({node: n, expanded, toggle}: {node: NodeDTO; expande
   const applied = synced(n);
   const progress = applied ? '已应用' : n.failed_config_revision === n.config_revision && n.config_revision > 0 ? '应用失败' :
     n.sent_config_revision === n.config_revision && n.config_revision > 0 ? '已发送' : '待同步';
+  const isOnline = n.status === 'online';
   return (
     <button type="button" className="node-summary" aria-expanded={expanded} aria-controls={'details-' + n.id} onClick={toggle}>
       <span className="node-caption">
         <strong>{n.name}</strong>
         {!!n.meter_interrupted_at && <span className="text-xs text-amber-800 dark:text-amber-300">核对用量</span>}
-        {n.region_tag && <span className="text-xs">{n.region_tag}</span>}
+        {n.region_tag && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">{n.region_tag}</span>}
       </span>
       <NodeHealthBadge node={n}/>
-      <span className={applied ? '' : 'font-medium text-amber-800 dark:text-amber-300'}>
-        {progress} {n.reported_config_revision || 0}/{n.config_revision}
-      </span>
+      {applied && isOnline ? (
+        <span className="font-mono text-xs" title={`配置已同步 (${n.reported_config_revision}/${n.config_revision})`}>
+          <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(n.rx_bps)}</span>
+          <span className="mx-1 text-slate-400">·</span>
+          <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(n.tx_bps)}</span>
+        </span>
+      ) : (
+        <span className={applied ? 'text-xs' : 'text-xs font-medium text-amber-800 dark:text-amber-300'}>
+          {progress} {n.reported_config_revision || 0}/{n.config_revision}
+        </span>
+      )}
       <span title={modes[n.traffic_count_mode]}>周期 {usage(n)}{n.traffic_limit_bytes > 0 ?
         ' / ' + formatBytes(n.traffic_limit_bytes) : n.traffic_threshold_bytes > 0 ? ' · 仅阈值' : ' · 不限'}</span>
-      <span className="node-last">{n.last_seen_at ? '最近连接 ' + formatDateTimeMinute(n.last_seen_at) : '等待首次上报'}</span>
+      <span className="node-last text-xs text-slate-500 dark:text-slate-400">
+        {isOnline && n.uptime_seconds > 0
+          ? `CPU ${n.cpu_percent.toFixed(0)}%${n.mem_total_bytes > 0 ? ` · 内存 ${Math.round((n.mem_used_bytes / n.mem_total_bytes) * 100)}%` : ''}`
+          : n.last_seen_at
+            ? formatDateTimeMinute(n.last_seen_at)
+            : '等待首次上报'}
+      </span>
       <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} aria-hidden/>
     </button>
   );

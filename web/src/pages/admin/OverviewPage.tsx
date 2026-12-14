@@ -61,16 +61,14 @@ export function OverviewPage() {
   const rxTotal = nodes.reduce((s, n) => s + (n.rx_bps || 0), 0);
   const txTotal = nodes.reduce((s, n) => s + (n.tx_bps || 0), 0);
   const enabledHooks = overview?.webhooks?.enabled ?? '—';
+  const hasSchedulerIssue = Boolean(
+    health && (health.failed || health.lag_ms > 5000 || (overview?.pending_batches ?? 0) > 1)
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">系统概览</h1>
-          <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
-            实时查看集群节点、用户流量与告警通知运行状态
-          </p>
-        </div>
+        <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">系统概览</h1>
         <AutoRefreshControl
           onRefresh={load}
           loading={loading}
@@ -85,40 +83,39 @@ export function OverviewPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <div className="card p-3.5 sm:p-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 xl:grid-cols-4">
+        <div className="card p-3 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">节点在线数</span>
             <Server className="h-4 w-4 shrink-0 text-indigo-500" />
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-            {onlineCount} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {nodes.length} 在线</span>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 dark:text-white">
+            {onlineCount} <span className="text-xs font-normal text-slate-500">/ {nodes.length} 在线</span>
           </p>
-          <p className="mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {pausedCount} 暂停 · {offlineCount} 离线
           </p>
         </div>
 
-        <div className="card p-3.5 sm:p-5">
+        <div className="card p-3 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">用户数</span>
             <Users className="h-4 w-4 shrink-0 text-emerald-500" />
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-            {activeUsers} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {overview?.users?.total ?? '—'} 可用</span>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 dark:text-white">
+            {activeUsers} <span className="text-xs font-normal text-slate-500">/ {overview?.users?.total ?? '—'} 可用</span>
           </p>
-          <p className="mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-            累计已用：{' '}
-            {overview?.users ? formatBytes(overview.users.used_bytes) : '暂未获取'}
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            累计已用：{overview?.users ? formatBytes(overview.users.used_bytes) : '暂未获取'}
           </p>
         </div>
 
-        <div className="card p-3.5 sm:p-5">
+        <div className="card p-3 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">实时总带宽</span>
             <Activity className="h-4 w-4 shrink-0 text-sky-500" />
           </div>
-          <div className="mt-2 space-y-0.5 font-mono text-xs sm:text-sm font-semibold">
+          <div className="mt-1.5 space-y-0.5 font-mono text-xs sm:text-sm font-semibold">
             <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <ArrowDown className="h-3.5 w-3.5 shrink-0" /> {formatSpeed(rxTotal)}
             </div>
@@ -128,41 +125,38 @@ export function OverviewPage() {
           </div>
         </div>
 
-        <div className="card p-3.5 sm:p-5">
+        <div className="card p-3 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">告警通知通道</span>
             <Bell className="h-4 w-4 shrink-0 text-amber-500" />
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-            {enabledHooks} <span className="text-xs sm:text-sm font-normal text-slate-500">/ {overview?.webhooks?.total ?? '—'} 启用</span>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 dark:text-white">
+            {enabledHooks} <span className="text-xs font-normal text-slate-500">/ {overview?.webhooks?.total ?? '—'} 启用</span>
           </p>
           <Link
             to="/admin/settings?tab=webhooks"
-            className="mt-1 inline-flex items-center gap-1 text-[11px] sm:text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
           >
             管理告警通道 <ArrowRight className="h-3 w-3" />
           </Link>
         </div>
       </div>
 
-      {health && (
-        <details className="card px-4 text-sm text-slate-700 dark:text-slate-200">
-          <summary className="cursor-pointer py-3 font-medium">
-            运行诊断
+      {hasSchedulerIssue && health && (
+        <details open className="card border-amber-200 px-4 text-sm text-slate-700 dark:border-amber-900/60 dark:text-slate-200">
+          <summary className="cursor-pointer py-2.5 font-medium text-amber-800 dark:text-amber-300">
+            运行诊断提醒
             <span className="ml-2 text-xs">
               {health.failed ? '上轮巡检有错误' : health.lag_ms > 5000 ? '巡检延迟' :
-                health.sweeps ? `巡检 ${(health.last_us / 1000).toFixed(1)} ms` : '首次巡检中'}
+                `巡检 ${(health.last_us / 1000).toFixed(1)} ms`}
               {' · '}待确认 {overview?.pending_batches ?? '—'} 批
             </span>
           </summary>
-          <div className="grid gap-2 border-t border-slate-200 py-3 text-xs leading-5 tabular-nums sm:grid-cols-2 dark:border-slate-700">
-            <div>调度 · {health.sweeps} 轮，当前滞后 {(health.lag_ms / 1000).toFixed(1)} 秒</div>
+          <div className="grid gap-1.5 border-t border-slate-200 py-2.5 text-xs leading-5 tabular-nums sm:grid-cols-2 dark:border-slate-700">
+            <div>调度 · {health.sweeps} 轮，滞后 {(health.lag_ms / 1000).toFixed(1)} 秒</div>
             <div>配置 · 已发送 {health.config_sent} 次，合并 {health.config_merged} 次</div>
-            <div>DNS · 待处理 {health.dns_pending} 项，合并 {health.dns_merged} 次，队满 {health.dns_overflow} 次</div>
-            <div>数据库 · 写连接累计等待 {overview?.database?.writer_wait_ms ?? '—'} ms，事务 {overview?.database?.transactions ?? '—'} 次</div>
-            <p className="text-slate-600 sm:col-span-2 dark:text-slate-400">
-              累计数自面板启动起计算。待确认批数来自节点最近一次上报，离线节点可能还有未上报的流量。
-            </p>
+            <div>DNS · 待处理 {health.dns_pending} 项，队满 {health.dns_overflow} 次</div>
+            <div>数据库 · 写等待 {overview?.database?.writer_wait_ms ?? '—'} ms，事务 {overview?.database?.transactions ?? '—'} 次</div>
           </div>
         </details>
       )}
@@ -249,12 +243,12 @@ export function OverviewPage() {
           <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
             <thead className="bg-slate-50 text-left text-xs font-semibold whitespace-nowrap text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
               <tr>
-                <th className="px-4 py-3">节点名称</th>
-                <th className="px-4 py-3">地区 / 架构</th>
-                <th className="px-4 py-3">状态</th>
-                <th className="px-4 py-3">代理核心</th>
-                <th className="px-4 py-3">周期入站 / 出站</th>
-                <th className="px-4 py-3">配置同步</th>
+                <th className="px-4 py-2.5">节点</th>
+                <th className="px-4 py-2.5">状态</th>
+                <th className="px-4 py-2.5">实时速率</th>
+                <th className="px-4 py-2.5">代理核心</th>
+                <th className="px-4 py-2.5">周期入站 / 出站</th>
+                <th className="px-4 py-2.5">配置同步</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -267,44 +261,51 @@ export function OverviewPage() {
               ) : (
                 nodes.map((n) => {
                   const isSynced = n.config_revision > 0 && n.reported_config_revision === n.config_revision;
+                  const online = n.status === 'online';
                   return (
-                    <tr key={n.id}>
-                      <td className="px-4 py-3 font-medium whitespace-nowrap">
+                    <tr key={n.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                      <td className="px-4 py-2 font-medium whitespace-nowrap">
                         {n.name}
                         {n.region_tag && (
-                          <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             {n.region_tag}
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-500 dark:text-slate-400">
-                        <div>
-                          {n.region_tag || '未分区'} {n.agent_arch ? `(${n.agent_arch})` : ''}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-2">
                         <NodeHealthBadge node={n} />
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-2 font-mono text-xs whitespace-nowrap">
+                        {online ? (
+                          <>
+                            <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(n.rx_bps)}</span>
+                            <span className="mx-1 text-slate-400">/</span>
+                            <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(n.tx_bps)}</span>
+                          </>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2">
                         <div className="flex flex-wrap gap-1.5">
                           {n.enabled && n.snell_enabled && <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />}
                           {n.enabled && n.ss_enabled && <HealthPill label="sing-box" healthy={n.core_b_healthy} />}
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs">
+                      <td className="px-4 py-2 font-mono text-xs whitespace-nowrap">
                         ↓ {formatBytes(n.cycle_rx_bytes)} / ↑ {formatBytes(n.cycle_tx_bytes)}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="px-4 py-2 text-xs">
                         {isSynced ? (
-                          <span className="inline-flex whitespace-nowrap items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                          <span className="inline-flex whitespace-nowrap items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
                             已同步
                           </span>
                         ) : (
                           <Link
                             to={`/admin/nodes?syncNodeId=${n.id}`}
-                            className="inline-flex whitespace-nowrap items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:hover:bg-amber-900/70"
+                            className="inline-flex whitespace-nowrap items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:hover:bg-amber-900/70"
                           >
-                            待同步 · 去同步 →
+                            去同步 →
                           </Link>
                         )}
                       </td>

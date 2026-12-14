@@ -427,7 +427,6 @@ export function SettingsPage() {
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               公开状态页配置
             </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300">站点标题、公告、节点名称和地区标签对访客公开，请勿填写地址、密码或私人备注。更换令牌并保存后，原管理员订阅地址会失效。</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="settings-site_title" className="mb-1 block text-xs font-medium">站点标题</label>
@@ -545,8 +544,8 @@ export function SettingsPage() {
                   </label>
                 ))}
               </div>
-              <p id="resource-help" className="text-xs text-slate-600 dark:text-slate-300">
-                阈值 0 表示关闭。在线样本连续达标 10–86400 秒后触发。使用率降至阈值以下 5 个百分点（最低 0%）并保持 30 秒或更短的设定时长后通知恢复。请在通知通道订阅高负载事件。
+              <p id="resource-help" className="text-xs text-slate-500 dark:text-slate-400">
+                阈值 0 表示关闭；连续超阈值达设定秒数触发告警，回落 5% 后自动恢复。
               </p>
             </fieldset>
 
@@ -630,11 +629,11 @@ export function SettingsPage() {
                   className="input-field font-mono text-xs"
                   value={form.agent_docker_image}
                   onChange={(e) => setForm({ ...form, agent_docker_image: e.target.value })}
-                  placeholder="saitomikuya/shadoworbit-agent:v1.2.2"
+                  placeholder="saitomikuya/shadoworbit-agent:v1.2.3"
                   required
                 />
                 <p id="settings-agent_docker_image-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.2</code>。
+                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.3</code>。
                 </p>
               </div>
               <div>

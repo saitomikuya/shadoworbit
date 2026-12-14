@@ -656,6 +656,16 @@ WHERE log_minute < ? OR (log_minute = ? AND id < ?)`,
 	if err != nil {
 		return 0, err
 	}
+	if affected > 0 {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO traffic_log_meta(id, pruned_cutoff) VALUES (1, ?)
+ON CONFLICT(id) DO UPDATE SET
+    pruned_cutoff = CASE WHEN excluded.pruned_cutoff > traffic_log_meta.pruned_cutoff THEN excluded.pruned_cutoff ELSE traffic_log_meta.pruned_cutoff END`,
+			cutoffMinute,
+		); err != nil {
+			return 0, mapSQLiteErr(err)
+		}
+	}
 	return affected, nil
 }
 

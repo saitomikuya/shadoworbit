@@ -15,41 +15,39 @@ import (
 // Bound it to one recent query. Rebuild on late traffic or metadata changes,
 // and periodically advance the boundary even during sustained writes.
 type historySegment struct {
-	key          historyFilter
-	cut          string
-	created      time.Time
-	summaryOnly  bool
-	entries      []historyEntry
-	lastRead     int64
-	buckets      map[string]*TrafficUsageChartBucket
-	nodes, users map[int64]*TrafficUsageBreakdownItem
+	key         historyFilter
+	cut         string
+	created     time.Time
+	summaryOnly bool
+	entries     []historyEntry
+	lastRead    int64
 }
 
 func (v *historyView) checkpoint(h *historyCache, now time.Time) *historySegment {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	p := h.past
-	if p == nil || v.version != h.revision.Load() || now.Sub(p.created) > historyLifetime || now.Before(p.created) {
+	if v.version != h.revision.Load() {
 		return nil
 	}
-	key := p.key
-	if v.summaryOnly {
-		key.gap = 0
-	} else if p.summaryOnly {
-		return nil
+	for _, p := range h.pasts {
+		if p == nil || now.Sub(p.created) > historyLifetime || now.Before(p.created) {
+			continue
+		}
+		if !p.summaryOnly && p.key == v.key {
+			return p
+		}
 	}
-	if key != v.key {
-		return nil
-	}
-	return p
+	return nil
 }
 
 func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCache, now time.Time) (*historySegment, error) {
-	granularity, layout := "day", time.DateOnly
-	if start, ok := parseTrafficLogTime(v.key.from); ok {
-		if end, ok := parseTrafficLogTime(v.key.to); ok && end.Sub(start) <= 48*time.Hour {
-			granularity, layout = "hour", "2006-01-02T15"
-		}
+	summary, err := v.queryRollupSummaryTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	v.page.Summary = summary
+	if v.summaryOnly {
+		return nil, nil
 	}
 
 	var past *historySegment
@@ -59,56 +57,268 @@ func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCa
 		past = v.checkpoint(h, now)
 		if past == nil {
 			cut := now.UTC().Truncate(time.Minute).Add(-time.Minute).Format(time.RFC3339)
-			var err error
-			past, err = v.scanSegment(ctx, tx, h, layout, "", cut, 0)
+			past, err = v.scanSegment(ctx, tx, h, "", cut, 0)
 			if err != nil {
 				return nil, err
 			}
-			past.cut, past.key, past.created, past.summaryOnly = cut, v.key, now, v.summaryOnly
+			past.cut, past.key, past.created = cut, v.key, now
 		}
 	}
 	from := ""
 	if past != nil {
 		from = past.cut
 	}
-	recent, err := v.scanSegment(ctx, tx, h, layout, from, v.before, 0)
+	recent, err := v.scanSegment(ctx, tx, h, from, v.before, 0)
 	if err != nil {
 		return nil, err
 	}
 	if past != nil {
-		// Maps in the checkpoint are shared by later requests. Merge into
-		// this request's private aggregates, never into the checkpoint.
-		for key, b := range past.buckets {
-			if item := recent.buckets[key]; item != nil {
-				item.RxBytes += b.RxBytes
-				item.TxBytes += b.TxBytes
-				item.AdminBytes += b.AdminBytes
-				item.TotalBytes += b.TotalBytes
-			} else {
-				recent.buckets[key] = b
-			}
-		}
-		combineBreakdowns(recent.nodes, past.nodes)
-		combineBreakdowns(recent.users, past.users)
-		if !v.summaryOnly {
-			v.joinSessions(recent, past)
-		}
+		v.joinSessions(recent, past)
 	}
 	v.recent = recent.entries
-	v.page.Summary = recent.summary(granularity)
 	return past, nil
 }
 
-func combineBreakdowns(dst, src map[int64]*TrafficUsageBreakdownItem) {
-	for id, b := range src {
-		if item := dst[id]; item != nil {
-			item.RxBytes += b.RxBytes
-			item.TxBytes += b.TxBytes
-			item.TotalBytes += b.TotalBytes
+func (v *historyView) queryRollupSummaryTx(ctx context.Context, tx *sql.Tx) (*TrafficUsageSummary, error) {
+	granularity, layout := "day", time.DateOnly
+	start, hasStart := parseTrafficLogTime(v.key.from)
+	end, hasEnd := parseTrafficLogTime(v.key.to)
+	spanEnd := end
+	if !hasEnd {
+		spanEnd = time.Now()
+	}
+	if hasStart && spanEnd.After(start) && spanEnd.Sub(start) <= 48*time.Hour {
+		granularity, layout = "hour", "2006-01-02T15"
+	}
+
+	effectiveBefore := ""
+	var beforeTime time.Time
+	hasBefore := false
+	if v.before != "" && !strings.HasPrefix(v.before, "v1.") {
+		effectiveBefore = v.before
+		beforeTime, hasBefore = parseTrafficLogTime(effectiveBefore)
+	}
+
+	bucketMap := make(map[string]*TrafficUsageChartBucket)
+	nodeAgg := make(map[int64]*TrafficUsageBreakdownItem)
+	userAgg := make(map[int64]*TrafficUsageBreakdownItem)
+	var lastStamp, curBucket string
+
+	accumulate := func(stamp string, nodeID, userID, rxBytes, txBytes int64) error {
+		nMeta, nok := v.nodes[nodeID]
+		uname, uok := v.users[userID]
+		if !nok || !uok || (rxBytes == 0 && txBytes == 0) {
+			return nil
+		}
+		if stamp != lastStamp || curBucket == "" {
+			at, valid := parseTrafficLogTime(stamp)
+			if !valid {
+				return fmt.Errorf("invalid rollup timestamp %q", stamp)
+			}
+			lastStamp = stamp
+			curBucket = at.In(time.Local).Format(layout)
+		}
+		total := rxBytes + txBytes
+		bItem, ok := bucketMap[curBucket]
+		if !ok {
+			bItem = &TrafficUsageChartBucket{Bucket: curBucket}
+			bucketMap[curBucket] = bItem
+		}
+		bItem.RxBytes += rxBytes
+		bItem.TxBytes += txBytes
+		bItem.TotalBytes += total
+		if userID == 0 {
+			bItem.AdminBytes += total
+		}
+
+		nItem, ok := nodeAgg[nodeID]
+		if !ok {
+			nItem = &TrafficUsageBreakdownItem{ID: nodeID, Name: nMeta.name, RegionTag: nMeta.regionTag}
+			nodeAgg[nodeID] = nItem
+		}
+		nItem.RxBytes += rxBytes
+		nItem.TxBytes += txBytes
+		nItem.TotalBytes += total
+
+		uItem, ok := userAgg[userID]
+		if !ok {
+			uItem = &TrafficUsageBreakdownItem{ID: userID, Name: uname}
+			userAgg[userID] = uItem
+		}
+		uItem.RxBytes += rxBytes
+		uItem.TxBytes += txBytes
+		uItem.TotalBytes += total
+		return nil
+	}
+
+	scanMinuteWindow := func(minGe, minLe, minLt string) error {
+		var clauses []string
+		var args []any
+		if v.key.node > 0 {
+			clauses = append(clauses, "l.node_id = ?")
+			args = append(args, v.key.node)
+		}
+		if v.key.user >= 0 {
+			clauses = append(clauses, "l.user_id = ?")
+			args = append(args, v.key.user)
+		}
+		if minGe != "" {
+			clauses = append(clauses, "l.log_minute >= ?")
+			args = append(args, minGe)
+		}
+		if minLe != "" {
+			clauses = append(clauses, "l.log_minute <= ?")
+			args = append(args, minLe)
+		}
+		if minLt != "" {
+			clauses = append(clauses, "l.log_minute < ?")
+			args = append(args, minLt)
+		}
+		q := `SELECT l.log_minute, l.node_id, l.user_id, l.rx_bytes, l.tx_bytes FROM traffic_usage_logs l`
+		if len(clauses) > 0 {
+			q += " WHERE " + strings.Join(clauses, " AND ")
+		}
+		rows, err := tx.QueryContext(ctx, q, args...)
+		if err != nil {
+			return mapSQLiteErr(err)
+		}
+		defer rows.Close()
+		var stamp string
+		var nid, uid, rx, txBytes int64
+		for rows.Next() {
+			if err := rows.Scan(&stamp, &nid, &uid, &rx, &txBytes); err != nil {
+				return mapSQLiteErr(err)
+			}
+			if err := accumulate(stamp, nid, uid, rx, txBytes); err != nil {
+				return err
+			}
+		}
+		return mapSQLiteErr(rows.Err())
+	}
+
+	hourUnpruned := func(h time.Time) bool {
+		if v.prunedCutoff == "" {
+			return true
+		}
+		return h.Format(time.RFC3339) > v.prunedCutoff
+	}
+
+	fullStartHour := ""
+	var partialStartHour time.Time
+	hasPartialStart := false
+	if hasStart {
+		h0 := start.Truncate(time.Hour)
+		if start.Equal(h0) {
+			fullStartHour = h0.Format(time.RFC3339)
+		} else if hourUnpruned(h0) {
+			hasPartialStart = true
+			partialStartHour = h0
+			fullStartHour = h0.Add(time.Hour).Format(time.RFC3339)
 		} else {
-			dst[id] = b
+			fullStartHour = h0.Format(time.RFC3339)
+		}
+	} else if v.key.from != "" {
+		fullStartHour = v.key.from
+	}
+
+	fullEndHourExclusive := ""
+	var partialEndHour time.Time
+	hasPartialEnd := false
+	if hasEnd || hasBefore {
+		// Find tightest upper instant and whether it is inclusive or exclusive.
+		upper := end
+		inclusive := true
+		if !hasEnd || (hasBefore && beforeTime.Before(end)) {
+			upper = beforeTime
+			inclusive = false
+		} else if hasBefore && beforeTime.Equal(end) {
+			inclusive = false
+		}
+
+		hEnd := upper.Truncate(time.Hour)
+		isExactHourExclusive := !inclusive && upper.Equal(hEnd)
+		isFullHourInclusive := inclusive && upper.Sub(hEnd) >= 59*time.Minute+59*time.Second
+		if isExactHourExclusive {
+			fullEndHourExclusive = hEnd.Format(time.RFC3339)
+		} else if isFullHourInclusive {
+			fullEndHourExclusive = hEnd.Add(time.Hour).Format(time.RFC3339)
+		} else if hasPartialStart && hEnd.Equal(partialStartHour) {
+			// Single sub-hour query: partialStartHour already covers [from, upper].
+			fullEndHourExclusive = hEnd.Format(time.RFC3339)
+		} else if hourUnpruned(hEnd) {
+			hasPartialEnd = true
+			partialEndHour = hEnd
+			fullEndHourExclusive = hEnd.Format(time.RFC3339)
+		} else {
+			fullEndHourExclusive = hEnd.Add(time.Hour).Format(time.RFC3339)
 		}
 	}
+
+	if hasPartialStart {
+		nextH := partialStartHour.Add(time.Hour).Format(time.RFC3339)
+		minLt := nextH
+		if effectiveBefore != "" && effectiveBefore < minLt {
+			minLt = effectiveBefore
+		}
+		if err := scanMinuteWindow(v.key.from, v.key.to, minLt); err != nil {
+			return nil, err
+		}
+	}
+
+	if fullEndHourExclusive == "" || fullStartHour == "" || fullStartHour < fullEndHourExclusive {
+		var rClauses []string
+		var rArgs []any
+		if v.key.node > 0 {
+			rClauses = append(rClauses, "r.node_id = ?")
+			rArgs = append(rArgs, v.key.node)
+		}
+		if v.key.user >= 0 {
+			rClauses = append(rClauses, "r.user_id = ?")
+			rArgs = append(rArgs, v.key.user)
+		}
+		if fullStartHour != "" {
+			rClauses = append(rClauses, "r.log_hour >= ?")
+			rArgs = append(rArgs, fullStartHour)
+		}
+		if fullEndHourExclusive != "" {
+			rClauses = append(rClauses, "r.log_hour < ?")
+			rArgs = append(rArgs, fullEndHourExclusive)
+		}
+		rq := `SELECT r.log_hour, r.node_id, r.user_id, r.rx_bytes, r.tx_bytes FROM traffic_hourly_rollups r`
+		if len(rClauses) > 0 {
+			rq += " WHERE " + strings.Join(rClauses, " AND ")
+		}
+		rows, err := tx.QueryContext(ctx, rq, rArgs...)
+		if err != nil {
+			return nil, mapSQLiteErr(err)
+		}
+		defer rows.Close()
+		var stamp string
+		var nid, uid, rx, txBytes int64
+		for rows.Next() {
+			if err := rows.Scan(&stamp, &nid, &uid, &rx, &txBytes); err != nil {
+				return nil, mapSQLiteErr(err)
+			}
+			if err := accumulate(stamp, nid, uid, rx, txBytes); err != nil {
+				return nil, err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, mapSQLiteErr(err)
+		}
+	}
+
+	if hasPartialEnd {
+		minGe := partialEndHour.Format(time.RFC3339)
+		if v.key.from > minGe {
+			minGe = v.key.from
+		}
+		if err := scanMinuteWindow(minGe, v.key.to, effectiveBefore); err != nil {
+			return nil, err
+		}
+	}
+
+	return buildSummaryFromMaps(granularity, bucketMap, nodeAgg, userAgg), nil
 }
 
 // Rows on either side have already been grouped by user and node. Only the
@@ -184,7 +394,7 @@ func orderSessions(entries []historyEntry) {
 	}
 }
 
-func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCache, layout, from, before string, limit int) (*historySegment, error) {
+func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCache, from, before string, limit int) (*historySegment, error) {
 	from = max(from, v.key.from)
 	var (
 		clauses []string
@@ -211,26 +421,13 @@ func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCac
 		args = append(args, before)
 	}
 
-	var query string
-	if v.summaryOnly {
-		// Allows SQLite to satisfy summary-only cold scans entirely from
-		// COVERING INDEX idx_traffic_usage_logs_minute_cover without table lookups.
-		query = `
-SELECT l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes
-FROM traffic_usage_logs l`
-		if len(clauses) > 0 {
-			query += " WHERE " + strings.Join(clauses, " AND ")
-		}
-		query += " ORDER BY l.log_minute DESC"
-	} else {
-		query = `
+	query := `
 SELECT l.id, l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes, l.updated_at
 FROM traffic_usage_logs l`
-		if len(clauses) > 0 {
-			query += " WHERE " + strings.Join(clauses, " AND ")
-		}
-		query += " ORDER BY l.log_minute DESC, l.id DESC"
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
+	query += " ORDER BY l.log_minute DESC, l.id DESC"
 	if limit > 0 {
 		query += " LIMIT ?"
 		args = append(args, limit)
@@ -242,11 +439,8 @@ FROM traffic_usage_logs l`
 		return nil, mapSQLiteErr(err)
 	}
 	defer rows.Close()
-	bucketMap := make(map[string]*TrafficUsageChartBucket)
-	nodeAgg := make(map[int64]*TrafficUsageBreakdownItem)
-	userAgg := make(map[int64]*TrafficUsageBreakdownItem)
 	active := make(map[mergeGroupKey]int)
-	var lastMinute, bucket string
+	var lastMinute string
 	var at time.Time
 	var row historyEntry
 	var minute string
@@ -255,18 +449,12 @@ FROM traffic_usage_logs l`
 	defer func() { h.scanned.Add(scanned) }()
 	for rows.Next() {
 		scanned++
-		if v.summaryOnly {
-			if err := rows.Scan(&row.node, &row.user, &minute, &row.rx, &row.tx); err != nil {
-				return nil, mapSQLiteErr(err)
-			}
-		} else {
-			if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx, &updatedRaw); err != nil {
-				return nil, mapSQLiteErr(err)
-			}
+		if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx, &updatedRaw); err != nil {
+			return nil, mapSQLiteErr(err)
 		}
-		nodeID, userID, rxBytes, txBytes := row.node, row.user, row.rx, row.tx
-		nMeta, nok := v.nodes[nodeID]
-		uname, uok := v.users[userID]
+		nodeID, userID := row.node, row.user
+		_, nok := v.nodes[nodeID]
+		_, uok := v.users[userID]
 		if !nok || !uok {
 			continue
 		}
@@ -277,13 +465,12 @@ FROM traffic_usage_logs l`
 				return nil, fmt.Errorf("invalid history timestamp, record %d", row.id)
 			}
 			lastMinute = minute
-			bucket = at.In(time.Local).Format(layout)
 		}
 		row.first = at.Unix()
 		row.last = row.first
 		part.lastRead = row.last
-		appendRow := !v.summaryOnly
-		if appendRow && v.key.gap > 0 {
+		appendRow := true
+		if v.key.gap > 0 {
 			k := mergeGroupKey{nodeID, userID}
 			if i, ok := active[k]; ok {
 				session := &part.entries[i]
@@ -302,44 +489,6 @@ FROM traffic_usage_logs l`
 			row.updated = string(updatedRaw)
 			part.entries = append(part.entries, row)
 		}
-		total := rxBytes + txBytes
-
-		bItem, bOk := bucketMap[bucket]
-		if !bOk {
-			bItem = &TrafficUsageChartBucket{Bucket: bucket}
-			bucketMap[bucket] = bItem
-		}
-		bItem.RxBytes += rxBytes
-		bItem.TxBytes += txBytes
-		bItem.TotalBytes += total
-		if userID == 0 {
-			bItem.AdminBytes += total
-		}
-
-		nItem, nAggOk := nodeAgg[nodeID]
-		if !nAggOk {
-			nItem = &TrafficUsageBreakdownItem{
-				ID:        nodeID,
-				Name:      nMeta.name,
-				RegionTag: nMeta.regionTag,
-			}
-			nodeAgg[nodeID] = nItem
-		}
-		nItem.RxBytes += rxBytes
-		nItem.TxBytes += txBytes
-		nItem.TotalBytes += total
-
-		uItem, uAggOk := userAgg[userID]
-		if !uAggOk {
-			uItem = &TrafficUsageBreakdownItem{
-				ID:   userID,
-				Name: uname,
-			}
-			userAgg[userID] = uItem
-		}
-		uItem.RxBytes += rxBytes
-		uItem.TxBytes += txBytes
-		uItem.TotalBytes += total
 	}
 	if err := rows.Err(); err != nil {
 		return nil, mapSQLiteErr(err)
@@ -347,13 +496,22 @@ FROM traffic_usage_logs l`
 	if v.key.gap > 0 {
 		orderSessions(part.entries)
 	}
-	part.buckets, part.nodes, part.users = bucketMap, nodeAgg, userAgg
 	return part, nil
 }
 
-func (p *historySegment) summary(granularity string) *TrafficUsageSummary {
-	summary := &TrafficUsageSummary{Granularity: granularity, TopNodes: topBreakdowns(p.nodes), TopUsers: topBreakdowns(p.users), Buckets: make([]TrafficUsageChartBucket, 0, len(p.buckets))}
-	for _, b := range p.buckets {
+func buildSummaryFromMaps(
+	granularity string,
+	buckets map[string]*TrafficUsageChartBucket,
+	nodes map[int64]*TrafficUsageBreakdownItem,
+	users map[int64]*TrafficUsageBreakdownItem,
+) *TrafficUsageSummary {
+	summary := &TrafficUsageSummary{
+		Granularity: granularity,
+		TopNodes:    topBreakdowns(nodes),
+		TopUsers:    topBreakdowns(users),
+		Buckets:     make([]TrafficUsageChartBucket, 0, len(buckets)),
+	}
+	for _, b := range buckets {
 		summary.TotalBytes += b.TotalBytes
 		summary.TotalRxBytes += b.RxBytes
 		summary.TotalTxBytes += b.TxBytes

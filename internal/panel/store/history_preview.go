@@ -115,7 +115,7 @@ func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache, lim
 // and ID order is stable for raw rows. For merged rows an older minute
 // can still extend a session and reorder any tie at the page boundary.
 func (v *historyView) preview(ctx context.Context, tx *sql.Tx, h *historyCache, limit int) (*historyView, error) {
-	part, err := v.scanSegment(ctx, tx, h, time.DateOnly, "", "", limit*2+128)
+	part, err := v.scanSegment(ctx, tx, h, "", "", limit*2+128)
 	if err != nil || len(part.entries) <= limit {
 		return nil, err
 	}
