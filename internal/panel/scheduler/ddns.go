@@ -232,6 +232,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 	}); updErr != nil {
 		return nil, updErr
 	}
+	s.clearDNSRetry(dnsTarget{n.ID, false}, opts.Trigger)
 
 	if n.DDNSLastSyncError != "" {
 		s.notify(ctx, webhook.AlertEvent{

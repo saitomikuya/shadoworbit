@@ -86,6 +86,27 @@ func (s *Scheduler) checkDNS(k dnsTarget, trigger string) {
 	}
 }
 
+func (s *Scheduler) clearDNSRetry(k dnsTarget, trigger string) {
+	if s == nil || s.dns == nil {
+		return
+	}
+	q := s.dns
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if trigger != "" {
+		q.checked[k] = trigger
+	} else {
+		trigger = q.checked[k]
+	}
+	if t := q.tasks[k]; t != nil {
+		if t.running {
+			return
+		}
+		delete(q.tasks, k)
+	}
+	q.status[k] = DNSProgress{Trigger: trigger, State: "idle"}
+}
+
 func (q *dnsQueue) signal() {
 	select {
 	case q.wake <- struct{}{}:
@@ -308,7 +329,7 @@ func (s *Scheduler) runDNS(ctx context.Context) {
 		if key.group {
 			var g *store.LBGroup
 			g, err = s.EvaluateLBGroup(run, key.id, LBEvalOptions{Trigger: job.trigger})
-			if err == nil && g != nil && g.Enabled && !g.IsExhausted && g.LastSyncError != "" {
+			if err == nil && g != nil && g.Enabled && !isLBExhaustedOnly(g) && g.LastSyncError != "" {
 				err = errors.New("group sync pending")
 			}
 		} else {
@@ -329,4 +350,11 @@ func (s *Scheduler) runDNS(ctx context.Context) {
 
 func needsDNSCheck(at *time.Time, now time.Time, trigger string) bool {
 	return at == nil || now.Before(*at) || now.Sub(*at) >= dnsRecheck || trigger == "startup" || trigger == "group_update" || trigger == "configuration"
+}
+
+func isLBExhaustedOnly(g *store.LBGroup) bool {
+	if g == nil || !g.IsExhausted {
+		return false
+	}
+	return g.LastSyncError == "分组内暂无健康可用节点" || g.LastSyncError == "分组内未配置成员节点"
 }

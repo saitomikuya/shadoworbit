@@ -692,6 +692,7 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 	h.mu.Lock()
 	cur := h.sessions[s.nodeID]
 	stillCurrent := !h.closed && cur != nil && cur.id == s.id && !s.superseded.Load()
+	wasReady := h.telemetry[s.nodeID].MetricsReady
 	healthChanged := h.telemetry[s.nodeID].Health != m.Health
 	if stillCurrent {
 		tel := h.telemetry[s.nodeID]
@@ -732,6 +733,8 @@ func (h *Hub) handleAgentMetrics(s *agentSession, env protocol.Envelope) {
 			uniqueUsers := dedupInt64(res.UpdatedUserIDs)
 			fn(s.ctx, res.Node, uniqueUsers)
 		}
+	} else if !wasReady || healthChanged {
+		h.emitNodeStateChanged(s.ctx, s.nodeID)
 	}
 
 	if healthChanged {

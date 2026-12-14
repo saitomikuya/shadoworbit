@@ -17,7 +17,7 @@ import (
 
 // DefaultAgentImage matches the stable Panel image in deploy/docker-compose.yml.
 // Existing databases retain their configured repository and tag.
-const DefaultAgentImage = "saitomikuya/shadoworbit-agent:v1.2.0"
+const DefaultAgentImage = "saitomikuya/shadoworbit-agent:v1.2.1"
 
 // SeedConfig controls initial insert-if-missing database seeding on startup.
 type SeedConfig struct {

@@ -211,13 +211,26 @@ func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCac
 		args = append(args, before)
 	}
 
-	query := `
+	var query string
+	if v.summaryOnly {
+		// Allows SQLite to satisfy summary-only cold scans entirely from
+		// COVERING INDEX idx_traffic_usage_logs_minute_cover without table lookups.
+		query = `
+SELECT l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes
+FROM traffic_usage_logs l`
+		if len(clauses) > 0 {
+			query += " WHERE " + strings.Join(clauses, " AND ")
+		}
+		query += " ORDER BY l.log_minute DESC"
+	} else {
+		query = `
 SELECT l.id, l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes, l.updated_at
 FROM traffic_usage_logs l`
-	if len(clauses) > 0 {
-		query += " WHERE " + strings.Join(clauses, " AND ")
+		if len(clauses) > 0 {
+			query += " WHERE " + strings.Join(clauses, " AND ")
+		}
+		query += " ORDER BY l.log_minute DESC, l.id DESC"
 	}
-	query += " ORDER BY l.log_minute DESC, l.id DESC"
 	if limit > 0 {
 		query += " LIMIT ?"
 		args = append(args, limit)
@@ -237,12 +250,19 @@ FROM traffic_usage_logs l`
 	var at time.Time
 	var row historyEntry
 	var minute string
+	var updatedRaw sql.RawBytes
 	var scanned int64
 	defer func() { h.scanned.Add(scanned) }()
 	for rows.Next() {
 		scanned++
-		if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx, &row.updated); err != nil {
-			return nil, mapSQLiteErr(err)
+		if v.summaryOnly {
+			if err := rows.Scan(&row.node, &row.user, &minute, &row.rx, &row.tx); err != nil {
+				return nil, mapSQLiteErr(err)
+			}
+		} else {
+			if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx, &updatedRaw); err != nil {
+				return nil, mapSQLiteErr(err)
+			}
 		}
 		nodeID, userID, rxBytes, txBytes := row.node, row.user, row.rx, row.tx
 		nMeta, nok := v.nodes[nodeID]
@@ -279,6 +299,7 @@ FROM traffic_usage_logs l`
 			}
 		}
 		if appendRow {
+			row.updated = string(updatedRaw)
 			part.entries = append(part.entries, row)
 		}
 		total := rxBytes + txBytes

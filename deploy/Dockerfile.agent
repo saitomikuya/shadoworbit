@@ -75,12 +75,11 @@ RUN set -eu; \
 FROM debian:${DEBIAN_VERSION}
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && apt-get install -y --no-install-recommends tini ca-certificates tzdata \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /out/node-agent /usr/local/bin/
-COPY --from=singbox /out/sing-box /usr/local/bin/
-COPY --from=kernels /out/shadow-tls /out/snell-server /usr/local/bin/
-RUN chmod +x /usr/local/bin/node-agent /usr/local/bin/sing-box /usr/local/bin/shadow-tls /usr/local/bin/snell-server \
+    && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /var/lib/node-agent
+COPY --chmod=0755 --from=builder /out/node-agent /usr/local/bin/
+COPY --chmod=0755 --from=singbox /out/sing-box /usr/local/bin/
+COPY --chmod=0755 --from=kernels /out/shadow-tls /out/snell-server /usr/local/bin/
 ENV DATA_DIR=/var/lib/node-agent \
     TZ=UTC
 VOLUME ["/var/lib/node-agent"]

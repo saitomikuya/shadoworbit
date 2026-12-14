@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"snell-panel/internal/panel/dnsprovider"
+	"snell-panel/internal/panel/hub"
 	"snell-panel/internal/panel/store"
 	"snell-panel/internal/panel/webhook"
 	"snell-panel/internal/protocol"
@@ -284,5 +285,101 @@ type lbTestNotifier struct {
 func (n *lbTestNotifier) Notify(_ context.Context, evt webhook.AlertEvent) {
 	if n.fn != nil {
 		n.fn(evt)
+	}
+}
+
+type failingLBProvider struct {
+	err error
+}
+
+func (f *failingLBProvider) ListPublicZones(_ context.Context) ([]dnsprovider.Zone, error) {
+	return nil, f.err
+}
+func (f *failingLBProvider) ListRecordSets(_ context.Context, _, _, _ string) ([]dnsprovider.RecordSet, error) {
+	return nil, f.err
+}
+func (f *failingLBProvider) SyncARecords(ctx context.Context, zoneID, fqdn string, ttl int, weighted bool, desired []dnsprovider.DesiredRecord) ([]dnsprovider.SyncedRecord, error) {
+	return f.SyncRecords(ctx, zoneID, fqdn, "A", ttl, weighted, desired)
+}
+func (f *failingLBProvider) SyncRecords(_ context.Context, _, _, _ string, _ int, _ bool, desired []dnsprovider.DesiredRecord) ([]dnsprovider.SyncedRecord, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []dnsprovider.SyncedRecord{{IP: desired[0].IP, Weight: desired[0].Weight, RecordSetID: "ok-1"}}, nil
+}
+
+func TestLBStartupWithHubPreservesHealthyMembersAndRetryBackoff(t *testing.T) {
+	ctx := context.Background()
+	st := openLBTestStore(t)
+	h := hub.NewHub(st, nil)
+	t.Cleanup(func() { _ = h.Close() })
+
+	n1 := mustCreateLBNode(t, st, "Ali-INT", "tok-a", "8.210.32.123", 150<<30, 0, 28<<30)
+	n2 := mustCreateLBNode(t, st, "Ali-ZFB", "tok-b", "8.218.42.177", 150<<30, 0, 30<<30)
+	now := time.Now().UTC()
+	if err := st.SetNodeConnectionStatus(ctx, n1.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNodeConnectionStatus(ctx, n2.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+
+	grp := &store.LBGroup{
+		Name:        "Aliyun",
+		Enabled:     true,
+		DNSZoneID:   "z1",
+		DNSDomain:   "aliyunhk.example.com",
+		DNSTTL:      1,
+		Strategy:    protocol.LBStrategyRemainingBalance,
+		SnellConfig: n1.SnellConfig,
+		SSConfig:    n1.SSConfig,
+	}
+	if _, err := st.CreateLBGroup(ctx, grp, []int64{n1.ID, n2.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	var alerts []webhook.AlertEvent
+	prov := &failingLBProvider{}
+	sched := NewScheduler(st, h, &lbTestNotifier{fn: func(e webhook.AlertEvent) {
+		alerts = append(alerts, e)
+	}}, WithDNSProviderFactory(func(_, _, _ string) (dnsprovider.Provider, error) { return prov, nil }))
+
+	// Startup evaluation before agents reconnect to Hub must preserve DB online status
+	// rather than declaring false exhaustion.
+	res, err := sched.EvaluateLBGroup(ctx, grp.ID, LBEvalOptions{Trigger: "startup"})
+	if err != nil {
+		t.Fatalf("startup EvaluateLBGroup failed: %v", err)
+	}
+	if res.IsExhausted || res.ActiveNodeID == nil || *res.ActiveNodeID != n1.ID {
+		t.Fatalf("expected group healthy on startup, got exhausted=%v active=%v", res.IsExhausted, res.ActiveNodeID)
+	}
+	for _, a := range alerts {
+		if a.Type == webhook.EventDNSLBExhausted {
+			t.Fatalf("unexpected false exhausted alert on startup: %+v", a)
+		}
+	}
+
+	// Verify isLBExhaustedOnly distinguishes genuine exhaustion from cloud sync failure on recovery.
+	if !isLBExhaustedOnly(&store.LBGroup{IsExhausted: true, LastSyncError: "分组内暂无健康可用节点"}) {
+		t.Fatal("expected true for exhausted-only message")
+	}
+	if isLBExhaustedOnly(&store.LBGroup{IsExhausted: true, LastSyncError: "DNS 记录状态待确认，稍后重新核对"}) {
+		t.Fatal("cloud sync error during recovery must not bypass retry backoff")
+	}
+
+	// Verify synchronous manual recovery clears any queued retry state in DNSStatus.
+	target := dnsTarget{grp.ID, true}
+	sched.dns.mu.Lock()
+	retryAt := now.Add(2 * time.Minute)
+	sched.dns.tasks[target] = &dnsTask{at: retryAt, trigger: "sweep", attempt: 3}
+	sched.dns.status[target] = DNSProgress{State: "retrying", Trigger: "sweep", NextRetry: &retryAt}
+	sched.dns.mu.Unlock()
+
+	if _, err := sched.EvaluateLBGroup(ctx, grp.ID, LBEvalOptions{ForceSync: true, Trigger: "manual_sync"}); err != nil {
+		t.Fatalf("manual sync failed: %v", err)
+	}
+	stProg := sched.DNSStatus(grp.ID, true)
+	if stProg == nil || stProg.State != "idle" || stProg.NextRetry != nil {
+		t.Fatalf("expected DNSStatus reset to idle after manual sync, got %+v", stProg)
 	}
 }

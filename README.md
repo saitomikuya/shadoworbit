@@ -12,16 +12,16 @@ ShadowOrbit 用一台 Panel 管理多台 Linux 节点。Panel 内嵌 React 页�
 
 ## 部署 Panel
 
-需要 Linux、Docker Engine、Compose v2、curl 和一个可用的 HTTPS 域名。以下命令在仓库根目录开始，示例使用 `v1.2.0`。安装前在 [Releases](https://github.com/saitomikuya/shadoworbit/releases) 确认目标版本、镜像来源和清单摘要。两个组件请使用同一发布版本。
+需要 Linux、Docker Engine、Compose v2、curl 和一个可用的 HTTPS 域名。以下命令在仓库根目录开始，示例使用 `v1.2.1`。安装前在 [Releases](https://github.com/saitomikuya/shadoworbit/releases) 确认目标版本、镜像来源和清单摘要。两个组件请使用同一发布版本。
 
 ### 获取镜像
 
-可从 [v1.2.0 发布页](https://github.com/saitomikuya/shadoworbit/releases/tag/v1.2.0) 下载 `SHA256SUMS` 和与主机匹配的 `shadoworbit-v1.2.0-linux-amd64.tar.gz` 或 `shadoworbit-v1.2.0-linux-arm64.tar.gz`。每个包同时包含 Panel 和 Agent。在下载目录运行 `sha256sum --check --ignore-missing SHA256SUMS`，确认对应文件显示 `OK`，再运行 `docker load -i 文件名.tar.gz`。请在每台目标主机分别导入对应架构的包。
+可从 [v1.2.1 发布页](https://github.com/saitomikuya/shadoworbit/releases/tag/v1.2.1) 下载 `SHA256SUMS` 和与主机匹配的 `shadoworbit-v1.2.1-linux-amd64.tar.gz` 或 `shadoworbit-v1.2.1-linux-arm64.tar.gz`。每个包同时包含 Panel 和 Agent。在下载目录运行 `sha256sum --check --ignore-missing SHA256SUMS`，确认对应文件显示 `OK`，再运行 `docker load -i 文件名.tar.gz`。请在每台目标主机分别导入对应架构的包。
 
 | 组件 | 导入后的本地名称及 Docker Hub 发布目标 | GHCR 仓库 |
 | --- | --- | --- |
-| Panel | `saitomikuya/shadoworbit:v1.2.0` | `ghcr.io/saitomikuya/shadoworbit` |
-| Agent | `saitomikuya/shadoworbit-agent:v1.2.0` | `ghcr.io/saitomikuya/shadoworbit-agent` |
+| Panel | `saitomikuya/shadoworbit:v1.2.1` | `ghcr.io/saitomikuya/shadoworbit` |
+| Agent | `saitomikuya/shadoworbit-agent:v1.2.1` | `ghcr.io/saitomikuya/shadoworbit-agent` |
 
 从镜像站直接拉取时，先在发布页核实各站可用标签。归档文件的 SHA-256 和多架构镜像的清单摘要用途不同。不要将文件校验值填到镜像地址中。
 
@@ -106,7 +106,7 @@ unset NODE_TOKEN
 docker run -d --name shadoworbit-agent --restart unless-stopped \
   --network host --env-file ./agent.env \
   -v /var/lib/node-agent:/var/lib/node-agent \
-  saitomikuya/shadoworbit-agent:v1.2.0
+  saitomikuya/shadoworbit-agent:v1.2.1
 docker exec shadoworbit-agent /usr/local/bin/node-agent --version
 docker exec shadoworbit-agent /usr/local/bin/node-agent --healthcheck
 ```
@@ -192,7 +192,7 @@ Panel 的 SQLite 使用 WAL，数据库、订阅令牌和云端凭据都需要�
 建议在离线主机生成一次密钥，私钥和备份分开保存。这里只把公钥输出到 `recipient.txt`。已有密钥时请跳过生成步骤，保留原私钥。
 
 ```bash
-IMAGE=${SHADOWORBIT_PANEL_IMAGE:-saitomikuya/shadoworbit:v1.2.0}
+IMAGE=${SHADOWORBIT_PANEL_IMAGE:-saitomikuya/shadoworbit:v1.2.1}
 umask 077
 mkdir -p offline backups
 docker run --rm --network none -v "$PWD/offline:/key" "$IMAGE" \

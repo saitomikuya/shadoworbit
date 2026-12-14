@@ -20,7 +20,7 @@ const (
 	historyLifetime  = 5 * time.Minute
 	historyReuse     = 10 * time.Second
 	maxHistoryViews  = 16
-	historyRowBudget = 256_000
+	historyRowBudget = 512_000
 )
 
 var ErrExpiredCursor = errors.New("traffic snapshot expired")

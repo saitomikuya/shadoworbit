@@ -178,15 +178,19 @@ type lbMemberState struct {
 func (s *Scheduler) hydrateMemberState(g *store.LBGroup, n store.Node, priority int) lbMemberState {
 	online := n.Status == protocol.NodeStatusOnline
 	if s.hub != nil {
-		online = s.hub.IsOnline(n.ID)
-		if online {
+		if s.hub.IsOnline(n.ID) {
+			online = true
 			if tel, ok := s.hub.GetTelemetry(n.ID); ok {
-				n.CoreAHealthy = tel.Health.Snell && tel.Health.ShadowTLS
-				n.CoreBHealthy = tel.Health.SingBox
+				if tel.MetricsReady {
+					n.CoreAHealthy = tel.Health.Snell && tel.Health.ShadowTLS
+					n.CoreBHealthy = tel.Health.SingBox
+				}
 				if tel.PublicIPv4 != "" {
 					n.PublicIP = tel.PublicIPv4
 				}
 			}
+		} else if _, seen := s.hub.GetTelemetry(n.ID); seen {
+			online = false
 		}
 	}
 
@@ -348,6 +352,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 		}); err != nil {
 			return nil, err
 		}
+		s.clearDNSRetry(dnsTarget{g.ID, true}, opts.Trigger)
 		return s.store.GetLBGroupByID(ctx, g.ID)
 	}
 
@@ -539,6 +544,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 	}); err != nil {
 		return nil, err
 	}
+	s.clearDNSRetry(dnsTarget{g.ID, true}, opts.Trigger)
 	return s.store.GetLBGroupByID(ctx, g.ID)
 }
 
@@ -715,6 +721,7 @@ func (s *Scheduler) evaluateWeightedMulti(
 	}); err != nil {
 		return nil, err
 	}
+	s.clearDNSRetry(dnsTarget{g.ID, true}, opts.Trigger)
 	return s.store.GetLBGroupByID(ctx, g.ID)
 }
 
@@ -913,7 +920,7 @@ func (s *Scheduler) syncGroupDNS(
 
 func (s *Scheduler) recordLBError(ctx context.Context, g *store.LBGroup, errMsg string, forceReturn bool) (*store.LBGroup, error) {
 	nowUTC := s.now().UTC()
-	if g.LastSyncError != errMsg || forceReturn {
+	if g.LastSyncError == "" || forceReturn {
 		_ = s.store.AppendLBSwitchLog(ctx, &store.LBSwitchLog{
 			GroupID:    g.ID,
 			EventType:  "sync_error",

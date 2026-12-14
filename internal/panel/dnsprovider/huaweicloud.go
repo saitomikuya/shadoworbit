@@ -33,6 +33,15 @@ type HuaweiCloudClient struct {
 	sk         string
 	httpClient *http.Client
 	now        func() time.Time
+	pollDelays []time.Duration
+}
+
+var defaultHuaweiPollDelays = []time.Duration{
+	250 * time.Millisecond,
+	500 * time.Millisecond,
+	time.Second,
+	1500 * time.Millisecond,
+	2 * time.Second,
 }
 
 // HuaweiCloudOption configures HuaweiCloudClient.
@@ -53,6 +62,16 @@ func WithNow(fn func() time.Time) HuaweiCloudOption {
 		if fn != nil {
 			cl.now = fn
 		}
+	}
+}
+
+// WithPollDelays overrides the backoff schedule used while waiting for
+// Huawei Cloud asynchronous PENDING_* recordset transitions to settle.
+func WithPollDelays(delays []time.Duration) HuaweiCloudOption {
+	return func(cl *HuaweiCloudClient) {
+		cp := make([]time.Duration, len(delays))
+		copy(cp, delays)
+		cl.pollDelays = cp
 	}
 }
 
@@ -80,6 +99,7 @@ func NewHuaweiCloudClient(endpoint, ak, sk string, opts ...HuaweiCloudOption) (*
 		sk:         sk,
 		httpClient: &http.Client{Timeout: 15 * time.Second},
 		now:        time.Now,
+		pollDelays: defaultHuaweiPollDelays,
 	}
 	for _, opt := range opts {
 		if opt != nil {
