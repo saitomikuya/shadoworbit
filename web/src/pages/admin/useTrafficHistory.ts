@@ -8,7 +8,7 @@ const MAX_CACHED_QUERIES = 8;
 const snapshotCache = new Map<string, { at: number; data: TrafficUsageLogsResponse }>();
 
 function queryKey(q: TrafficUsageLogQuery): string {
-  return JSON.stringify([q.node_id ?? 0, q.user_id ?? -1, q.from ?? '', q.to ?? '', q.merge !== false]);
+  return JSON.stringify([q.node_id ?? 0, q.user_id ?? -1, q.from ?? '', q.to ?? '', q.merge !== false, q.min_bytes ?? 0]);
 }
 
 function readCachedSnapshot(q: TrafficUsageLogQuery): TrafficUsageLogsResponse | undefined {

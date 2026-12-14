@@ -50,7 +50,7 @@ export function AutoRefreshControl({
           更新于 {lastUpdated.toLocaleTimeString('zh-CN')}
         </span>
       )}
-      <div className={(compact ? "hidden md:inline-flex" : "inline-flex") + " items-center rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-800"}>
+      <div className={(compact ? "hidden md:inline-flex" : "inline-flex") + " h-8 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-800"}>
         <span
           className={`mr-1.5 h-2 w-2 rounded-full ${
             intervalSec > 0 && !paused && !hidden
@@ -73,11 +73,11 @@ export function AutoRefreshControl({
       <button
         type="button"
         onClick={() => void onRefresh(false)}
-        className={compact ? "btn-secondary px-2.5" : "btn-secondary"}
+        className={compact ? "btn-secondary max-md:w-8 max-md:px-0" : "btn-secondary"}
         aria-label="刷新"
         disabled={loading}
       >
-        <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
         <span className={compact ? "hidden md:inline" : ""}>刷新</span>
       </button>
     </div>

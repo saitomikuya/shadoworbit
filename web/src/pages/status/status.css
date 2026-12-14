@@ -58,21 +58,24 @@
   white-space: nowrap;
   margin: 0 auto 0 10px;
 }
-.so-masthead button, .so-tools > *, .so-active button, .so-lost button {
-  border-radius: 11px;
-  min-width: 44px;
-  min-height: 44px;
+.so-active button, .so-lost button {
+  border-radius: 10px;
+  min-width: 36px;
+  min-height: 36px;
   justify-content: center;
   color: var(--so-number);
 }
-.so-admin-link {
+.so-masthead button, .so-admin-link {
   border: 1px solid var(--so-line);
   background: var(--so-surface);
-  border-radius: 11px;
-  min-height: 38px;
-  padding: 0 12px;
+  border-radius: 10px;
+  height: 36px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
   margin-left: 6px;
   gap: 6px;
+  justify-content: center;
   font-size: .8125rem;
   font-weight: 560;
   color: var(--so-number);
@@ -81,6 +84,7 @@
   flex-shrink: 0;
   box-shadow: 0 1px 3px rgb(15 23 42 / 0.04);
 }
+.so-masthead button { padding: 0; }
 .so-connection { flex: none; white-space: nowrap; line-height: 1.4; margin: 0 8px; font-size: .78rem; gap: 8px; color: var(--so-muted); }
 .so-connection span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .so-connection span::before { content: ""; height: 7px; width: 7px; background: currentColor; border-radius: 100%; }
@@ -124,7 +128,7 @@
 .so-announcement[aria-expanded=false] span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 
 .so-tools { gap: 8px; margin: 14px 0 12px; }
-.so-tools > * { padding: 0 14px; gap: 6px; font-weight: 550; min-height: 40px; }
+.so-tools > * { border-radius: 10px; padding: 0 12px; gap: 6px; font-size: .8125rem; font-weight: 550; height: 36px; min-height: 36px; min-width: 36px; justify-content: center; color: var(--so-number); }
 .so-tools .so-search { flex: 1; min-width: 0; max-width: 420px; margin-right: auto; color: var(--so-muted); font-weight: 400; }
 .so-search input { flex: 1; width: 0; min-width: 0; outline: none; background: transparent; border: 0; color: var(--so-ink); }
 .so-search input::placeholder { color: var(--so-muted); }
@@ -226,7 +230,8 @@
   .so-status { padding: 0 12px 36px; }
   .so-masthead { min-height: 54px; margin-bottom: 0; margin-right: -8px; }
   .so-masthead h1 { font-size: 1.05rem; margin-left: 8px; }
-  .so-admin-link { border: 0; background: transparent; box-shadow: none; min-width: 44px; min-height: 44px; padding: 0; margin-left: 0; justify-content: center; }
+  .so-masthead :is(button, .so-admin-link) { border: 0; background: transparent; box-shadow: none; height: auto; min-width: 44px; min-height: 44px; padding: 0; margin-left: 0; justify-content: center; }
+  .so-active button, .so-lost button { min-width: 44px; min-height: 44px; }
   .so-admin-link span { display: none; }
   .so-brand { width: 30px; height: 30px; border-radius: 9px; }
   .so-brand svg { width: 18px; }
@@ -240,7 +245,7 @@
   .so-kpi b { font-size: clamp(.86rem, 3.5vw, 1.08rem); }
   .so-announcement { font-size: .78rem; padding: 6px 10px; margin-top: 7px; min-height: 40px; }
   .so-tools { margin: 10px 0; gap: 6px; }
-  .so-tools > * { padding: 0 10px; gap: 5px; font-size: .8125rem; min-height: 44px; }
+  .so-tools > * { padding: 0 10px; gap: 5px; font-size: .8125rem; height: auto; min-width: 44px; min-height: 44px; }
   .so-tools > button:not(.so-alerts) span { display: none; }
   .so-cards { gap: 9px; grid-template-columns: minmax(0, 1fr); }
   .so-node > button { padding: 11px 12px; }

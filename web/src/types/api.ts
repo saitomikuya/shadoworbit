@@ -544,6 +544,7 @@ export interface TrafficUsageLogQuery {
   limit?: number;
   merge?: boolean;
   merge_gap_minutes?: number;
+  min_bytes?: number;
 }
 
 export interface TrafficUsageChartBucket {

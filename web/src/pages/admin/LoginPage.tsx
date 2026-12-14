@@ -37,17 +37,17 @@ export function LoginPage() {
   return (
     <div className="relative flex min-h-screen flex-col justify-center bg-slate-50 px-4 pb-10 pt-16 dark:bg-slate-950 sm:px-6 lg:px-8">
       <div className="absolute right-4 top-4 flex items-center gap-2">
-        <Link to="/" className="btn-secondary px-3 py-1.5 text-xs">
-          <ArrowLeft className="h-3.5 w-3.5" />
+        <Link to="/" className="btn-secondary">
+          <ArrowLeft />
           公开状态页
         </Link>
         <button
           type="button"
           onClick={toggleTheme}
-          className="btn-secondary p-2"
+          className="btn-secondary w-8 px-0"
           aria-label="切换明暗主题"
         >
-          {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+          {theme === 'dark' ? <Sun className="text-amber-400" /> : <Moon />}
         </button>
       </div>
 
@@ -76,7 +76,7 @@ export function LoginPage() {
               管理员密码
             </label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 id="login-password"
                 aria-invalid={!!error} aria-describedby={error ? 'login-error' : undefined}
@@ -92,7 +92,7 @@ export function LoginPage() {
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2.5 top-2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                 aria-label={showPassword ? '隐藏密码' : '显示密码'}
                 title={showPassword ? '隐藏密码' : '显示密码'}
               >
@@ -101,7 +101,7 @@ export function LoginPage() {
             </div>
           </div>
 
-          <button type="submit" disabled={submitting} className="btn-primary w-full py-2.5">
+          <button type="submit" disabled={submitting} className="btn-primary w-full">
             {submitting ? '正在登录...' : '立即登录'}
           </button>
         </form>

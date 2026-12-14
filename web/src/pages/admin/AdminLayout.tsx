@@ -267,29 +267,29 @@ export function AdminLayout() {
             <button
               type="button"
               onClick={openPwModal}
-              className="btn-secondary px-2 py-1.5 text-xs sm:px-2.5"
+              className="btn-secondary max-sm:px-0"
               title="修改管理员密码"
               aria-label="修改密码"
             >
-              <KeyRound className="h-3.5 w-3.5" />
+              <KeyRound />
               <span className="hidden sm:inline">修改密码</span>
             </button>
             <button
               type="button"
               onClick={toggleTheme}
-              className="btn-secondary p-1.5"
+              className="btn-secondary w-8 px-0"
               aria-label="切换明暗主题"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              {theme === 'dark' ? <Sun className="text-amber-400" /> : <Moon />}
             </button>
             <button
               type="button"
               onClick={logout}
-              className="btn-secondary px-2 py-1.5 text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 sm:px-2.5"
+              className="btn-secondary text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 max-sm:px-0"
               aria-label="退出登录"
               title="退出登录"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut />
               <span className="hidden sm:inline">退出登录</span>
             </button>
           </div>

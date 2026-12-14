@@ -63,10 +63,11 @@ type historyFilter struct {
 	node, user int64
 	from, to   string
 	gap        int
+	minBytes   int64
 }
 
 func historyKey(f TrafficUsageLogFilter) historyFilter {
-	k := historyFilter{node: f.NodeID, user: -1, from: f.From, to: f.To}
+	k := historyFilter{node: f.NodeID, user: -1, from: f.From, to: f.To, minBytes: max(0, f.MinBytes)}
 	if f.UserID != nil {
 		k.user = *f.UserID
 	}
@@ -146,6 +147,7 @@ func (c *historyCache) lookup(key historyFilter, id, before string, summaryOnly 
 			candidate := v.key
 			if summaryOnly {
 				candidate.gap = 0
+				candidate.minBytes = 0
 			}
 			if candidate != key {
 				continue
@@ -185,6 +187,7 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	key := historyKey(f)
 	if summaryOnly {
 		key.gap = 0
+		key.minBytes = 0
 		f.Before = ""
 		includeSummary = true
 	}

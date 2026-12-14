@@ -471,16 +471,16 @@ export function LBGroupsPage() {
       <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">负载均衡</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/admin/settings?tab=cloud-dns" className="btn-secondary px-2 text-xs sm:px-3.5">
-            <Settings className="h-3.5 w-3.5" />
+          <Link to="/admin/settings?tab=cloud-dns" className="btn-secondary">
+            <Settings />
             <span><span className="max-sm:sr-only">华为云 </span>DNS 凭据</span>
           </Link>
           <button type="button" onClick={() => void load()} className="btn-secondary max-sm:w-11 max-sm:px-0" disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={loading ? 'animate-spin' : ''} />
             <span className="max-sm:sr-only">刷新</span>
           </button>
-          <button type="button" onClick={openCreate} className="btn-primary max-sm:px-2.5">
-            <Plus className="h-4 w-4" />
+          <button type="button" onClick={openCreate} className="btn-primary">
+            <Plus />
             新建分组
           </button>
         </div>
@@ -560,7 +560,7 @@ export function LBGroupsPage() {
                     <code className="break-all rounded bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-100">
                       {g.dns_domain}
                     </code>
-                    <CopyButton text={g.dns_domain} label="复制" />
+                    <CopyButton text={g.dns_domain} label="复制" size="sm" />
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                       TTL {g.dns_ttl}s
                     </span>
@@ -588,9 +588,9 @@ export function LBGroupsPage() {
                       type="button"
                       disabled={pinBusyKey === `${g.id}:unpin`}
                       onClick={() => void handlePin(g, null)}
-                      className="btn-secondary col-span-2 px-2.5 py-1 text-xs"
+                      className="btn-secondary col-span-2"
                     >
-                      <LockOpen className="h-3.5 w-3.5" />
+                      <LockOpen />
                       解除锁定
                     </button>
                   )}
@@ -598,29 +598,28 @@ export function LBGroupsPage() {
                     type="button"
                     disabled={syncingId === g.id}
                     onClick={() => void handleSync(g)}
-                    className="btn-primary px-2.5 py-1 text-xs"
+                    className="btn-primary"
                   >
-                    <Zap className="h-3.5 w-3.5" />
+                    <Zap />
                     {syncingId === g.id ? '同步中...' : '立即同步 DNS'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void openLogs(g)}
-                    className="btn-secondary px-2.5 py-1 text-xs"
+                    className="btn-secondary"
                   >
-                    <History className="h-3.5 w-3.5" />
+                    <History />
                     切换日志
                   </button>
                   <button
                     type="button"
                     onClick={() => openEdit(g)}
-                    className="btn-secondary px-2.5 py-1 text-xs"
+                    className="btn-secondary"
                   >
-                    <Edit3 className="h-3.5 w-3.5" />
+                    <Edit3 />
                     编辑
                   </button>
                   <ActionMenu
-                    size="sm"
                     label="更多"
                     ariaLabel={`更多操作 · ${g.name}`}
                     items={[
@@ -727,7 +726,7 @@ export function LBGroupsPage() {
                                 ? '恢复自动按剩余流量/优先级调度'
                                 : '暂停自动负载均衡，强制将 DNS 解析固定到此节点'
                             }
-                            className="btn-secondary px-2 py-0.5 text-[11px]"
+                            className="inline-flex h-6 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 text-[11px] font-medium leading-none text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                           >
                             {isPinned ? (
                               <>

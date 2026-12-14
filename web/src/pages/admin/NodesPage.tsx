@@ -1413,33 +1413,33 @@ export function NodesPage() {
                         <button
                           type="button"
                           onClick={() => void handleSync(node)}
-                          className={`px-2.5 py-1.5 text-xs ${isSynced ? 'btn-secondary' : 'btn-primary'}`}
+                          className={isSynced ? 'btn-secondary' : 'btn-primary'}
                         >
-                          <Zap className="h-3.5 w-3.5" aria-hidden />
+                          <Zap aria-hidden />
                           同步配置
                         </button>
                         <button
                           type="button"
                           onClick={() => openEdit(node)}
-                          className="btn-secondary px-2.5 py-1.5 text-xs"
+                          className="btn-secondary"
                         >
-                          <Edit3 className="h-3.5 w-3.5" aria-hidden />
+                          <Edit3 aria-hidden />
                           编辑
                         </button>
                         <button
                           type="button"
                           onClick={() => setCtlNode(node)}
-                          className="btn-secondary px-2.5 py-1.5 text-xs"
+                          className="btn-secondary"
                         >
-                          <SlidersHorizontal size={14} aria-hidden />
+                          <SlidersHorizontal aria-hidden />
                           服务控制
                         </button>
                         <button
                           type="button"
                           onClick={() => setMaintNode(node)}
-                          className="btn-secondary px-2.5 py-1.5 text-xs"
+                          className="btn-secondary"
                         >
-                          <Wrench size={14} aria-hidden />
+                          <Wrench aria-hidden />
                           维护
                         </button>
                         <ActionMenu
@@ -1495,7 +1495,7 @@ export function NodesPage() {
                           <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
                             <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                               <span>连接入口</span>
-                              {entryEndpoint && <CopyButton text={entryEndpoint} label="复制" />}
+                              {entryEndpoint && <CopyButton text={entryEndpoint} label="复制" size="sm" />}
                             </div>
                             <div
                               className="mt-0.5 truncate font-mono font-semibold text-slate-800 dark:text-slate-100"
@@ -1520,7 +1520,7 @@ export function NodesPage() {
                           <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
                             <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                               <span>公网 IPv4</span>
-                              {node.public_ip && <CopyButton text={node.public_ip} label="复制" />}
+                              {node.public_ip && <CopyButton text={node.public_ip} label="复制" size="sm" />}
                             </div>
                             <div className="mt-0.5 truncate font-mono text-slate-800 dark:text-slate-200">
                               {node.public_ip || '未上报'}
@@ -1530,7 +1530,7 @@ export function NodesPage() {
                           <div className="min-w-0 rounded-lg bg-white/90 px-2.5 py-2 ring-1 ring-slate-200/70 dark:bg-slate-900/60 dark:ring-slate-700/60">
                             <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                               <span>公网 IPv6</span>
-                              {node.public_ipv6 && <CopyButton text={node.public_ipv6} label="复制" />}
+                              {node.public_ipv6 && <CopyButton text={node.public_ipv6} label="复制" size="sm" />}
                             </div>
                             <div
                               className="mt-0.5 truncate font-mono text-slate-800 dark:text-slate-200"
@@ -1551,7 +1551,7 @@ export function NodesPage() {
                               <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono font-semibold text-slate-900 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700">
                                 {node.ddns_domain}
                               </code>
-                              <CopyButton text={node.ddns_domain} label="复制" />
+                              <CopyButton text={node.ddns_domain} label="复制" size="sm" />
                               <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                                 {DDNS_RECORD_TYPE_LABELS[node.ddns_record_type] || node.ddns_record_type}
                               </span>
@@ -1559,7 +1559,7 @@ export function NodesPage() {
                                 type="button"
                                 disabled={ddnsSyncingId === node.id}
                                 onClick={() => void handleSyncDDNS(node)}
-                                className="ml-auto inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50/80 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                className="ml-auto inline-flex h-6 items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] font-medium leading-none text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                               >
                                 <RefreshCw
                                   className={`h-3 w-3 ${ddnsSyncingId === node.id ? 'animate-spin' : ''}`}
@@ -1824,7 +1824,7 @@ export function NodesPage() {
                           <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-100">
                             {group.dns_domain}
                           </code>
-                          <CopyButton text={group.dns_domain} label="复制" />
+                          <CopyButton text={group.dns_domain} label="复制" size="sm" />
                         </span>
                         {activeNames && (
                           <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
@@ -1853,16 +1853,16 @@ export function NodesPage() {
                       <button
                         type="button"
                         onClick={() => openClusterEdit(group)}
-                        className="btn-primary px-3 py-1.5 text-xs"
+                        className="btn-primary"
                       >
-                        <Edit3 className="h-3.5 w-3.5" />
+                        <Edit3 />
                         编辑集群共享配置
                       </button>
                       <Link
                         to="/admin/lb-groups"
-                        className="btn-secondary px-3 py-1.5 text-xs"
+                        className="btn-secondary"
                       >
-                        <GitFork className="h-3.5 w-3.5" />
+                        <GitFork />
                         负载均衡详情
                       </Link>
                     </div>

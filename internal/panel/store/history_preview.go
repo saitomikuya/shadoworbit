@@ -126,12 +126,33 @@ func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache, lim
 // and ID order is stable for raw rows. For merged rows an older minute
 // can still extend a session and reorder any tie at the page boundary.
 func (v *historyView) preview(ctx context.Context, tx *sql.Tx, h *historyCache, limit int) (*historyView, error) {
-	part, err := v.scanSegment(ctx, tx, h, "", "", limit*2+128)
-	if err != nil || len(part.entries) <= limit {
+	sqlLimit := limit*2 + 128
+	if v.key.minBytes > 0 && v.key.gap > 0 {
+		sqlLimit = limit*8 + 512
+	}
+	part, err := v.scanSegment(ctx, tx, h, "", "", sqlLimit)
+	if err != nil {
 		return nil, err
 	}
+	if v.key.minBytes > 0 && v.key.gap > 0 {
+		gapSec := int64(v.key.gap) * 60
+		kept := part.entries[:0]
+		for _, row := range part.entries {
+			if row.first-part.lastRead <= gapSec || row.rx+row.tx >= v.key.minBytes {
+				kept = append(kept, row)
+			}
+		}
+		part.entries = kept
+	}
+	if len(part.entries) <= limit {
+		return nil, nil
+	}
 	if v.key.gap > 0 {
-		last := part.entries[limit-1].last
+		boundIdx := limit - 1
+		if v.key.minBytes > 0 {
+			boundIdx = limit
+		}
+		last := part.entries[boundIdx].last
 		for _, row := range part.entries {
 			if row.last < last {
 				break

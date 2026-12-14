@@ -56,8 +56,8 @@ function Usage({node, privateMode}: Omit<Props, 'health'>) {
 function nodeDetails({node: n, privateMode, health}: Props) {
   const online = n.status === 'online' && n.metrics_ready !== false;
   const metrics = [
-    ['通道 A', channelHealth(n.core_a_enabled, n.core_a_healthy, online)],
-    ['通道 B', channelHealth(n.core_b_enabled, n.core_b_healthy, online)],
+    ['Snell + ShadowTLS', channelHealth(n.core_a_enabled, n.core_a_healthy, online)],
+    ['SS2022 (sing-box)', channelHealth(n.core_b_enabled, n.core_b_healthy, online)],
     ['内存详情', online && n.mem_total_bytes > 0 && !privateMode ? formatBytes(n.mem_used_bytes) + ' / ' + formatBytes(n.mem_total_bytes) : (online && n.mem_total_bytes > 0 ? Math.round((n.mem_used_bytes / n.mem_total_bytes) * 100) + '%' : '—')],
     ['运行时长', online && n.uptime_seconds > 0 ? formatUptime(n.uptime_seconds) : '—'],
     ['周期重置', n.billing_reset_day ? '每月 ' + n.billing_reset_day + ' 日' : '不自动重置'],

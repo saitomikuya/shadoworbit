@@ -194,6 +194,7 @@ type TrafficUsageLogFilter struct {
 	Limit           int
 	Merge           bool
 	MergeGapMinutes int
+	MinBytes        int64
 }
 
 // TrafficUsageChartBucket represents one time-bucketed traffic total (hourly or daily).

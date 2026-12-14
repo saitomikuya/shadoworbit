@@ -260,6 +260,10 @@ function TrafficTrendChart({
   );
 }
 
+const MIN_MERGED_SESSION_BYTES = 1024 * 1024; // 1 MiB: hide background probes / keepalive noise
+const MIN_RAW_MINUTE_BYTES = 100 * 1024; // 100 KiB per minute when viewing unmerged slices
+const MIN_RANKING_ITEM_BYTES = 1024 * 1024; // 1 MiB minimum in Top Nodes / Top Users when total >= 1 MiB
+
 export function TrafficPage() {
   const toast = useToast();
   const [nodes, setNodes] = useState<NodeDTO[]>(() => cachedMeta?.nodes ?? []);
@@ -276,6 +280,7 @@ export function TrafficPage() {
     from: fromTime || undefined,
     to: toTime || undefined,
     merge,
+    min_bytes: merge ? MIN_MERGED_SESSION_BYTES : MIN_RAW_MINUTE_BYTES,
   }), [nodeId, userId, fromTime, toTime, merge]);
   const { page, loading, refreshing, loadingMore, failed, loadLogs, handleLoadMore } = useTrafficHistory(query);
   const entries = page?.items ?? [];
@@ -321,10 +326,10 @@ export function TrafficPage() {
         <button
           type="button"
           onClick={() => void loadLogs()}
-          className="btn-secondary px-3 py-1.5 text-xs sm:text-sm"
+          className="btn-secondary"
           disabled={loading || refreshing}
         >
-          <RefreshCw className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
+          <RefreshCw className={loading || refreshing ? 'animate-spin' : ''} />
           刷新
         </button>
       </div>
@@ -409,10 +414,10 @@ export function TrafficPage() {
                 key={key}
                 type="button"
                 onClick={() => selectPreset(key)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                className={`inline-flex h-8 items-center justify-center rounded-lg border px-3 text-xs font-medium leading-none transition-colors ${
                   activePreset === key
                     ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/70 dark:text-indigo-300'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700/70'
                 }`}
               >
                 {label}
@@ -542,7 +547,15 @@ export function TrafficPage() {
                 )}
               </div>
               <div className="space-y-2">
-                {summary.top_nodes.slice(0, 5).map((item) => {
+                {summary.top_nodes
+                  .filter(
+                    (item) =>
+                      summary.total_bytes < MIN_RANKING_ITEM_BYTES ||
+                      item.total_bytes >= MIN_RANKING_ITEM_BYTES ||
+                      nodeId === String(item.id)
+                  )
+                  .slice(0, 5)
+                  .map((item) => {
                   const pct =
                     summary.total_bytes > 0
                       ? Math.min(100, (item.total_bytes / summary.total_bytes) * 100)
@@ -595,7 +608,15 @@ export function TrafficPage() {
                 )}
               </div>
               <div className="space-y-2">
-                {summary.top_users.slice(0, 5).map((item) => {
+                {summary.top_users
+                  .filter(
+                    (item) =>
+                      summary.total_bytes < MIN_RANKING_ITEM_BYTES ||
+                      item.total_bytes >= MIN_RANKING_ITEM_BYTES ||
+                      userId === String(item.id)
+                  )
+                  .slice(0, 5)
+                  .map((item) => {
                   const pct =
                     summary.total_bytes > 0
                       ? Math.min(100, (item.total_bytes / summary.total_bytes) * 100)
@@ -808,9 +829,9 @@ export function TrafficPage() {
                 type="button"
                 onClick={() => void handleLoadMore()}
                 disabled={loadingMore}
-                className="btn-secondary px-5 py-2 text-xs"
+                className="btn-secondary px-5"
               >
-                <ChevronDown className="h-4 w-4" />
+                <ChevronDown />
                 {loadingMore ? '正在加载更多...' : '加载更多历史时段'}
               </button>
             </div>

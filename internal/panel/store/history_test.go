@@ -333,3 +333,60 @@ func TestDailyTrendRetainedAfterLogPruning(t *testing.T) {
 		t.Fatalf("expected n1 10-day rollup (5500 B) retained, got %+v", n1Sum)
 	}
 }
+
+func TestMinBytesFiltersNoiseAndIdleBridges(t *testing.T) {
+	s := db(t)
+	n1, n2, n3 := node(t, s, 1), node(t, s, 2), node(t, s, 3)
+	now := time.Now().UTC().Truncate(time.Minute)
+
+	// 1. Two real >= 2 MiB sessions separated by 30 minutes of 500 B/min idle Snell housekeeping noise.
+	// Without idle-minute filtering, 5-minute merge would glue all 32 minutes into one 32-minute session.
+	must(t, s.RecordAdminSnellTraffic(ctx, n1.ID, 2*1024*1024, now.Add(-40*time.Minute)))
+	for m := -39; m <= -10; m++ {
+		must(t, s.RecordAdminSnellTraffic(ctx, n1.ID, 500, now.Add(time.Duration(m)*time.Minute)))
+	}
+	must(t, s.RecordAdminSnellTraffic(ctx, n1.ID, 3*1024*1024, now.Add(-9*time.Minute)))
+
+	// 2. A standalone 64 KiB url-test probe on n2 well outside merge gap (< 1 MiB session threshold),
+	// plus an unjoined 400 KiB boundary probe on n3 near checkpoint cut.
+	must(t, s.RecordAdminSnellTraffic(ctx, n2.ID, 64*1024, now.Add(-20*time.Minute)))
+	must(t, s.RecordAdminSnellTraffic(ctx, n3.ID, 400*1024, now.Add(-3*time.Minute)))
+
+	// 3. A session straddling checkpoint cut (now - 1m): 600 KiB at now-2m + 600 KiB at now = 1200 KiB (>= 1 MiB).
+	must(t, s.RecordAdminSnellTraffic(ctx, n2.ID, 600*1024, now.Add(-2*time.Minute)))
+	must(t, s.RecordAdminSnellTraffic(ctx, n2.ID, 600*1024, now))
+
+	filter := store.TrafficUsageLogFilter{
+		Limit:    100,
+		Merge:    true,
+		MinBytes: 1024 * 1024,
+	}
+	page, err := s.QueryTrafficView(ctx, filter, true)
+	must(t, err)
+
+	// Must produce exact 3 real >= 1 MiB sessions:
+	//   - n2 straddling cut (1200 KiB, now-2m -> now)
+	//   - n1 recent session (3 MiB, now-9m)
+	//   - n1 older session (2 MiB, now-40m, NOT bridged by 500 B/min idle noise!)
+	if page.Matched != 3 || len(page.Items) != 3 {
+		t.Fatalf("expected 3 filtered >=1MiB sessions, got matched=%d items=%+v", page.Matched, page.Items)
+	}
+	if page.Items[0].NodeID != n2.ID || page.Items[0].RxBytes != 1200*1024 {
+		t.Fatalf("expected straddling session joined across checkpoint to 1200 KiB, got %+v", page.Items[0])
+	}
+	if page.Items[1].NodeID != n1.ID || page.Items[1].RxBytes != 3*1024*1024 || page.Items[1].StartTime != page.Items[1].EndTime {
+		t.Fatalf("expected unbridged 3 MiB session, got %+v", page.Items[1])
+	}
+	if page.Items[2].NodeID != n1.ID || page.Items[2].RxBytes != 2*1024*1024 || page.Items[2].StartTime != page.Items[2].EndTime {
+		t.Fatalf("expected unbridged 2 MiB session, got %+v", page.Items[2])
+	}
+
+	// Verify checkpoint path equals uninterrupted single-pass scan bit-for-bit.
+	refFilter := filter
+	refFilter.Before = "9999-12-30T23:59:59Z"
+	refPage, err := s.QueryTrafficView(ctx, refFilter, true)
+	must(t, err)
+	if !reflect.DeepEqual(page, refPage) {
+		t.Fatalf("checkpoint filtered view differs from single-pass scan:\ngot:  %+v\nwant: %+v", page.Items, refPage.Items)
+	}
+}

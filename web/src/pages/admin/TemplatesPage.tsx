@@ -193,10 +193,10 @@ export function TemplatesPage() {
               type="button"
               onClick={() => setFilterType(val)}
               aria-pressed={filterType === val}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+              className={`inline-flex h-8 items-center justify-center rounded-lg border px-3 text-xs font-medium leading-none transition-colors ${
                 filterType === val
-                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                  : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
+                  ? 'border-transparent bg-indigo-600 text-white shadow-sm dark:bg-indigo-500'
+                  : 'border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700/70'
               }`}
             >
               {label}

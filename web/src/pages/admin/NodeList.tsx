@@ -95,35 +95,35 @@ export function NodeToolbar({list, onAdd, ...refresh}: {
   return (
     <>
       <div className="admin-sticky-header node-toolbar space-y-2">
-        <div className="flex items-center gap-1.5 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <h1 className="mr-auto text-base font-bold sm:text-xl">节点管理</h1>
           {(issueCount > 0 || issues) && (
-            <button type="button" className={'btn-secondary px-2 text-xs ' + (issues ? 'border-indigo-600 bg-indigo-50 dark:border-indigo-300' : '')}
+            <button type="button" className={'btn-secondary ' + (issues ? 'border-indigo-600 bg-indigo-50 dark:border-indigo-300' : '')}
               onClick={() => patch({status: issues ? 'all' : 'issues'})} aria-pressed={issues}>
-              <CircleAlert size={15} className="hidden text-rose-700 sm:block dark:text-rose-300"/>
+              <CircleAlert className="hidden text-rose-700 sm:block dark:text-rose-300"/>
               异常 {issueCount}
             </button>
           )}
           <AutoRefreshControl {...refresh} compact paused={open || refresh.paused}/>
-          <button type="button" aria-label="添加节点" className="btn-primary px-2.5 text-xs sm:text-sm" onClick={onAdd}>
-            <Plus size={16} aria-hidden/><span>添加<span className="hidden sm:inline">节点</span></span>
+          <button type="button" aria-label="添加节点" className="btn-primary" onClick={onAdd}>
+            <Plus aria-hidden/><span>添加<span className="hidden sm:inline">节点</span></span>
           </button>
         </div>
         <div className="flex items-center gap-2">
           <label className="relative min-w-0 flex-1">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400"/>
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400"/>
             <input type="search" aria-label="搜索节点" className="input-field pl-9" placeholder="名称、IP 或域名"
               value={search} onChange={e => patch({search: e.target.value})}/>
           </label>
-          <button type="button" className={'btn-secondary px-3 ' + (selected ? 'border-indigo-600 text-indigo-700 dark:text-indigo-300' : '')}
+          <button type="button" className={'btn-secondary ' + (selected ? 'border-indigo-600 text-indigo-700 dark:text-indigo-300' : '')}
             aria-label="筛选节点" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-            <SlidersHorizontal size={16}/>筛选{selected && ' · ' + filteredNodes.length}
+            <SlidersHorizontal />筛选{selected && ' · ' + filteredNodes.length}
           </button>
         </div>
       </div>
       {!canReorder && <div className="flex items-center gap-2 break-all text-sm text-slate-600 dark:text-slate-300">
         {filters[status]} · {region === null ? '全部地区' : region || '未分地区'} · {filteredNodes.length} 个节点
-        <button onClick={clear} className="btn-secondary ml-auto shrink-0 text-xs">清空筛选</button>
+        <button onClick={clear} className="btn-secondary ml-auto shrink-0">清空筛选</button>
       </div>}
       <Modal open={open} title="筛选节点" maxWidthClass="max-w-md" onClose={() => setOpen(false)}
         footer={<><button className="btn-secondary" onClick={clear}>重置</button>

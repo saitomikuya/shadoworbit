@@ -29,7 +29,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   label = '更多',
   ariaLabel,
   align = 'right',
-  size = 'md',
+  size: _size = 'md',
   iconOnly = false,
   className = '',
 }) => {
@@ -148,14 +148,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     }
   };
 
-  const sizeClasses =
-    size === 'sm'
-      ? iconOnly
-        ? 'p-1.5 min-h-[30px] min-w-[30px]'
-        : 'px-2.5 py-1 text-xs gap-1'
-      : iconOnly
-        ? 'p-2 min-h-[34px] min-w-[34px]'
-        : 'px-2.5 py-1.5 text-xs gap-1';
+  const sizeClasses = iconOnly ? 'w-8 px-0' : 'px-2.5 gap-1';
 
   const computedAriaLabel = iconOnly
     ? ariaLabel || label

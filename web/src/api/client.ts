@@ -363,6 +363,9 @@ export const api = {
     if (query.merge_gap_minutes && query.merge_gap_minutes > 0) {
       params.set('merge_gap_minutes', String(query.merge_gap_minutes));
     }
+    if (query.min_bytes && query.min_bytes > 0) {
+      params.set('min_bytes', String(query.min_bytes));
+    }
     const qs = params.toString();
     return request<TrafficUsageLogsResponse>(`/api/v1/admin/traffic/logs${qs ? `?${qs}` : ''}`, { signal });
   },

@@ -122,11 +122,21 @@ test('高低频分级导航与节点二级操作菜单无障碍交互', async ({
   await expect(page.getByText('日常运维').first()).toBeVisible();
   await expect(page.getByText('系统与进阶').first()).toBeVisible();
   await expect(page.getByRole('link', {name:'负载均衡'})).toBeVisible();
+  const refreshBox = await page.getByRole('button', {name:'刷新', exact:true}).boundingBox();
+  const addNodeBox = await page.getByRole('button', {name:'添加节点', exact:true}).boundingBox();
+  const filterBox = await page.getByRole('button', {name:'筛选节点', exact:true}).boundingBox();
+  expect(refreshBox?.height).toBe(32);
+  expect(addNodeBox?.height).toBe(refreshBox?.height);
+  expect(filterBox?.height).toBe(refreshBox?.height);
   await accessible(page);
 
   await page.locator('.node-summary').filter({hasText:'测试节点-02'}).click();
   const moreBtn = page.getByRole('button', {name:/更多操作 · 测试节点-02/});
   await expect(moreBtn).toBeVisible();
+  const editBox = await page.getByRole('button', {name:'编辑', exact:true}).boundingBox();
+  const moreBox = await moreBtn.boundingBox();
+  expect(editBox?.height).toBe(refreshBox?.height);
+  expect(moreBox?.height).toBe(refreshBox?.height);
   await moreBtn.click();
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();

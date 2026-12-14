@@ -174,49 +174,33 @@ export function SettingsPage() {
         <button
           type="button"
           onClick={() => switchTab('general')}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-            activeTab === 'general'
-              ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800 dark:hover:bg-slate-800'
-          }`}
+          className={activeTab === 'general' ? 'btn-primary' : 'btn-secondary'}
         >
-          <Sliders className="h-4 w-4" />
+          <Sliders />
           基础与告警设置
         </button>
         <button
           type="button"
           onClick={() => switchTab('cloud-dns')}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-            activeTab === 'cloud-dns'
-              ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800 dark:hover:bg-slate-800'
-          }`}
+          className={activeTab === 'cloud-dns' ? 'btn-primary' : 'btn-secondary'}
         >
-          <Cloud className="h-4 w-4" />
+          <Cloud />
           云解析 DNS
         </button>
         <button
           type="button"
           onClick={() => switchTab('dns-rules')}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-            activeTab === 'dns-rules'
-              ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800 dark:hover:bg-slate-800'
-          }`}
+          className={activeTab === 'dns-rules' ? 'btn-primary' : 'btn-secondary'}
         >
-          <Globe2 className="h-4 w-4" />
+          <Globe2 />
           DNS 解锁规则
         </button>
         <button
           type="button"
           onClick={() => switchTab('webhooks')}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-            activeTab === 'webhooks'
-              ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800 dark:hover:bg-slate-800'
-          }`}
+          className={activeTab === 'webhooks' ? 'btn-primary' : 'btn-secondary'}
         >
-          <Bell className="h-4 w-4" />
+          <Bell />
           告警通知
         </button>
         </div>
@@ -629,11 +613,11 @@ export function SettingsPage() {
                   className="input-field font-mono text-xs"
                   value={form.agent_docker_image}
                   onChange={(e) => setForm({ ...form, agent_docker_image: e.target.value })}
-                  placeholder="saitomikuya/shadoworbit-agent:v1.2.3"
+                  placeholder="saitomikuya/shadoworbit-agent:v1.2.4"
                   required
                 />
                 <p id="settings-agent_docker_image-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.3</code>。
+                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.2.4</code>。
                 </p>
               </div>
               <div>

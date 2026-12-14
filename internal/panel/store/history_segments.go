@@ -61,6 +61,18 @@ func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCa
 			if err != nil {
 				return nil, err
 			}
+			if v.key.minBytes > 0 && v.key.gap > 0 {
+				if cutAt, ok := parseTrafficLogTime(cut); ok {
+					keepAfter := cutAt.Unix() - int64(v.key.gap)*60
+					kept := past.entries[:0]
+					for _, e := range past.entries {
+						if e.rx+e.tx >= v.key.minBytes || e.last >= keepAfter {
+							kept = append(kept, e)
+						}
+					}
+					past.entries = kept
+				}
+			}
 			past.cut, past.key, past.created = cut, v.key, now
 		}
 	}
@@ -74,6 +86,30 @@ func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCa
 	}
 	if past != nil {
 		v.joinSessions(recent, past)
+	}
+	if v.key.minBytes > 0 && v.key.gap > 0 {
+		if past != nil {
+			if cutAt, ok := parseTrafficLogTime(past.cut); ok {
+				keepAfter := cutAt.Unix() - int64(v.key.gap)*60
+				for len(v.older) > 0 && v.older[0].last >= keepAfter {
+					old := v.older[0]
+					v.older = v.older[1:]
+					if old.rx+old.tx >= v.key.minBytes {
+						recent.entries = append(recent.entries, old)
+					}
+				}
+			}
+		}
+		kept := recent.entries[:0]
+		for _, e := range recent.entries {
+			if e.rx+e.tx >= v.key.minBytes {
+				kept = append(kept, e)
+			}
+		}
+		recent.entries = kept
+		if past != nil {
+			sortEntriesDesc(recent.entries)
+		}
 	}
 	v.recent = recent.entries
 	return past, nil
@@ -394,6 +430,32 @@ func orderSessions(entries []historyEntry) {
 	}
 }
 
+func sortEntriesDesc(entries []historyEntry) {
+	slices.SortFunc(entries, func(a, b historyEntry) int {
+		if a.last != b.last {
+			if a.last > b.last {
+				return -1
+			}
+			return 1
+		}
+		if a.first != b.first {
+			if a.first > b.first {
+				return -1
+			}
+			return 1
+		}
+		if a.id > b.id {
+			return -1
+		}
+		if a.id < b.id {
+			return 1
+		}
+		return 0
+	})
+}
+
+const minActiveMinuteBytes int64 = 10 * 1024
+
 func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCache, from, before string, limit int) (*historySegment, error) {
 	from = max(from, v.key.from)
 	var (
@@ -419,6 +481,14 @@ func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCac
 	if before != "" {
 		clauses = append(clauses, "l.log_minute < ?")
 		args = append(args, before)
+	}
+	if v.key.minBytes > 0 {
+		minRow := v.key.minBytes
+		if v.key.gap > 0 {
+			minRow = min(minActiveMinuteBytes, v.key.minBytes)
+		}
+		clauses = append(clauses, "(l.rx_bytes + l.tx_bytes) >= ?")
+		args = append(args, minRow)
 	}
 
 	query := `

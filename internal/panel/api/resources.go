@@ -980,6 +980,13 @@ func parseTrafficUsageFilter(r *http.Request, includePagination bool) (store.Tra
 			}
 			filter.Limit = lim
 		}
+		if rawMinBytes := strings.TrimSpace(q.Get("min_bytes")); rawMinBytes != "" {
+			mb, err := strconv.ParseInt(rawMinBytes, 10, 64)
+			if err != nil || mb < 0 {
+				return filter, errors.New("invalid min_bytes")
+			}
+			filter.MinBytes = mb
+		}
 	}
 
 	return filter, nil

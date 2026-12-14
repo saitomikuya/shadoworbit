@@ -38,6 +38,8 @@ test('公开首屏、表格、筛选与隐私', async ({page}) => {
   await page.getByRole('button',{name:'切换表格视图'}).click();
   await page.getByRole('button',{name:'切换至深色模式'}).click();
   await page.getByRole('table').getByRole('button').first().click();
+  await expect(page.getByText('Snell + ShadowTLS').first()).toBeVisible();
+  await expect(page.getByText('SS2022 (sing-box)').first()).toBeVisible();
   await expect(page.getByText('累计下行').last()).toBeVisible();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await accessible(page);
