@@ -76,32 +76,43 @@ func (v *historyView) load(ctx context.Context, db *sql.DB, h *historyCache, lim
 			cleanup()
 			return nil, err
 		}
-		if first != nil && detach() {
-			p := &pendingHistory{id: v.id, done: make(chan struct{}), cancel: cancel}
-			h.mu.Lock()
-			if h.closed {
-				h.mu.Unlock()
-				cleanup()
-				return nil, context.Canceled
-			}
-			h.filling = p
-			h.mu.Unlock()
-			go func() {
-				defer func() {
+		if first != nil {
+			if v.includeSummary {
+				sum, sumErr := v.queryRollupSummaryTx(work, tx)
+				if sumErr != nil {
 					cleanup()
-					h.mu.Lock()
-					h.filling = nil
-					close(p.done)
-					h.mu.Unlock()
-					<-h.build
-				}()
-				// Failed or timed-out snapshots are never cached. A client
-				// following such a cursor gets the usual 409 refresh path.
-				if err := v.finish(work, tx, h); err != nil {
-					h.incomplete.Add(1)
+					return nil, sumErr
 				}
-			}()
-			return first, nil
+				v.page.Summary = sum
+				first.page.Summary = sum
+			}
+			if detach() {
+				p := &pendingHistory{id: v.id, done: make(chan struct{}), cancel: cancel}
+				h.mu.Lock()
+				if h.closed {
+					h.mu.Unlock()
+					cleanup()
+					return nil, context.Canceled
+				}
+				h.filling = p
+				h.mu.Unlock()
+				go func() {
+					defer func() {
+						cleanup()
+						h.mu.Lock()
+						h.filling = nil
+						close(p.done)
+						h.mu.Unlock()
+						<-h.build
+					}()
+					// Failed or timed-out snapshots are never cached. A client
+					// following such a cursor gets the usual 409 refresh path.
+					if err := v.finish(work, tx, h); err != nil {
+						h.incomplete.Add(1)
+					}
+				}()
+				return first, nil
+			}
 		}
 	}
 	defer cleanup()
@@ -134,4 +145,32 @@ func (v *historyView) preview(ctx context.Context, tx *sql.Tx, h *historyCache, 
 	prefix.recent = part.entries
 	prefix.partial = true
 	return &prefix, nil
+}
+
+func (v *historyView) loadStatelessPreview(ctx context.Context, db *sql.DB, h *historyCache, limit int) (*historyView, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := v.metadata(ctx, tx); err != nil {
+		return nil, err
+	}
+	if v.page.TotalStored <= 4096 {
+		return nil, nil
+	}
+	first, err := v.preview(ctx, tx, h, limit)
+	if err != nil || first == nil {
+		return nil, err
+	}
+	if v.includeSummary {
+		sum, err := v.queryRollupSummaryTx(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		first.page.Summary = sum
+	}
+	// Mark stateless so NextBefore uses timestamp cursor instead of an unstored v1.<id>.
+	first.id = ""
+	return first, nil
 }

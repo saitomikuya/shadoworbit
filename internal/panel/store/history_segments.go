@@ -26,9 +26,6 @@ type historySegment struct {
 func (v *historyView) checkpoint(h *historyCache, now time.Time) *historySegment {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if v.version != h.revision.Load() {
-		return nil
-	}
 	for _, p := range h.pasts {
 		if p == nil || now.Sub(p.created) > historyLifetime || now.Before(p.created) {
 			continue
@@ -41,11 +38,13 @@ func (v *historyView) checkpoint(h *historyCache, now time.Time) *historySegment
 }
 
 func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCache, now time.Time) (*historySegment, error) {
-	summary, err := v.queryRollupSummaryTx(ctx, tx)
-	if err != nil {
-		return nil, err
+	if v.page.Summary == nil {
+		summary, err := v.queryRollupSummaryTx(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		v.page.Summary = summary
 	}
-	v.page.Summary = summary
 	if v.summaryOnly {
 		return nil, nil
 	}
@@ -57,6 +56,7 @@ func (v *historyView) loadSegments(ctx context.Context, tx *sql.Tx, h *historyCa
 		past = v.checkpoint(h, now)
 		if past == nil {
 			cut := now.UTC().Truncate(time.Minute).Add(-time.Minute).Format(time.RFC3339)
+			var err error
 			past, err = v.scanSegment(ctx, tx, h, "", cut, 0)
 			if err != nil {
 				return nil, err
@@ -422,7 +422,7 @@ func (v *historyView) scanSegment(ctx context.Context, tx *sql.Tx, h *historyCac
 	}
 
 	query := `
-SELECT l.id, l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes, l.updated_at
+SELECT l.id, l.node_id, l.user_id, l.log_minute, l.rx_bytes, l.tx_bytes
 FROM traffic_usage_logs l`
 	if len(clauses) > 0 {
 		query += " WHERE " + strings.Join(clauses, " AND ")
@@ -444,12 +444,11 @@ FROM traffic_usage_logs l`
 	var at time.Time
 	var row historyEntry
 	var minute string
-	var updatedRaw sql.RawBytes
 	var scanned int64
 	defer func() { h.scanned.Add(scanned) }()
 	for rows.Next() {
 		scanned++
-		if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx, &updatedRaw); err != nil {
+		if err := rows.Scan(&row.id, &row.node, &row.user, &minute, &row.rx, &row.tx); err != nil {
 			return nil, mapSQLiteErr(err)
 		}
 		nodeID, userID := row.node, row.user
@@ -486,7 +485,7 @@ FROM traffic_usage_logs l`
 			}
 		}
 		if appendRow {
-			row.updated = string(updatedRaw)
+			row.updated = minute
 			part.entries = append(part.entries, row)
 		}
 	}

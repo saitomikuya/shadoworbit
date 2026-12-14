@@ -148,3 +148,31 @@ func TestHistoryCloseReleasesBackgroundReader(t *testing.T) {
 		t.Fatal("read transaction still active after close")
 	}
 }
+
+func TestHistoryIncludeSummaryReturnsInstantPrefixWithoutFullScan(t *testing.T) {
+	t.Setenv("SHADOWORBIT_READERS", "2")
+	db := openTestStore(t)
+	n := &Node{Name: "fast-summary", TokenHash: "unused", Enabled: true, BillingResetDay: 1}
+	if err := db.CreateNode(t.Context(), n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().ExecContext(t.Context(), `
+WITH RECURSIVE series(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM series WHERE i<10000)
+INSERT INTO traffic_usage_logs(node_id,user_id,log_minute,rx_bytes,tx_bytes)
+SELECT ?,0,strftime('%Y-%m-%dT%H:%M:00Z','2026-01-01',printf('+%d minutes',i*15)),i,1 FROM series`, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := db.QueryTrafficView(t.Context(), TrafficUsageLogFilter{Limit: 100, Merge: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTotal := int64(10000*10001/2 + 10000)
+	if len(page.Items) != 100 || !page.HasMore || page.Summary == nil || page.Summary.TotalBytes != wantTotal {
+		t.Fatalf("unexpected instant summary+prefix page: len=%d hasMore=%v sum=%+v", len(page.Items), page.HasMore, page.Summary)
+	}
+	// Concurrent second filter must also return full summary + 100 rows without blocking on background scan.
+	page2, err := db.QueryTrafficView(t.Context(), TrafficUsageLogFilter{NodeID: n.ID, Limit: 100, Merge: true}, true)
+	if err != nil || len(page2.Items) != 100 || page2.Summary == nil || page2.Summary.TotalBytes != wantTotal {
+		t.Fatalf("second concurrent filter failed: err=%v len=%d sum=%+v", err, len(page2.Items), page2.Summary)
+	}
+}

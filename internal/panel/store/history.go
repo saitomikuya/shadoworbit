@@ -84,17 +84,18 @@ type historyEntry struct {
 	updated                             string
 }
 type historyView struct {
-	id, before    string
-	key           historyFilter
-	created       time.Time
-	version       uint64
-	nodes         map[int64]trafficNodeMeta
-	users         map[int64]string
-	prunedCutoff  string
-	summaryOnly   bool
-	partial       bool
-	recent, older []historyEntry
-	page          HistoryPage
+	id, before     string
+	key            historyFilter
+	created        time.Time
+	version        uint64
+	nodes          map[int64]trafficNodeMeta
+	users          map[int64]string
+	prunedCutoff   string
+	summaryOnly    bool
+	includeSummary bool
+	partial        bool
+	recent, older  []historyEntry
+	page           HistoryPage
 }
 
 func (v *historyView) count() int { return len(v.recent) + len(v.older) }
@@ -105,7 +106,11 @@ func (v *historyView) entry(i int) historyEntry {
 	return v.older[i-len(v.recent)]
 }
 func (v *historyView) cost() int {
-	return cap(v.recent) + cap(v.older) + len(v.page.Summary.Buckets)
+	n := cap(v.recent) + cap(v.older)
+	if v.page.Summary != nil {
+		n += len(v.page.Summary.Buckets)
+	}
+	return n
 }
 
 type HistoryPage struct {
@@ -173,7 +178,7 @@ func (c *historyCache) store(v *historyView) {
 	c.views = views
 }
 
-func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, summaryOnly bool, previewLimit int) (*historyView, int, error) {
+func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, summaryOnly bool, previewLimit int, includeSummary bool) (*historyView, int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -181,6 +186,7 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	if summaryOnly {
 		key.gap = 0
 		f.Before = ""
+		includeSummary = true
 	}
 	h := &s.history
 	if strings.HasPrefix(f.Before, "v1.") {
@@ -204,19 +210,52 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	if v := h.lookup(key, "", f.Before, summaryOnly); v != nil {
 		return v, 0, nil
 	}
-	// One cold scan at a time caps memory and coalesces duplicate requests.
-	// Hot pages and writes never wait for this gate.
-	continuing := false
-	select {
-	case h.build <- struct{}{}:
-		defer func() {
-			if !continuing {
-				<-h.build
-			}
-		}()
-	case <-ctx.Done():
-		return nil, 0, ctx.Err()
+	if s.reader == nil || f.Before != "" {
+		previewLimit = 0
 	}
+	// If the background builder is busy filling another filter's full cursor and a spare
+	// read-only connection is available, serve an instant stateless preview + rollup summary
+	// rather than blocking the UI behind a multi-second 200k-row background scan.
+	acquired := false
+	if previewLimit > 0 && s.reader != nil && s.reader.Stats().MaxOpenConnections > 1 {
+		select {
+		case h.build <- struct{}{}:
+			acquired = true
+		default:
+			var fastID [16]byte
+			if _, err := rand.Read(fastID[:]); err != nil {
+				return nil, 0, err
+			}
+			fastView := &historyView{
+				id:             hex.EncodeToString(fastID[:]),
+				key:            key,
+				before:         f.Before,
+				version:        h.revision.Load(),
+				includeSummary: includeSummary,
+			}
+			res, err := fastView.loadStatelessPreview(ctx, s.readDB(), h, previewLimit)
+			if err != nil {
+				return nil, 0, err
+			}
+			if res != nil {
+				return res, 0, nil
+			}
+		}
+	}
+	continuing := false
+	if !acquired {
+		select {
+		case h.build <- struct{}{}:
+			acquired = true
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+	}
+	defer func() {
+		if acquired && !continuing {
+			<-h.build
+		}
+	}()
 	if v := h.lookup(key, "", f.Before, summaryOnly); v != nil {
 		return v, 0, nil
 	}
@@ -230,11 +269,15 @@ func (s *Store) historySnapshot(ctx context.Context, f TrafficUsageLogFilter, su
 	h.dirtyFrom = "\xff" // after any RFC3339 timestamp, "" invalidates everything
 	version := h.revision.Load()
 	h.mu.Unlock()
-	v := &historyView{id: hex.EncodeToString(id[:]), key: key, before: f.Before, version: version, summaryOnly: summaryOnly}
-	h.loads.Add(1)
-	if s.reader == nil || f.Before != "" {
-		previewLimit = 0
+	v := &historyView{
+		id:             hex.EncodeToString(id[:]),
+		key:            key,
+		before:         f.Before,
+		version:        version,
+		summaryOnly:    summaryOnly,
+		includeSummary: includeSummary,
 	}
+	h.loads.Add(1)
 	result, err := v.load(ctx, s.readDB(), h, previewLimit)
 	continuing = result != nil && result.partial
 	return result, 0, err
@@ -246,7 +289,7 @@ func (s *Store) QueryTrafficUsageLogsPage(ctx context.Context, f TrafficUsageLog
 }
 
 func (s *Store) QueryTrafficUsageSummary(ctx context.Context, f TrafficUsageLogFilter) (*TrafficUsageSummary, error) {
-	v, _, err := s.historySnapshot(ctx, f, true, 0)
+	v, _, err := s.historySnapshot(ctx, f, true, 0, true)
 	if err != nil {
 		return nil, err
 	}
@@ -259,10 +302,10 @@ func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, i
 		n = 500
 	}
 	previewLimit := 0
-	if !includeSummary && n <= 500 {
+	if n <= 500 {
 		previewLimit = n
 	}
-	v, start, err := s.historySnapshot(ctx, f, false, previewLimit)
+	v, start, err := s.historySnapshot(ctx, f, false, previewLimit, includeSummary)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -289,7 +332,13 @@ func (s *Store) QueryTrafficView(ctx context.Context, f TrafficUsageLogFilter, i
 	}
 	if end < v.count() {
 		p.HasMore = true
-		p.NextBefore = "v1." + v.id + "." + strconv.Itoa(end)
+		if v.partial && v.id == "" && end > 0 {
+			// Stateless fast-preview cursor uses timestamp boundary before oldest returned session start.
+			oldest := v.entry(end - 1)
+			p.NextBefore = time.Unix(oldest.first, 0).UTC().Format(time.RFC3339)
+		} else {
+			p.NextBefore = "v1." + v.id + "." + strconv.Itoa(end)
+		}
 	}
 	return p, nil
 }
