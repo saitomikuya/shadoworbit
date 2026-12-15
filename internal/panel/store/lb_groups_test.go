@@ -395,3 +395,75 @@ func TestLBGroupDNSUnlockSyncAndMemberNodeBidirectionalSync(t *testing.T) {
 		t.Fatalf("expected rollback on collision, got public_port=%d", n1AfterRollback.SnellConfig.PublicPort)
 	}
 }
+
+func TestLBGroupSocks5UnlockSyncAndMemberBidirectionalSync(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	n1 := mustCreateTestNode(t, s, "SG-1", "tok-sg1", 19201)
+	n2 := mustCreateTestNode(t, s, "SG-2", "tok-sg2", 19202)
+
+	grp := &LBGroup{
+		Name:             "SG-Cluster",
+		Enabled:          true,
+		DNSDomain:        "sg.example.com",
+		DNSTTL:           60,
+		Strategy:         protocol.LBStrategyRemainingBalance,
+		DNSUnlockEnabled: true,
+		DNSUnlockMode:    protocol.UnlockModeSocks5,
+		Socks5UnlockConfig: protocol.Socks5UnlockConfig{
+			Server:   "10.0.8.8",
+			Port:     1080,
+			Username: "sg-u",
+			Password: "sg-p",
+		},
+		DNSExtraRules: []string{"netflix.com"},
+	}
+	if _, err := s.CreateLBGroup(ctx, grp, []int64{n1.ID, n2.ID}); err != nil {
+		t.Fatalf("CreateLBGroup: %v", err)
+	}
+
+	for _, id := range []int64{n1.ID, n2.ID} {
+		got, err := s.GetNodeByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.DNSUnlockMode != protocol.UnlockModeSocks5 ||
+			got.Socks5UnlockConfig.Server != "10.0.8.8" ||
+			got.Socks5UnlockConfig.Port != 1080 ||
+			got.Socks5UnlockConfig.Username != "sg-u" ||
+			got.Socks5UnlockConfig.Password != "sg-p" {
+			t.Fatalf("member %d did not receive SOCKS5 config: %+v", id, got)
+		}
+	}
+
+	res, err := s.UpdateNodeTxWithLBSync(ctx, n1.ID, func(existing *Node) (*Node, error) {
+		upd := *existing
+		upd.Socks5UnlockConfig.Port = 2080
+		upd.Socks5UnlockConfig.Password = "sg-p2"
+		upd.ConfigRevision = existing.ConfigRevision + 1
+		return &upd, nil
+	})
+	if err != nil {
+		t.Fatalf("UpdateNodeTxWithLBSync: %v", err)
+	}
+	if res.SyncedLBGroupID == nil || len(res.SyncedNodeIDs) != 2 {
+		t.Fatalf("expected LB group sync on SOCKS5 change, got %+v", res)
+	}
+
+	reloadedGrp, err := s.GetLBGroupByID(ctx, grp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloadedGrp.Socks5UnlockConfig.Port != 2080 || reloadedGrp.Socks5UnlockConfig.Password != "sg-p2" {
+		t.Fatalf("expected LB group updated with new SOCKS5 config, got %+v", reloadedGrp.Socks5UnlockConfig)
+	}
+
+	gotN2, err := s.GetNodeByID(ctx, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotN2.Socks5UnlockConfig.Port != 2080 || gotN2.Socks5UnlockConfig.Password != "sg-p2" {
+		t.Fatalf("expected sibling node updated with new SOCKS5 config, got %+v", gotN2.Socks5UnlockConfig)
+	}
+}

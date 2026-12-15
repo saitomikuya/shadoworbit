@@ -170,13 +170,24 @@ func (h *Hub) buildConfigSyncWithCache(ctx context.Context, nodeID int64, cache 
 		}
 	}
 
+	unlockMode := strings.TrimSpace(node.DNSUnlockMode)
+	if unlockMode == "" {
+		unlockMode = protocol.UnlockModeDNS
+	}
+	var socks5Cfg protocol.Socks5UnlockConfig
+	if node.DNSUnlockEnabled && unlockMode == protocol.UnlockModeSocks5 {
+		socks5Cfg = node.Socks5UnlockConfig
+	}
+
 	return protocol.ServerConfigSync{
 		ConfigRevision: node.ConfigRevision,
 		Snell:          snell,
 		SS:             ss,
 		DNS: protocol.DNSConfig{
 			UnlockEnabled: node.DNSUnlockEnabled,
+			UnlockMode:    unlockMode,
 			UnlockServer:  node.DNSUnlockServer,
+			Socks5:        socks5Cfg,
 			Rules:         rules,
 			UpstreamDNS:   upstreamDNS,
 			LocalPort:     localPort,

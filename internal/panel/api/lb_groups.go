@@ -54,11 +54,13 @@ type lbGroupDTO struct {
 	SwitchDiffBytes          int64                  `json:"switch_diff_bytes"`
 	SwitchCooldownMinutes    int                    `json:"switch_cooldown_minutes"`
 	FailoverThresholdPercent int                    `json:"failover_threshold_percent"`
-	SnellConfig              protocol.SnellConfig   `json:"snell_config"`
-	SSConfig                 protocol.SSConfig      `json:"ss_config"`
-	DNSUnlockEnabled         bool                   `json:"dns_unlock_enabled"`
-	DNSUnlockServer          string                 `json:"dns_unlock_server"`
-	DNSRuleGroupID           *int64                 `json:"dns_rule_group_id"`
+	SnellConfig              protocol.SnellConfig        `json:"snell_config"`
+	SSConfig                 protocol.SSConfig           `json:"ss_config"`
+	DNSUnlockEnabled         bool                        `json:"dns_unlock_enabled"`
+	DNSUnlockMode            string                      `json:"dns_unlock_mode"`
+	DNSUnlockServer          string                      `json:"dns_unlock_server"`
+	Socks5UnlockConfig       protocol.Socks5UnlockConfig `json:"socks5_unlock_config"`
+	DNSRuleGroupID           *int64                      `json:"dns_rule_group_id"`
 	DNSExtraRules            []string               `json:"dns_extra_rules"`
 	PinnedNodeID             *int64                 `json:"pinned_node_id"`
 	ActiveNodeID             *int64                 `json:"active_node_id"`
@@ -87,11 +89,13 @@ type lbGroupUpsertRequest struct {
 	SwitchDiffBytes          *int64               `json:"switch_diff_bytes"`
 	SwitchCooldownMinutes    *int                 `json:"switch_cooldown_minutes"`
 	FailoverThresholdPercent *int                 `json:"failover_threshold_percent"`
-	SnellConfig              protocol.SnellConfig `json:"snell_config"`
-	SSConfig                 protocol.SSConfig    `json:"ss_config"`
-	DNSUnlockEnabled         bool                 `json:"dns_unlock_enabled"`
-	DNSUnlockServer          string               `json:"dns_unlock_server"`
-	DNSRuleGroupID           *int64               `json:"dns_rule_group_id"`
+	SnellConfig              protocol.SnellConfig        `json:"snell_config"`
+	SSConfig                 protocol.SSConfig           `json:"ss_config"`
+	DNSUnlockEnabled         bool                        `json:"dns_unlock_enabled"`
+	DNSUnlockMode            string                      `json:"dns_unlock_mode"`
+	DNSUnlockServer          string                      `json:"dns_unlock_server"`
+	Socks5UnlockConfig       protocol.Socks5UnlockConfig `json:"socks5_unlock_config"`
+	DNSRuleGroupID           *int64                      `json:"dns_rule_group_id"`
 	DNSExtraRules            []string             `json:"dns_extra_rules"`
 	MemberNodeIDs            []int64              `json:"member_node_ids"`
 }
@@ -503,15 +507,18 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 		}
 	}
 
-	// Reuse node protocol config validator for PSK, cipher, iPSK, SNI, and port collision checks.
+	// Reuse node protocol config validator for PSK, cipher, iPSK, SNI, SOCKS5, and port collision checks.
 	tmpNode := store.Node{
-		Enabled:          enabled,
-		Name:             name,
-		TrafficCountMode: protocol.TrafficCountBoth,
-		ThresholdAction:  protocol.ThresholdActionStopAll,
-		BillingResetDay:  1,
-		SnellConfig:      snell,
-		SSConfig:         ss,
+		Enabled:            enabled,
+		Name:               name,
+		TrafficCountMode:   protocol.TrafficCountBoth,
+		ThresholdAction:    protocol.ThresholdActionStopAll,
+		BillingResetDay:    1,
+		SnellConfig:        snell,
+		SSConfig:           ss,
+		DNSUnlockEnabled:   req.DNSUnlockEnabled,
+		DNSUnlockMode:      req.DNSUnlockMode,
+		Socks5UnlockConfig: req.Socks5UnlockConfig,
 	}
 	if err := validateNodeConfig(&tmpNode); err != nil {
 		return nil, nil, err
@@ -540,7 +547,9 @@ func parseAndValidateLBGroupRequest(req lbGroupUpsertRequest) (*store.LBGroup, [
 		SnellConfig:              snell,
 		SSConfig:                 ss,
 		DNSUnlockEnabled:         req.DNSUnlockEnabled,
+		DNSUnlockMode:            tmpNode.DNSUnlockMode,
 		DNSUnlockServer:          strings.TrimSpace(req.DNSUnlockServer),
+		Socks5UnlockConfig:       tmpNode.Socks5UnlockConfig,
 		DNSRuleGroupID:           req.DNSRuleGroupID,
 		DNSExtraRules:            extraRules,
 	}, req.MemberNodeIDs, nil
@@ -631,6 +640,11 @@ func (s *server) buildLBGroupDTO(g store.LBGroup, nodeByID map[int64]store.Node)
 		extraRules = []string{}
 	}
 
+	unlockMode := g.DNSUnlockMode
+	if unlockMode == "" {
+		unlockMode = protocol.UnlockModeDNS
+	}
+
 	return lbGroupDTO{
 		DNSProgress:              s.sched.DNSStatus(g.ID, true),
 		ID:                       g.ID,
@@ -649,7 +663,9 @@ func (s *server) buildLBGroupDTO(g store.LBGroup, nodeByID map[int64]store.Node)
 		SnellConfig:              g.SnellConfig,
 		SSConfig:                 g.SSConfig,
 		DNSUnlockEnabled:         g.DNSUnlockEnabled,
+		DNSUnlockMode:            unlockMode,
 		DNSUnlockServer:          g.DNSUnlockServer,
+		Socks5UnlockConfig:       g.Socks5UnlockConfig,
 		DNSRuleGroupID:           g.DNSRuleGroupID,
 		DNSExtraRules:            extraRules,
 		PinnedNodeID:             g.PinnedNodeID,

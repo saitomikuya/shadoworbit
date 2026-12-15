@@ -31,6 +31,7 @@ import (
 	"github.com/coder/websocket"
 
 	"snell-panel/internal/agent/dnsproxy"
+	"snell-panel/internal/agent/sniproxy"
 	"snell-panel/internal/agent/supervisor"
 	"snell-panel/internal/agent/updater"
 	"snell-panel/internal/protocol"
@@ -385,6 +386,31 @@ func (f *fakeCollectorManager) SetStatsEnabled(enabled bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statsEnabled = append(f.statsEnabled, enabled)
+}
+
+type fakeSNIProxyManager struct {
+	mu       sync.Mutex
+	calls    []sniproxy.Config
+	active   bool
+	applyErr error
+}
+
+func (f *fakeSNIProxyManager) ApplyConfig(cfg sniproxy.Config) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, cfg)
+	if f.applyErr != nil {
+		f.active = false
+		return false, f.applyErr
+	}
+	f.active = cfg.Enabled
+	return f.active, nil
+}
+
+func (f *fakeSNIProxyManager) Active() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.active
 }
 
 func TestConfigCoordinatorOrderingReconciliationRevisionsAndRollback(t *testing.T) {
@@ -2636,6 +2662,110 @@ func TestAgentNewFlagsHealthCheckAndHostTFO(t *testing.T) {
 		}
 		if val, ok := checkHostTCPFastOpen(p); !ok || val != 1 {
 			t.Fatalf("expected (1, true), got (%d, %v)", val, ok)
+		}
+	})
+}
+
+func TestConfigCoordinatorSocks5SNIProxyLifecycle(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	newCoord := func(sni *fakeSNIProxyManager) (*configCoordinator, *fakeDNSManager) {
+		dns := &fakeDNSManager{port: 15353}
+		sup := &fakeSupervisorManager{}
+		col := &fakeCollectorManager{}
+		initialDNS := dnsproxy.Config{ListenHost: "127.0.0.1", ListenPort: 15353, UpstreamDNS: dnsproxy.DefaultUpstreamDNS}
+		coord := newConfigCoordinator(dns, sup, col, nil, logger, initialDNS, 15353, 10085, t.TempDir())
+		coord.SetSNIProxy(sni)
+		return coord, dns
+	}
+
+	t.Run("port 53 activates SNI proxy and sets synthetic 127.0.0.1", func(t *testing.T) {
+		sni := &fakeSNIProxyManager{}
+		coord, dns := newCoord(sni)
+		cfg := protocol.ServerConfigSync{
+			ConfigRevision: 1,
+			Snell:          protocol.SnellConfig{Enabled: true, PublicPort: 18443},
+			SS:             protocol.SSConfig{Enabled: true, TCPPort: 28443, UDPPort: 28444},
+			DNS: protocol.DNSConfig{
+				LocalPort:     53,
+				UnlockEnabled: true,
+				UnlockMode:    protocol.UnlockModeSocks5,
+				Socks5:        protocol.Socks5UnlockConfig{Server: "10.0.0.5", Port: 1080},
+				Rules:         []string{"netflix.com"},
+			},
+		}
+		if err := coord.Apply(context.Background(), cfg, true); err != nil {
+			t.Fatalf("Apply rev 1 failed: %v", err)
+		}
+		if !sni.Active() || len(sni.calls) != 1 || !sni.calls[0].Enabled {
+			t.Fatalf("expected SNI proxy active after rev 1, calls=%+v", sni.calls)
+		}
+		lastDNS := dns.applyCalls[len(dns.applyCalls)-1]
+		if lastDNS.SyntheticIPv4 != "127.0.0.1" {
+			t.Fatalf("expected dnsproxy SyntheticIPv4=127.0.0.1, got %q", lastDNS.SyntheticIPv4)
+		}
+
+		// Switching back to dns mode disables SNI proxy and clears SyntheticIPv4 immediately.
+		cfg2 := cfg
+		cfg2.ConfigRevision = 2
+		cfg2.DNS.UnlockMode = protocol.UnlockModeDNS
+		if err := coord.Apply(context.Background(), cfg2, true); err != nil {
+			t.Fatalf("Apply rev 2 failed: %v", err)
+		}
+		if sni.Active() {
+			t.Fatal("expected SNI proxy deactivated in dns mode")
+		}
+		if got := dns.applyCalls[len(dns.applyCalls)-1].SyntheticIPv4; got != "" {
+			t.Fatalf("expected empty SyntheticIPv4 in dns mode, got %q", got)
+		}
+	})
+
+	t.Run("non-53 DNS port, 443 conflict, or bind failure degrades cleanly without failing sync", func(t *testing.T) {
+		// 1. LocalPort = 15353
+		sni1 := &fakeSNIProxyManager{}
+		coord1, dns1 := newCoord(sni1)
+		base := protocol.ServerConfigSync{
+			ConfigRevision: 1,
+			Snell:          protocol.SnellConfig{Enabled: true, PublicPort: 18443},
+			SS:             protocol.SSConfig{Enabled: true, TCPPort: 28443, UDPPort: 28444},
+			DNS: protocol.DNSConfig{
+				LocalPort:     15353,
+				UnlockEnabled: true,
+				UnlockMode:    protocol.UnlockModeSocks5,
+				Socks5:        protocol.Socks5UnlockConfig{Server: "10.0.0.5", Port: 1080},
+				Rules:         []string{"netflix.com"},
+			},
+		}
+		if err := coord1.Apply(context.Background(), base, false); err != nil {
+			t.Fatalf("Apply with port 15353 failed: %v", err)
+		}
+		if sni1.Active() || dns1.applyCalls[len(dns1.applyCalls)-1].SyntheticIPv4 != "" {
+			t.Fatal("expected SNI proxy inactive on non-53 DNS port")
+		}
+
+		// 2. SS.TCPPort = 443 conflict on port 53
+		sni2 := &fakeSNIProxyManager{}
+		coord2, dns2 := newCoord(sni2)
+		conflict := base
+		conflict.DNS.LocalPort = 53
+		conflict.SS.TCPPort = 443
+		if err := coord2.Apply(context.Background(), conflict, false); err != nil {
+			t.Fatalf("Apply with 443 conflict failed: %v", err)
+		}
+		if sni2.Active() || dns2.applyCalls[len(dns2.applyCalls)-1].SyntheticIPv4 != "" {
+			t.Fatal("expected SNI proxy inactive when port 443 is used by SS")
+		}
+
+		// 3. Port 53 free, but host port 80/443 bind returns error -> graceful degradation
+		sni3 := &fakeSNIProxyManager{applyErr: errors.New("address already in use")}
+		coord3, dns3 := newCoord(sni3)
+		bindErrCfg := base
+		bindErrCfg.DNS.LocalPort = 53
+		if err := coord3.Apply(context.Background(), bindErrCfg, false); err != nil {
+			t.Fatalf("expected graceful degradation on SNI bind error, got %v", err)
+		}
+		if sni3.Active() || dns3.applyCalls[len(dns3.applyCalls)-1].SyntheticIPv4 != "" {
+			t.Fatal("expected SyntheticIPv4 empty when SNI proxy bind fails")
 		}
 	})
 }

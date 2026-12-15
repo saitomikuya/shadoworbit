@@ -22,6 +22,7 @@ import (
 
 	"snell-panel/internal/agent/collector"
 	"snell-panel/internal/agent/dnsproxy"
+	"snell-panel/internal/agent/sniproxy"
 	"snell-panel/internal/agent/supervisor"
 	"snell-panel/internal/agent/updater"
 	"snell-panel/internal/agent/wsclient"
@@ -645,6 +646,16 @@ func runWithOptions(
 		cfg.StatsPort,
 		cfg.DataDir,
 	)
+	sniSrv := sniproxy.New(sniproxy.Options{Logger: logger})
+	sniStopped := false
+	defer func() {
+		if !sniStopped {
+			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = sniSrv.Stop(sctx)
+			scancel()
+		}
+	}()
+	coord.SetSNIProxy(sniSrv)
 
 	// *supervisor.Supervisor directly satisfies updater.KernelController.
 	var _ updater.KernelController = sup
@@ -831,6 +842,11 @@ func runWithOptions(
 			logger.Warn("could not close meter status", "error", err)
 		}
 	}
+
+	if err := sniSrv.Stop(shutdownCtx); err != nil {
+		logger.Warn("sniproxy shutdown error", "error", err)
+	}
+	sniStopped = true
 
 	if err := dnsSrv.Stop(shutdownCtx); err != nil {
 		logger.Warn("dnsproxy shutdown error", "error", err)

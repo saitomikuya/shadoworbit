@@ -30,12 +30,14 @@ type Node struct {
 	Enabled                bool                   `json:"enabled"`
 	Status                 string                 `json:"status"`
 	PausedReason           string                 `json:"paused_reason"`
-	SnellConfig            protocol.SnellConfig   `json:"snell_config"`
-	SSConfig               protocol.SSConfig      `json:"ss_config"`
-	DNSUnlockEnabled       bool                   `json:"dns_unlock_enabled"`
-	DNSUnlockServer        string                 `json:"dns_unlock_server"`
-	DNSRuleGroupID         *int64                 `json:"dns_rule_group_id"`
-	DNSExtraRules          []string               `json:"dns_extra_rules"`
+	SnellConfig            protocol.SnellConfig        `json:"snell_config"`
+	SSConfig               protocol.SSConfig           `json:"ss_config"`
+	DNSUnlockEnabled       bool                        `json:"dns_unlock_enabled"`
+	DNSUnlockMode          string                      `json:"dns_unlock_mode"`
+	DNSUnlockServer        string                      `json:"dns_unlock_server"`
+	Socks5UnlockConfig     protocol.Socks5UnlockConfig `json:"socks5_unlock_config"`
+	DNSRuleGroupID         *int64                      `json:"dns_rule_group_id"`
+	DNSExtraRules          []string                    `json:"dns_extra_rules"`
 	TrafficLimitBytes      int64                  `json:"traffic_limit_bytes"`
 	TrafficThresholdBytes  int64                  `json:"traffic_threshold_bytes"`
 	TrafficCountMode       string                 `json:"traffic_count_mode"`
@@ -297,12 +299,14 @@ type LBGroupSummary struct {
 
 // LBGroupSharedConfig captures the protocol and DNS unlock settings synchronized across all members of an LB group.
 type LBGroupSharedConfig struct {
-	SnellConfig      protocol.SnellConfig
-	SSConfig         protocol.SSConfig
-	DNSUnlockEnabled bool
-	DNSUnlockServer  string
-	DNSRuleGroupID   *int64
-	DNSExtraRules    []string
+	SnellConfig        protocol.SnellConfig
+	SSConfig           protocol.SSConfig
+	DNSUnlockEnabled   bool
+	DNSUnlockMode      string
+	DNSUnlockServer    string
+	Socks5UnlockConfig protocol.Socks5UnlockConfig
+	DNSRuleGroupID     *int64
+	DNSExtraRules      []string
 }
 
 // NodeUpdateResult holds the updated node along with optional LB cluster sync metadata.
@@ -328,12 +332,14 @@ type LBGroup struct {
 	SwitchDiffBytes          int64                `json:"switch_diff_bytes"`
 	SwitchCooldownMinutes    int                  `json:"switch_cooldown_minutes"`
 	FailoverThresholdPercent int                  `json:"failover_threshold_percent"`
-	SnellConfig              protocol.SnellConfig `json:"snell_config"`
-	SSConfig                 protocol.SSConfig    `json:"ss_config"`
-	DNSUnlockEnabled         bool                 `json:"dns_unlock_enabled"`
-	DNSUnlockServer          string               `json:"dns_unlock_server"`
-	DNSRuleGroupID           *int64               `json:"dns_rule_group_id"`
-	DNSExtraRules            []string             `json:"dns_extra_rules"`
+	SnellConfig              protocol.SnellConfig        `json:"snell_config"`
+	SSConfig                 protocol.SSConfig           `json:"ss_config"`
+	DNSUnlockEnabled         bool                        `json:"dns_unlock_enabled"`
+	DNSUnlockMode            string                      `json:"dns_unlock_mode"`
+	DNSUnlockServer          string                      `json:"dns_unlock_server"`
+	Socks5UnlockConfig       protocol.Socks5UnlockConfig `json:"socks5_unlock_config"`
+	DNSRuleGroupID           *int64                      `json:"dns_rule_group_id"`
+	DNSExtraRules            []string                    `json:"dns_extra_rules"`
 	PinnedNodeID             *int64               `json:"pinned_node_id"`
 	ActiveNodeID             *int64               `json:"active_node_id"`
 	ActiveRecords            []LBActiveRecord     `json:"active_records"`

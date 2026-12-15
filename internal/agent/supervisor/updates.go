@@ -96,7 +96,7 @@ func (s *Supervisor) CheckStagedConfig(ctx context.Context, req protocol.ServerK
 	if !active || !cfg.SS.Enabled {
 		return nil
 	}
-	buf, err := renderSingBoxJSONWithLogLevel(cfg.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, parseSingBoxVersionGTE112(firstNonEmptyLine(out)), true, s.opts.SingBoxLogLevel)
+	buf, err := renderSingBoxJSONForSync(cfg, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, parseSingBoxVersionGTE112(firstNonEmptyLine(out)), true, s.opts.SingBoxLogLevel)
 	if err != nil {
 		return errors.New("candidate configuration render failed")
 	}

@@ -120,6 +120,52 @@ func TestZeroInterruptionSnellIsolation(t *testing.T) {
 	}
 }
 
+func TestZeroInterruptionSnellIsolation_Socks5RuleReload(t *testing.T) {
+	env := newHelperEnv(t)
+	rec := &eventRecorder{}
+	sup := newTestSupervisor(t, env, rec, nil)
+	ctx := context.Background()
+
+	cfg1 := testSyncConfig(t)
+	cfg1.DNS.UnlockEnabled = true
+	cfg1.DNS.UnlockMode = protocol.UnlockModeSocks5
+	cfg1.DNS.Socks5 = protocol.Socks5UnlockConfig{Server: "10.0.0.5", Port: 1080}
+	cfg1.DNS.Rules = []string{"netflix.com"}
+	if err := sup.ApplyConfig(ctx, cfg1); err != nil {
+		t.Fatalf("ApplyConfig v1 failed: %v", err)
+	}
+	waitUntil(t, 10*time.Second, "initial start events", func() bool {
+		return len(env.startEvents(protocol.KernelSnellServer)) == 1 &&
+			len(env.startEvents(protocol.KernelShadowTLS)) == 1 &&
+			len(env.startEvents(protocol.KernelSingBox)) == 1
+	})
+
+	snellPID1 := kernelPID(t, sup, protocol.KernelSnellServer)
+	stlsPID1 := kernelPID(t, sup, protocol.KernelShadowTLS)
+	sbPID1 := kernelPID(t, sup, protocol.KernelSingBox)
+
+	// Changing SOCKS5 rules restarts ONLY sing-box; snell-server and shadow-tls keep their PIDs.
+	cfg2 := cfg1
+	cfg2.ConfigRevision = 2
+	cfg2.DNS.Rules = []string{"netflix.com", "disneyplus.com"}
+	if err := sup.ApplyConfig(ctx, cfg2); err != nil {
+		t.Fatalf("ApplyConfig v2 failed: %v", err)
+	}
+	waitUntil(t, 10*time.Second, "sing-box restart on socks5 rule update", func() bool {
+		return len(env.startEvents(protocol.KernelSingBox)) == 2
+	})
+
+	if kernelPID(t, sup, protocol.KernelSnellServer) != snellPID1 {
+		t.Fatalf("snell-server PID changed on SOCKS5 rule reload")
+	}
+	if kernelPID(t, sup, protocol.KernelShadowTLS) != stlsPID1 {
+		t.Fatalf("shadow-tls PID changed on SOCKS5 rule reload")
+	}
+	if sbPID2 := kernelPID(t, sup, protocol.KernelSingBox); sbPID2 == 0 || sbPID2 == sbPID1 {
+		t.Fatalf("expected sing-box PID to change on SOCKS5 rule reload: old=%d new=%d", sbPID1, sbPID2)
+	}
+}
+
 func TestIndependentEnableDisable_StopSSOnlyVsStopAll(t *testing.T) {
 	env := newHelperEnv(t)
 	rec := &eventRecorder{}

@@ -34,6 +34,12 @@ const (
 	DNSIPPrefAuto       = "auto"
 )
 
+// Node streaming unlock modes.
+const (
+	UnlockModeDNS    = "dns"
+	UnlockModeSocks5 = "socks5"
+)
+
 // Shadowsocks 2022 ciphers.
 const (
 	CipherAES128GCM = "2022-blake3-aes-128-gcm"
@@ -184,4 +190,9 @@ func IsValidLBStrategy(s string) bool {
 // IsValidDDNSRecordType reports whether t is a supported node DDNS record type.
 func IsValidDDNSRecordType(t string) bool {
 	return t == DDNSRecordTypeA || t == DDNSRecordTypeAAAA || t == DDNSRecordTypeDual
+}
+
+// IsValidUnlockMode reports whether m is a supported streaming unlock mode.
+func IsValidUnlockMode(m string) bool {
+	return m == UnlockModeDNS || m == UnlockModeSocks5
 }

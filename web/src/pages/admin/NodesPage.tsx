@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { NodeGrants, type GrantMode } from './NodeGrants';
+import { UnlockConfigFields } from './UnlockConfigFields';
 import { usePrivateDetail } from './usePrivateDetail';
 import { api, ApiError } from '../../api/client';
 import type {
@@ -38,10 +39,12 @@ import type {
   SnellConfig,
   SnellObfs,
   SnellVersion,
+  Socks5UnlockConfig,
   SSConfig,
   SSCipher,
   ThresholdAction,
   TrafficCountMode,
+  UnlockMode,
 } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { DNSStatus } from './DNSStatus';
@@ -64,6 +67,7 @@ import {
   randomAlnum,
   randomBase64,
 } from '../../utils/format';
+import { normalizeSocks5Payload, validateUnlockConfig } from '../../utils/socks5';
 
 const STRATEGY_SHORT_LABELS: Record<LBStrategy, string> = {
   remaining_balance: '动态均衡',
@@ -115,7 +119,14 @@ function makeDefaultForm(sortOrder = 0): NodeUpsertRequest {
       tfo: true,
     },
     dns_unlock_enabled: false,
+    dns_unlock_mode: 'dns',
     dns_unlock_server: '',
+    socks5_unlock_config: {
+      server: '',
+      port: 1080,
+      username: '',
+      password: '',
+    },
     dns_rule_group_id: null,
     dns_extra_rules: [],
     traffic_limit_bytes: 0,
@@ -164,7 +175,14 @@ function nodeToForm(n: NodeDTO): NodeUpsertRequest {
       tfo: Boolean(n.ss_config.tfo),
     },
     dns_unlock_enabled: n.dns_unlock_enabled,
+    dns_unlock_mode: n.dns_unlock_mode === 'socks5' ? 'socks5' : 'dns',
     dns_unlock_server: n.dns_unlock_server,
+    socks5_unlock_config: {
+      server: n.socks5_unlock_config?.server || '',
+      port: n.socks5_unlock_config?.port || 1080,
+      username: n.socks5_unlock_config?.username || '',
+      password: n.socks5_unlock_config?.password || '',
+    },
     dns_rule_group_id: n.dns_rule_group_id,
     dns_extra_rules: n.dns_extra_rules || [],
     traffic_limit_bytes: n.traffic_limit_bytes,
@@ -212,7 +230,14 @@ export function NodesPage() {
   const [clusterSnell, setClusterSnell] = useState<SnellConfig>(() => makeDefaultForm().snell_config);
   const [clusterSS, setClusterSS] = useState<SSConfig>(() => makeDefaultForm().ss_config);
   const [clusterDnsUnlockEnabled, setClusterDnsUnlockEnabled] = useState(false);
+  const [clusterDnsUnlockMode, setClusterDnsUnlockMode] = useState<UnlockMode>('dns');
   const [clusterDnsUnlockServer, setClusterDnsUnlockServer] = useState('');
+  const [clusterSocks5Unlock, setClusterSocks5Unlock] = useState<Socks5UnlockConfig>({
+    server: '',
+    port: 1080,
+    username: '',
+    password: '',
+  });
   const [clusterDnsRuleGroupId, setClusterDnsRuleGroupId] = useState<number | null>(null);
   const [clusterDnsExtraRulesText, setClusterDnsExtraRulesText] = useState('');
   const [clusterSaving, setClusterSaving] = useState(false);
@@ -382,8 +407,9 @@ export function NodesPage() {
     setEditOpen(true);
   };
 
-  const openClone = (n: NodeDTO) => {
-    cancelDetail();
+  const openClone = async (node: NodeDTO) => {
+    const n = await fetchDetail((signal) => api.getNode(node.id, signal));
+    if (!n) return;
     const nextSort = nodes.length > 0 ? Math.max(...nodes.map((x) => x.sort_order)) + 1 : 0;
     const cloned = nodeToForm(n);
     cloned.name = `${n.name}-副本`;
@@ -578,6 +604,16 @@ export function NodesPage() {
       setActiveTab('traffic');
       return;
     }
+    const socks5Err = validateUnlockConfig(
+      form.dns_unlock_enabled,
+      form.dns_unlock_mode,
+      form.socks5_unlock_config,
+    );
+    if (socks5Err) {
+      toast.error(socks5Err);
+      setActiveTab('dns');
+      return;
+    }
     const payload: NodeUpsertRequest = {
       ...form,
       name: form.name.trim(),
@@ -603,7 +639,9 @@ export function NodesPage() {
         tcp_port: ssTcpPort,
         udp_port: ssUdpPort,
       },
+      dns_unlock_mode: form.dns_unlock_mode,
       dns_unlock_server: form.dns_unlock_server.trim(),
+      socks5_unlock_config: normalizeSocks5Payload(form.socks5_unlock_config),
       dns_rule_group_id: form.dns_rule_group_id ?? null,
       dns_extra_rules: extraRulesText
         .split('\n')
@@ -685,7 +723,14 @@ export function NodesPage() {
       tfo: Boolean(g.ss_config.tfo),
     });
     setClusterDnsUnlockEnabled(Boolean(g.dns_unlock_enabled));
+    setClusterDnsUnlockMode(g.dns_unlock_mode === 'socks5' ? 'socks5' : 'dns');
     setClusterDnsUnlockServer(g.dns_unlock_server || '');
+    setClusterSocks5Unlock({
+      server: g.socks5_unlock_config?.server || '',
+      port: g.socks5_unlock_config?.port || 1080,
+      username: g.socks5_unlock_config?.username || '',
+      password: g.socks5_unlock_config?.password || '',
+    });
     setClusterDnsRuleGroupId(g.dns_rule_group_id ?? null);
     setClusterDnsExtraRulesText((g.dns_extra_rules || []).join('\n'));
   };
@@ -711,6 +756,16 @@ export function NodesPage() {
     ) {
       toast.error('SS2022 端口必须为 0 到 65535 之间的整数');
       setClusterEditTab('ss');
+      return;
+    }
+    const clusterSocks5Err = validateUnlockConfig(
+      clusterDnsUnlockEnabled,
+      clusterDnsUnlockMode,
+      clusterSocks5Unlock,
+    );
+    if (clusterSocks5Err) {
+      toast.error(clusterSocks5Err);
+      setClusterEditTab('dns');
       return;
     }
     setClusterSaving(true);
@@ -740,7 +795,9 @@ export function NodesPage() {
           udp_port: ssUdpPort,
         },
         dns_unlock_enabled: clusterDnsUnlockEnabled,
+        dns_unlock_mode: clusterDnsUnlockMode,
         dns_unlock_server: clusterDnsUnlockServer.trim(),
+        socks5_unlock_config: normalizeSocks5Payload(clusterSocks5Unlock),
         dns_rule_group_id: clusterDnsRuleGroupId ?? null,
         dns_extra_rules: clusterDnsExtraRulesText
           .split('\n')
@@ -1103,83 +1160,38 @@ export function NodesPage() {
   );
 
   const renderDnsFields = (vals: {
+    idPrefix: string;
     enabled: boolean;
+    mode: UnlockMode;
     server: string;
+    socks5: Socks5UnlockConfig;
     ruleGroupId: number | null;
     extraRulesText: string;
     onEnabledChange: (v: boolean) => void;
+    onModeChange: (v: UnlockMode) => void;
     onServerChange: (v: string) => void;
+    onSocks5Change: (v: Socks5UnlockConfig) => void;
     onRuleGroupChange: (v: number | null) => void;
     onExtraRulesChange: (v: string) => void;
     isCluster?: boolean;
   }) => (
-    <div className="space-y-4">
-      <label className="flex items-center gap-2 text-sm font-medium">
-        <input
-          type="checkbox"
-          checked={vals.enabled}
-          onChange={(e) => vals.onEnabledChange(e.target.checked)}
-          className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-        />
-        启用内置本地回环 DNS 流媒体解锁分流器
-      </label>
-      {vals.enabled && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-          提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
-          <code className="font-mono">53</code> 端口（写入{' '}
-          <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
-          53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
-          <code className="font-mono">53</code>。
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="nodes-server" className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
-          <input id="nodes-server"
-            type="text"
-            className="input-field font-mono text-xs"
-            value={vals.server}
-            onChange={(e) => vals.onServerChange(e.target.value)}
-            placeholder="例如：1.2.3.4:53 或 1.2.3.4:5353"
-          />
-        </div>
-        <div>
-          <label htmlFor="nodes-rulegroupidnull" className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
-          <select id="nodes-rulegroupidnull"
-            className="input-field"
-            value={vals.ruleGroupId === null ? '' : String(vals.ruleGroupId)}
-            onChange={(e) =>
-              vals.onRuleGroupChange(e.target.value === '' ? null : Number(e.target.value))
-            }
-          >
-            <option value="">（不绑定规则组）</option>
-            {dnsGroups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}（{g.rules.length} 条规则）
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor="nodes-extrarulestext" className="mb-1 block text-xs font-medium">
-          {vals.isCluster ? '集群共享额外解锁规则（每行一条）' : '节点专属额外解锁规则（每行一条）'}
-        </label>
-        <textarea aria-describedby="nodes-extrarulestext-hint" id="nodes-extrarulestext"
-          rows={5}
-          className="input-field font-mono text-xs"
-          value={vals.extraRulesText}
-          onChange={(e) => vals.onExtraRulesChange(e.target.value)}
-          placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
-        />
-        <p id="nodes-extrarulestext-hint" className="mt-1 text-[11px] text-slate-500">
-          支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
-          <code>*.abc.com</code>（仅子域）。
-        </p>
-      </div>
-    </div>
+    <UnlockConfigFields
+      idPrefix={vals.idPrefix}
+      enabled={vals.enabled}
+      mode={vals.mode}
+      server={vals.server}
+      socks5={vals.socks5}
+      ruleGroupId={vals.ruleGroupId}
+      extraRulesText={vals.extraRulesText}
+      dnsGroups={dnsGroups}
+      isCluster={vals.isCluster}
+      onEnabledChange={vals.onEnabledChange}
+      onModeChange={vals.onModeChange}
+      onServerChange={vals.onServerChange}
+      onSocks5Change={vals.onSocks5Change}
+      onRuleGroupChange={vals.onRuleGroupChange}
+      onExtraRulesChange={vals.onExtraRulesChange}
+    />
   );
 
   return (
@@ -1293,7 +1305,7 @@ export function NodesPage() {
               label: '克隆节点配置',
               description: '复制当前内核与计费参数新建节点',
               icon: <Copy size={14} aria-hidden />,
-              onClick: () => openClone(node),
+              onClick: () => void openClone(node),
             },
             {
               key: 'calibrate',
@@ -1843,7 +1855,7 @@ export function NodesPage() {
                         )}
                         {group.dns_unlock_enabled && (
                           <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                            DNS 解锁已启用
+                            {group.dns_unlock_mode === 'socks5' ? 'SOCKS5 解锁已启用' : 'DNS 解锁已启用'}
                           </span>
                         )}
                       </div>
@@ -1931,7 +1943,7 @@ export function NodesPage() {
               ['basic', '基础与入口', '仅本节点'],
               ['snell', 'Snell + ShadowTLS', '集群共享'],
               ['ss', 'sing-box (SS2022)', '集群共享'],
-              ['dns', 'DNS 解锁', '集群共享'],
+              ['dns', 'DNS / SOCKS5 解锁', '集群共享'],
               ['traffic', '流量与计费', '仅本节点'],
             ] as const
           ).map(([key, label, scope]) => (
@@ -2259,12 +2271,17 @@ export function NodesPage() {
 
           {activeTab === 'dns' &&
             renderDnsFields({
+              idPrefix: 'nodes',
               enabled: form.dns_unlock_enabled,
+              mode: form.dns_unlock_mode,
               server: form.dns_unlock_server,
+              socks5: form.socks5_unlock_config,
               ruleGroupId: form.dns_rule_group_id,
               extraRulesText,
               onEnabledChange: (v) => setForm({ ...form, dns_unlock_enabled: v }),
+              onModeChange: (v) => setForm({ ...form, dns_unlock_mode: v }),
               onServerChange: (v) => setForm({ ...form, dns_unlock_server: v }),
+              onSocks5Change: (v) => setForm({ ...form, socks5_unlock_config: v }),
               onRuleGroupChange: (v) => setForm({ ...form, dns_rule_group_id: v }),
               onExtraRulesChange: setExtraRulesText,
               isCluster: Boolean(editingLBGroup),
@@ -2351,7 +2368,7 @@ export function NodesPage() {
             [
               ['snell', 'Snell + ShadowTLS'],
               ['ss', 'sing-box (SS2022)'],
-              ['dns', 'DNS 解锁'],
+              ['dns', 'DNS / SOCKS5 解锁'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -2375,12 +2392,17 @@ export function NodesPage() {
           {clusterEditTab === 'ss' && renderSSFields(clusterSS, setClusterSS)}
           {clusterEditTab === 'dns' &&
             renderDnsFields({
+              idPrefix: 'cluster-nodes',
               enabled: clusterDnsUnlockEnabled,
+              mode: clusterDnsUnlockMode,
               server: clusterDnsUnlockServer,
+              socks5: clusterSocks5Unlock,
               ruleGroupId: clusterDnsRuleGroupId,
               extraRulesText: clusterDnsExtraRulesText,
               onEnabledChange: setClusterDnsUnlockEnabled,
+              onModeChange: setClusterDnsUnlockMode,
               onServerChange: setClusterDnsUnlockServer,
+              onSocks5Change: setClusterSocks5Unlock,
               onRuleGroupChange: setClusterDnsRuleGroupId,
               onExtraRulesChange: setClusterDnsExtraRulesText,
               isCluster: true,

@@ -1,6 +1,9 @@
 package dnsproxy
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type ruleKey struct {
 	exactOnly bool
@@ -80,6 +83,69 @@ func ParseRules(lines []string) *RuleMatcher {
 	}
 
 	return m
+}
+
+// ParseSingBoxDomainRules converts MoeClub-style rule lines into sorted, deduplicated
+// sing-box route rule domain (exact) and domain_suffix (root+sub or .sub-only) lists.
+func ParseSingBoxDomainRules(lines []string) (exact []string, suffixes []string) {
+	exactSet := make(map[string]struct{})
+	suffixSet := make(map[string]struct{})
+
+	for _, raw := range lines {
+		for _, part := range strings.Split(raw, "\n") {
+			part = strings.TrimRight(part, "\r")
+			if idx := earliestCommentIndex(part); idx >= 0 {
+				part = part[:idx]
+			}
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+
+			var exactOnly, subOnly bool
+			switch {
+			case strings.HasPrefix(token, "^") || strings.HasPrefix(token, "@"):
+				exactOnly = true
+				token = token[1:]
+			case strings.HasPrefix(token, "*."):
+				subOnly = true
+				token = token[2:]
+			case strings.HasPrefix(token, "."):
+				subOnly = true
+				token = token[1:]
+			}
+
+			norm, ok := normalizeRuleDomain(token)
+			if !ok {
+				continue
+			}
+
+			switch {
+			case exactOnly:
+				exactSet[norm] = struct{}{}
+			case subOnly:
+				suffixSet["."+norm] = struct{}{}
+			default:
+				suffixSet[norm] = struct{}{}
+			}
+		}
+	}
+
+	if len(exactSet) > 0 {
+		exact = make([]string, 0, len(exactSet))
+		for d := range exactSet {
+			exact = append(exact, d)
+		}
+		slices.Sort(exact)
+	}
+	if len(suffixSet) > 0 {
+		suffixes = make([]string, 0, len(suffixSet))
+		for s := range suffixSet {
+			suffixes = append(suffixes, s)
+		}
+		slices.Sort(suffixes)
+	}
+	return exact, suffixes
 }
 
 // Len returns the number of distinct valid rules loaded in the matcher.

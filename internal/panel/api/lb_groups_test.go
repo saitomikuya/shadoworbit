@@ -347,4 +347,52 @@ func TestLBGroupSharedConfigAndNodeUpdateSyncAPI(t *testing.T) {
 	if reloadedGrp.SnellConfig.PSK != "jp-psk-v2" || reloadedGrp.DNSUnlockServer != "5.6.7.8:5353" || len(reloadedGrp.DNSExtraRules) != 2 {
 		t.Fatalf("expected lb group updated via member edit, got %+v", reloadedGrp)
 	}
+
+	// Switch LB group to SOCKS5 mode and verify sync + list summary redaction.
+	rec = doAPIReq(t, handler, http.MethodPut, "/api/v1/admin/lb-groups/1", token, map[string]any{
+		"name":        "JP-Cluster",
+		"enabled":     true,
+		"dns_domain":  "jp.example.com",
+		"dns_ttl":     60,
+		"strategy":    protocol.LBStrategyRemainingBalance,
+		"snell_config": reloadedGrp.SnellConfig,
+		"ss_config":    reloadedGrp.SSConfig,
+		"dns_unlock_enabled": true,
+		"dns_unlock_mode":    protocol.UnlockModeSocks5,
+		"dns_unlock_server":  reloadedGrp.DNSUnlockServer,
+		"socks5_unlock_config": map[string]any{
+			"server":   "10.20.0.5",
+			"port":     1080,
+			"username": "grp_s5_secret_user",
+			"password": "grp_s5_secret_pass",
+		},
+		"dns_rule_group_id": rg.ID,
+		"dns_extra_rules":   []string{"netflix.com"},
+		"member_node_ids":   []int64{n1.ID, n2.ID},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update lb group to socks5 failed (%d): %s", rec.Code, rec.Body.String())
+	}
+	gotN2AfterS5, err := st.GetNodeByID(ctx, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotN2AfterS5.DNSUnlockMode != protocol.UnlockModeSocks5 ||
+		gotN2AfterS5.Socks5UnlockConfig.Server != "10.20.0.5" ||
+		gotN2AfterS5.Socks5UnlockConfig.Port != 1080 ||
+		gotN2AfterS5.Socks5UnlockConfig.Username != "grp_s5_secret_user" {
+		t.Fatalf("expected sibling node synced with SOCKS5 config, got %+v", gotN2AfterS5)
+	}
+
+	rec = doAPIReq(t, handler, http.MethodGet, "/api/v1/admin/lb-groups", token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list lb groups failed (%d): %s", rec.Code, rec.Body.String())
+	}
+	listBody := rec.Body.String()
+	if strings.Contains(listBody, "grp_s5_secret_user") || strings.Contains(listBody, "grp_s5_secret_pass") {
+		t.Fatalf("lb-groups list summary leaked SOCKS5 credentials: %s", listBody)
+	}
+	if !strings.Contains(listBody, `"server":"10.20.0.5"`) {
+		t.Fatalf("lb-groups list summary missing SOCKS5 server: %s", listBody)
+	}
 }

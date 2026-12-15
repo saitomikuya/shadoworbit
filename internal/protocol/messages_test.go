@@ -84,6 +84,24 @@ func TestMessageWireJSONKeys(t *testing.T) {
 	dnsMap := syncMap["dns"].(map[string]any)
 	assertHasKeys(t, dnsMap, "unlock_enabled", "unlock_server", "rules", "upstream_dns", "local_port")
 
+	socksSyncMap := toJSONMap(t, ServerConfigSync{
+		DNS: DNSConfig{
+			UnlockEnabled: true,
+			UnlockMode:    UnlockModeSocks5,
+			Socks5: Socks5UnlockConfig{
+				Server:   "10.0.0.2",
+				Port:     1080,
+				Username: "u",
+				Password: "p",
+			},
+			Rules: []string{"netflix.com"},
+		},
+	})
+	socksDNSMap := socksSyncMap["dns"].(map[string]any)
+	assertHasKeys(t, socksDNSMap, "unlock_enabled", "unlock_mode", "unlock_server", "socks5", "rules", "upstream_dns", "local_port")
+	socks5Obj := socksDNSMap["socks5"].(map[string]any)
+	assertHasKeys(t, socks5Obj, "server", "port", "username", "password")
+
 	updateMap := toJSONMap(t, ServerKernelUpdate{})
 	assertHasKeys(t, updateMap, "kernel", "version", "download_url", "sha256")
 
@@ -206,6 +224,12 @@ func TestValidators(t *testing.T) {
 			valid: []string{WebhookProviderFeishu, WebhookProviderDingTalk, WebhookProviderWeCom, WebhookProviderCustom},
 			bad:   []string{"", "slack", "telegram"},
 		},
+		{
+			name:  "UnlockMode",
+			fn:    IsValidUnlockMode,
+			valid: []string{UnlockModeDNS, UnlockModeSocks5},
+			bad:   []string{"", "http", "SOCKS5"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -312,5 +336,94 @@ func TestPublicNodeView_ZeroSecretLeakAndUnknownFields(t *testing.T) {
 	}
 	if len(m.UserDeltas) != 1 || m.UserDeltas[0].UserID != math.MaxInt64 || m.UserDeltas[0].UpBytes != math.MaxUint64 {
 		t.Fatalf("user delta numeric boundary mismatch: %+v", m.UserDeltas)
+	}
+}
+
+func TestDNSConfigSocks5HelpersAndValidation(t *testing.T) {
+	if mode := (DNSConfig{}).EffectiveUnlockMode(); mode != UnlockModeDNS {
+		t.Fatalf("empty mode = %q, want %q", mode, UnlockModeDNS)
+	}
+	if mode := (DNSConfig{UnlockMode: " SOCKS5 "}).EffectiveUnlockMode(); mode != UnlockModeSocks5 {
+		t.Fatalf("trimmed uppercase socks5 mode = %q, want %q", mode, UnlockModeSocks5)
+	}
+	if (DNSConfig{UnlockEnabled: false, UnlockMode: UnlockModeSocks5, Socks5: Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080}}).IsSocks5UnlockActive() {
+		t.Fatal("IsSocks5UnlockActive should be false when UnlockEnabled is false")
+	}
+	if (DNSConfig{UnlockEnabled: true, UnlockMode: UnlockModeDNS, Socks5: Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080}}).IsSocks5UnlockActive() {
+		t.Fatal("IsSocks5UnlockActive should be false in dns mode")
+	}
+	if (DNSConfig{UnlockEnabled: true, UnlockMode: UnlockModeSocks5, Socks5: Socks5UnlockConfig{Server: "1.2.3.4", Port: 0}}).IsSocks5UnlockActive() {
+		t.Fatal("IsSocks5UnlockActive should be false with port 0")
+	}
+	if !(DNSConfig{UnlockEnabled: true, UnlockMode: UnlockModeSocks5, Socks5: Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080}}).IsSocks5UnlockActive() {
+		t.Fatal("IsSocks5UnlockActive should be true when enabled with valid server and port")
+	}
+
+	// Optional empty config succeeds.
+	var empty Socks5UnlockConfig
+	if err := NormalizeAndValidateSocks5Unlock(&empty, false); err != nil {
+		t.Fatalf("optional empty config failed: %v", err)
+	}
+
+	// Bracketed IPv6 unwraps cleanly; hostnames and IPv4 normalize cleanly.
+	ipv6 := Socks5UnlockConfig{Server: " [2001:db8::1] ", Port: 1080, Username: "u", Password: "p"}
+	if err := NormalizeAndValidateSocks5Unlock(&ipv6, true); err != nil {
+		t.Fatalf("valid bracketed IPv6 failed: %v", err)
+	}
+	if ipv6.Server != "2001:db8::1" {
+		t.Fatalf("expected unwrapped IPv6 server, got %q", ipv6.Server)
+	}
+
+	for _, tc := range []struct {
+		name string
+		cfg  Socks5UnlockConfig
+		req  bool
+	}{
+		{"missing server when required", Socks5UnlockConfig{Port: 1080}, true},
+		{"missing port when required", Socks5UnlockConfig{Server: "1.2.3.4"}, true},
+		{"port out of range", Socks5UnlockConfig{Server: "1.2.3.4", Port: 70000}, true},
+		{"host with port", Socks5UnlockConfig{Server: "proxy.example.com:1080", Port: 1080}, true},
+		{"host with spaces", Socks5UnlockConfig{Server: "proxy example.com", Port: 1080}, true},
+		{"invalid bracketed host", Socks5UnlockConfig{Server: "[proxy.example.com]", Port: 1080}, true},
+		{"password without username", Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080, Password: "secret"}, true},
+		{"username over 255 bytes", Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080, Username: strings.Repeat("a", 256)}, true},
+		{"password over 255 bytes", Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080, Username: "u", Password: strings.Repeat("b", 256)}, true},
+		{"control char in password", Socks5UnlockConfig{Server: "1.2.3.4", Port: 1080, Username: "u", Password: "p\n"}, true},
+	} {
+		c := tc.cfg
+		if err := NormalizeAndValidateSocks5Unlock(&c, tc.req); err == nil {
+			t.Errorf("%s: expected error, got nil", tc.name)
+		}
+	}
+
+	// JSON round-trip preserves SOCKS5 fields.
+	orig := ServerConfigSync{
+		ConfigRevision: 7,
+		DNS: DNSConfig{
+			UnlockEnabled: true,
+			UnlockMode:    UnlockModeSocks5,
+			Socks5: Socks5UnlockConfig{
+				Server:   "socks.example.com",
+				Port:     1080,
+				Username: "alice",
+				Password: "secret",
+			},
+			Rules: []string{"netflix.com"},
+		},
+	}
+	raw, err := MarshalEnvelope(MsgTypeServerConfigSync, "r-s5", orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := ParseEnvelope(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got ServerConfigSync
+	if err := env.DecodePayload(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, orig) {
+		t.Fatalf("SOCKS5 ServerConfigSync round-trip mismatch: got %#v want %#v", got, orig)
 	}
 }

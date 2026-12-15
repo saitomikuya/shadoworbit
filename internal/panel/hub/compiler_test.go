@@ -226,6 +226,42 @@ func TestBuildConfigSync_DNSGroupExtraRulesAndSettings(t *testing.T) {
 	if len(cfgAfterDel.DNS.Rules) != 3 {
 		t.Fatalf("expected 3 extra rules after group delete, got %v", cfgAfterDel.DNS.Rules)
 	}
+
+	// SOCKS5 mode emits Socks5 config when active and omits it in dns mode / disabled state.
+	dbNode.DNSUnlockEnabled = true
+	dbNode.DNSUnlockMode = protocol.UnlockModeSocks5
+	dbNode.Socks5UnlockConfig = protocol.Socks5UnlockConfig{
+		Server:   "10.0.0.8",
+		Port:     1080,
+		Username: "u1",
+		Password: "p1",
+	}
+	if err := st.UpdateNode(ctx, dbNode); err != nil {
+		t.Fatal(err)
+	}
+	cfgSocks, err := h.BuildConfigSync(ctx, node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgSocks.DNS.UnlockMode != protocol.UnlockModeSocks5 ||
+		cfgSocks.DNS.Socks5.Server != "10.0.0.8" ||
+		cfgSocks.DNS.Socks5.Port != 1080 ||
+		cfgSocks.DNS.Socks5.Username != "u1" ||
+		cfgSocks.DNS.Socks5.Password != "p1" {
+		t.Fatalf("expected active SOCKS5 config in BuildConfigSync, got %+v", cfgSocks.DNS)
+	}
+
+	dbNode.DNSUnlockMode = protocol.UnlockModeDNS
+	if err := st.UpdateNode(ctx, dbNode); err != nil {
+		t.Fatal(err)
+	}
+	cfgDNSAgain, err := h.BuildConfigSync(ctx, node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgDNSAgain.DNS.UnlockMode != protocol.UnlockModeDNS || cfgDNSAgain.DNS.Socks5 != (protocol.Socks5UnlockConfig{}) {
+		t.Fatalf("expected zero Socks5 config in dns mode, got %+v", cfgDNSAgain.DNS)
+	}
 }
 
 func TestCommandDispatch(t *testing.T) {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"snell-panel/internal/protocol"
 )
 
 const (
@@ -29,7 +31,10 @@ type Config struct {
 	ListenHost       string
 	ListenPort       int
 	UnlockEnabled    bool
+	UnlockMode       string
 	UnlockServer     string
+	SyntheticIPv4    string
+	BypassDomain     string
 	Rules            []string
 	UpstreamDNS      string
 	UpstreamTimeout  time.Duration
@@ -54,14 +59,18 @@ func DefaultConfig() Config {
 }
 
 type runtimeState struct {
-	counts        *dnsCounters
-	cfg           Config
-	unlockEnabled bool
-	unlockServer  string
-	matcher       *RuleMatcher
-	upstreams     []string
-	timeout       time.Duration
-	cache         *dnsCache
+	counts           *dnsCounters
+	cfg              Config
+	unlockEnabled    bool
+	unlockMode       string
+	unlockServer     string
+	syntheticIPv4    net.IP
+	syntheticIPv4Raw string
+	bypassDomain     string
+	matcher          *RuleMatcher
+	upstreams        []string
+	timeout          time.Duration
+	cache            *dnsCache
 }
 
 func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
@@ -92,6 +101,35 @@ func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid upstream_dns: %v", ErrInvalidConfig, err)
 	}
+
+	unlockMode := protocol.UnlockModeDNS
+	if strings.EqualFold(strings.TrimSpace(cfg.UnlockMode), protocol.UnlockModeSocks5) {
+		unlockMode = protocol.UnlockModeSocks5
+	}
+	normalized.UnlockMode = unlockMode
+
+	var syntheticIPv4 net.IP
+	var syntheticIPv4Raw string
+	if rawSynth := strings.TrimSpace(cfg.SyntheticIPv4); rawSynth != "" {
+		ip := net.ParseIP(rawSynth)
+		v4 := ip.To4()
+		if v4 == nil {
+			return nil, fmt.Errorf("%w: invalid synthetic_ipv4 %q: must be an IPv4 address", ErrInvalidConfig, cfg.SyntheticIPv4)
+		}
+		syntheticIPv4 = v4
+		syntheticIPv4Raw = v4.String()
+		normalized.SyntheticIPv4 = syntheticIPv4Raw
+	} else {
+		normalized.SyntheticIPv4 = ""
+	}
+
+	var bypassDomain string
+	if rawBypass := strings.TrimSpace(cfg.BypassDomain); rawBypass != "" && net.ParseIP(rawBypass) == nil {
+		if norm, ok := normalizeQueryDomain(rawBypass); ok {
+			bypassDomain = norm
+		}
+	}
+	normalized.BypassDomain = bypassDomain
 
 	var unlockAddr string
 	if rawUnlock := strings.TrimSpace(cfg.UnlockServer); rawUnlock != "" {
@@ -126,14 +164,18 @@ func compileState(cfg Config, fallbackHost string) (*runtimeState, error) {
 	}
 
 	return &runtimeState{
-		counts:        new(dnsCounters),
-		cfg:           normalized,
-		unlockEnabled: normalized.UnlockEnabled,
-		unlockServer:  unlockAddr,
-		matcher:       matcher,
-		upstreams:     upstreams,
-		timeout:       timeout,
-		cache:         cache,
+		counts:           new(dnsCounters),
+		cfg:              normalized,
+		unlockEnabled:    normalized.UnlockEnabled,
+		unlockMode:       unlockMode,
+		unlockServer:     unlockAddr,
+		syntheticIPv4:    syntheticIPv4,
+		syntheticIPv4Raw: syntheticIPv4Raw,
+		bypassDomain:     bypassDomain,
+		matcher:          matcher,
+		upstreams:        upstreams,
+		timeout:          timeout,
+		cache:            cache,
 	}, nil
 }
 

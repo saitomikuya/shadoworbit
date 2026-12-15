@@ -206,3 +206,58 @@ func ValidateServices(snell SnellConfig, ss SSConfig) error {
 	}
 	return nil
 }
+
+// NormalizeAndValidateSocks5Unlock normalizes and validates a SOCKS5 unlock proxy configuration.
+func NormalizeAndValidateSocks5Unlock(cfg *Socks5UnlockConfig, required bool) error {
+	if cfg == nil {
+		if required {
+			return errors.New("socks5_unlock_config is required")
+		}
+		return nil
+	}
+	cfg.Server = strings.TrimSpace(cfg.Server)
+	if !required && cfg.Server == "" && cfg.Port == 0 && cfg.Username == "" && cfg.Password == "" {
+		return nil
+	}
+	if required {
+		if cfg.Server == "" {
+			return errors.New("socks5_unlock_config.server is required")
+		}
+		if cfg.Port < 1 || cfg.Port > 65535 {
+			return errors.New("socks5_unlock_config.port must be between 1 and 65535")
+		}
+	}
+	if cfg.Server != "" {
+		if strings.IndexFunc(cfg.Server, unicode.IsSpace) != -1 || hasForbiddenControlChars(cfg.Server) || strings.ContainsAny(cfg.Server, ",=#;/?@\\") {
+			return fmt.Errorf("invalid socks5_unlock_config.server %q", cfg.Server)
+		}
+		if strings.HasPrefix(cfg.Server, "[") && strings.HasSuffix(cfg.Server, "]") {
+			inner := cfg.Server[1 : len(cfg.Server)-1]
+			if net.ParseIP(inner) == nil {
+				return fmt.Errorf("invalid bracketed socks5_unlock_config.server %q: interior must be an IP address", cfg.Server)
+			}
+			cfg.Server = inner
+		} else if strings.ContainsAny(cfg.Server, "[]") || (strings.Contains(cfg.Server, ":") && net.ParseIP(cfg.Server) == nil) {
+			return fmt.Errorf("invalid socks5_unlock_config.server %q", cfg.Server)
+		}
+	}
+	if cfg.Port != 0 && (cfg.Port < 1 || cfg.Port > 65535) {
+		return errors.New("socks5_unlock_config.port must be between 1 and 65535")
+	}
+	if hasForbiddenControlChars(cfg.Username) {
+		return errors.New("socks5_unlock_config.username contains forbidden control characters")
+	}
+	if hasForbiddenControlChars(cfg.Password) {
+		return errors.New("socks5_unlock_config.password contains forbidden control characters")
+	}
+	if len(cfg.Username) > 255 {
+		return errors.New("socks5_unlock_config.username must be at most 255 bytes")
+	}
+	if len(cfg.Password) > 255 {
+		return errors.New("socks5_unlock_config.password must be at most 255 bytes")
+	}
+	if cfg.Password != "" && cfg.Username == "" {
+		return errors.New("socks5_unlock_config.username is required when password is set")
+	}
+	return nil
+}

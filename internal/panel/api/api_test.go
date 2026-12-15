@@ -1962,7 +1962,7 @@ func TestTrafficLogsAndDockerImageSettingsAPI(t *testing.T) {
 	if err := json.Unmarshal(rawSet, &setDTO); err != nil {
 		t.Fatal(err)
 	}
-	if setDTO.AgentDockerImage != "saitomikuya/shadoworbit-agent:v1.2.4" || setDTO.GitHubProxy != "" || setDTO.TrafficLogMaxEntries != 10000 {
+	if setDTO.AgentDockerImage != "saitomikuya/shadoworbit-agent:v1.3.0" || setDTO.GitHubProxy != "" || setDTO.TrafficLogMaxEntries != 10000 {
 		t.Fatalf("unexpected default docker/log settings: %+v", setDTO)
 	}
 
@@ -3046,5 +3046,118 @@ func TestPublicETagMaintenanceAndThresholdPrivacy(t *testing.T) {
 	_, snap = get(tag, 200)
 	if snap.Nodes[0].MaintenanceReason != "" || snap.Nodes[0].MaintenanceUntil != "" {
 		t.Fatal("stale maintenance")
+	}
+}
+
+func TestNodeSocks5UnlockAPIValidationAndListRedaction(t *testing.T) {
+	e := newTestEnv(t, nil, "")
+
+	// Invalid cases: missing server, invalid port, password without username, invalid mode.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "missing server",
+			body: map[string]any{
+				"name": "BadS5-1", "dns_unlock_enabled": true, "dns_unlock_mode": "socks5",
+				"socks5_unlock_config": map[string]any{"server": "", "port": 1080},
+			},
+		},
+		{
+			name: "invalid port",
+			body: map[string]any{
+				"name": "BadS5-2", "dns_unlock_enabled": true, "dns_unlock_mode": "socks5",
+				"socks5_unlock_config": map[string]any{"server": "10.0.0.1", "port": 0},
+			},
+		},
+		{
+			name: "password without username",
+			body: map[string]any{
+				"name": "BadS5-3", "dns_unlock_enabled": true, "dns_unlock_mode": "socks5",
+				"socks5_unlock_config": map[string]any{"server": "10.0.0.1", "port": 1080, "password": "secret"},
+			},
+		},
+		{
+			name: "invalid mode",
+			body: map[string]any{
+				"name": "BadS5-4", "dns_unlock_enabled": true, "dns_unlock_mode": "http",
+			},
+		},
+	} {
+		st, _, raw := e.do(http.MethodPost, "/api/v1/admin/nodes", e.jwt, tc.body)
+		if st != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400, got %d body=%s", tc.name, st, string(raw))
+		}
+	}
+
+	// Create valid SOCKS5 unlock node with credentials.
+	st, _, rawCreate := e.do(http.MethodPost, "/api/v1/admin/nodes", e.jwt, map[string]any{
+		"name":               "GoodS5",
+		"dns_unlock_enabled": true,
+		"dns_unlock_mode":    "socks5",
+		"socks5_unlock_config": map[string]any{
+			"server":   "[2001:db8::5]",
+			"port":     1080,
+			"username": "s5secretuser",
+			"password": "s5secretpassword",
+		},
+		"dns_extra_rules": []string{"netflix.com"},
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("create valid socks5 node: %d %s", st, string(rawCreate))
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(rawCreate, &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// List summary redacts username & password while keeping server & port.
+	st, _, rawList := e.do(http.MethodGet, "/api/v1/admin/nodes", e.jwt, nil)
+	if st != http.StatusOK {
+		t.Fatalf("list nodes: %d %s", st, string(rawList))
+	}
+	listStr := string(rawList)
+	if strings.Contains(listStr, "s5secretuser") || strings.Contains(listStr, "s5secretpassword") {
+		t.Fatalf("node list summary leaked SOCKS5 credentials: %s", listStr)
+	}
+	if !strings.Contains(listStr, "2001:db8::5") {
+		t.Fatalf("node list summary missing normalized server: %s", listStr)
+	}
+
+	// Single node detail returns full SOCKS5 credentials for editing.
+	st, _, rawDetail := e.do(http.MethodGet, fmt.Sprintf("/api/v1/admin/nodes/%d", created.ID), e.jwt, nil)
+	if st != http.StatusOK {
+		t.Fatalf("get node detail: %d %s", st, string(rawDetail))
+	}
+	var detail nodeDTO
+	if err := json.Unmarshal(rawDetail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.DNSUnlockMode != protocol.UnlockModeSocks5 ||
+		detail.Socks5UnlockConfig.Server != "2001:db8::5" ||
+		detail.Socks5UnlockConfig.Port != 1080 ||
+		detail.Socks5UnlockConfig.Username != "s5secretuser" ||
+		detail.Socks5UnlockConfig.Password != "s5secretpassword" {
+		t.Fatalf("unexpected node detail SOCKS5 config: %+v", detail)
+	}
+
+	// Partial update of SOCKS5 port preserves username/password.
+	st, _, rawUpd := e.do(http.MethodPut, fmt.Sprintf("/api/v1/admin/nodes/%d", created.ID), e.jwt, map[string]any{
+		"socks5_unlock_config": map[string]any{
+			"port": 1081,
+		},
+	})
+	if st != http.StatusOK {
+		t.Fatalf("update node socks5 port: %d %s", st, string(rawUpd))
+	}
+	var updated nodeDTO
+	if err := json.Unmarshal(rawUpd, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Socks5UnlockConfig.Port != 1081 || updated.Socks5UnlockConfig.Username != "s5secretuser" || updated.Socks5UnlockConfig.Password != "s5secretpassword" {
+		t.Fatalf("partial socks5 update did not preserve credentials: %+v", updated.Socks5UnlockConfig)
 	}
 }

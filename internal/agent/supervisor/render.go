@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"snell-panel/internal/agent/dnsproxy"
 	"snell-panel/internal/protocol"
 )
 
@@ -151,8 +152,9 @@ type sbSSUser struct {
 }
 
 type sbRouteConfig struct {
-	Final                 string `json:"final"`
-	DefaultDomainResolver string `json:"default_domain_resolver,omitempty"`
+	Rules                 []map[string]any `json:"rules,omitempty"`
+	Final                 string           `json:"final"`
+	DefaultDomainResolver string           `json:"default_domain_resolver,omitempty"`
 }
 
 type sbV2RayStatsConfig struct {
@@ -185,6 +187,11 @@ func renderSingBoxJSON(cfg protocol.SSConfig, effectiveDNSPort, statsPort, effec
 }
 
 func renderSingBoxJSONWithLogLevel(cfg protocol.SSConfig, effectiveDNSPort, statsPort, effectiveSSInnerTCPPort int, useTypedDNS bool, includeV2RayAPI bool, logLevel string) ([]byte, error) {
+	return renderSingBoxJSONForSync(protocol.ServerConfigSync{SS: cfg}, effectiveDNSPort, statsPort, effectiveSSInnerTCPPort, useTypedDNS, includeV2RayAPI, logLevel)
+}
+
+func renderSingBoxJSONForSync(syncCfg protocol.ServerConfigSync, effectiveDNSPort, statsPort, effectiveSSInnerTCPPort int, useTypedDNS bool, includeV2RayAPI bool, logLevel string) ([]byte, error) {
+	cfg := syncCfg.SS
 	if strings.TrimSpace(logLevel) == "" {
 		logLevel = defaultSingBoxLogLevel
 	}
@@ -239,6 +246,54 @@ func renderSingBoxJSONWithLogLevel(cfg protocol.SSConfig, effectiveDNSPort, stat
 		}
 	}
 
+	outbounds := []map[string]any{
+		{
+			"type": "direct",
+			"tag":  "direct",
+		},
+	}
+	statOutbounds := []string{"direct"}
+	var routeRules []map[string]any
+
+	if syncCfg.DNS.IsSocks5UnlockActive() {
+		exact, suffixes := dnsproxy.ParseSingBoxDomainRules(syncCfg.DNS.Rules)
+		if len(exact) > 0 || len(suffixes) > 0 {
+			s5 := syncCfg.DNS.Socks5
+			if err := protocol.NormalizeAndValidateSocks5Unlock(&s5, true); err != nil {
+				return nil, fmt.Errorf("invalid socks5 unlock config: %w", err)
+			}
+			socksOutbound := map[string]any{
+				"type":        "socks",
+				"tag":         "socks-unlock",
+				"server":      s5.Server,
+				"server_port": s5.Port,
+				"version":     "5",
+			}
+			if s5.Username != "" {
+				socksOutbound["username"] = s5.Username
+				socksOutbound["password"] = s5.Password
+			}
+			outbounds = append(outbounds, socksOutbound)
+			statOutbounds = append(statOutbounds, "socks-unlock")
+
+			if useTypedDNS {
+				routeRules = append(routeRules, map[string]any{
+					"action": "sniff",
+				})
+			}
+			matchRule := map[string]any{
+				"outbound": "socks-unlock",
+			}
+			if len(exact) > 0 {
+				matchRule["domain"] = exact
+			}
+			if len(suffixes) > 0 {
+				matchRule["domain_suffix"] = suffixes
+			}
+			routeRules = append(routeRules, matchRule)
+		}
+	}
+
 	doc := sbConfig{
 		Log: sbLogConfig{
 			Level:     logLevel,
@@ -286,13 +341,9 @@ func renderSingBoxJSONWithLogLevel(cfg protocol.SSConfig, effectiveDNSPort, stat
 				"users":       ssUsers,
 			},
 		},
-		Outbounds: []map[string]any{
-			{
-				"type": "direct",
-				"tag":  "direct",
-			},
-		},
+		Outbounds: outbounds,
 		Route: sbRouteConfig{
+			Rules:                 routeRules,
 			Final:                 "direct",
 			DefaultDomainResolver: defaultDomainResolver,
 		},
@@ -304,7 +355,7 @@ func renderSingBoxJSONWithLogLevel(cfg protocol.SSConfig, effectiveDNSPort, stat
 				Stats: sbV2RayStatsConfig{
 					Enabled:   true,
 					Inbounds:  []string{"stls-in", "ss-tcp-in", "ss-udp-in"},
-					Outbounds: []string{"direct"},
+					Outbounds: statOutbounds,
 					Users:     statUsers,
 				},
 			},

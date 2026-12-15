@@ -219,7 +219,18 @@ func (s *Server) updateConfigLocked(cfg Config) error {
 
 	// User-only config revisions should not flush a warm resolver. An
 	// explicit manual reload (revision 0) retains its force-flush semantics.
-	if prev.cfg.Revision > 0 && cfg.Revision > 0 && prev.unlockEnabled == next.unlockEnabled && prev.unlockServer == next.unlockServer && slices.Equal(prev.upstreams, next.upstreams) && slices.Equal(prev.cfg.Rules, next.cfg.Rules) && prev.cfg.CacheMaxEntries == next.cfg.CacheMaxEntries && prev.cfg.CacheMinTTL == next.cfg.CacheMinTTL && prev.cfg.CacheMaxTTL == next.cfg.CacheMaxTTL && prev.cfg.CacheNegativeTTL == next.cfg.CacheNegativeTTL {
+	if prev.cfg.Revision > 0 && cfg.Revision > 0 &&
+		prev.unlockEnabled == next.unlockEnabled &&
+		prev.unlockMode == next.unlockMode &&
+		prev.unlockServer == next.unlockServer &&
+		prev.syntheticIPv4Raw == next.syntheticIPv4Raw &&
+		prev.bypassDomain == next.bypassDomain &&
+		slices.Equal(prev.upstreams, next.upstreams) &&
+		slices.Equal(prev.cfg.Rules, next.cfg.Rules) &&
+		prev.cfg.CacheMaxEntries == next.cfg.CacheMaxEntries &&
+		prev.cfg.CacheMinTTL == next.cfg.CacheMinTTL &&
+		prev.cfg.CacheMaxTTL == next.cfg.CacheMaxTTL &&
+		prev.cfg.CacheNegativeTTL == next.cfg.CacheNegativeTTL {
 		next.cache = prev.cache
 		next.counts = prev.counts
 	}
@@ -314,12 +325,21 @@ func (s *Server) ApplyProtocolConfig(cfg protocol.DNSConfig) error {
 		upstream = DefaultUpstreamDNS
 	}
 
+	unlockMode := cfg.EffectiveUnlockMode()
+	var bypassDomain string
+	if unlockMode == protocol.UnlockModeSocks5 {
+		bypassDomain = strings.TrimSpace(cfg.Socks5.Server)
+	}
+
 	next := Config{
 		ListenHost:       host,
 		Revision:         cfg.Revision,
 		ListenPort:       port,
 		UnlockEnabled:    cfg.UnlockEnabled,
+		UnlockMode:       unlockMode,
 		UnlockServer:     cfg.UnlockServer,
+		SyntheticIPv4:    cfg.SyntheticIPv4,
+		BypassDomain:     bypassDomain,
 		Rules:            slices.Clone(cfg.Rules),
 		UpstreamDNS:      upstream,
 		UpstreamTimeout:  cur.UpstreamTimeout,
@@ -526,6 +546,10 @@ func (s *Server) serveDNSWithContext(baseCtx context.Context, w dns.ResponseWrit
 		_ = w.WriteMsg(buildEmptyNODATA(r))
 		return
 	}
+	if route == "socks5" && st.syntheticIPv4 != nil {
+		_ = w.WriteMsg(buildSyntheticAResponse(r, st.syntheticIPv4, 60))
+		return
+	}
 	// Never share answers varying by client EDNS options or DNSSEC flags.
 	cacheable := st.cache != nil && len(r.Question) == 1 && !r.CheckingDisabled
 	if opt := r.IsEdns0(); opt != nil && (opt.Do() || len(opt.Option) != 0) {
@@ -597,15 +621,7 @@ func isBlockedUnlockQtype(qtype uint16) bool {
 	}
 }
 
-func buildEmptyNODATA(r *dns.Msg) *dns.Msg {
-	resp := new(dns.Msg)
-	resp.SetReply(r)
-	resp.Authoritative = false
-	resp.RecursionAvailable = true
-	resp.Rcode = dns.RcodeSuccess
-	resp.Answer = nil
-	resp.Ns = nil
-	resp.Compress = true
+func copyEdns0Option(r, resp *dns.Msg) {
 	if opt := r.IsEdns0(); opt != nil {
 		udpSize := opt.UDPSize()
 		if udpSize < dns.MinMsgSize {
@@ -615,6 +631,40 @@ func buildEmptyNODATA(r *dns.Msg) *dns.Msg {
 		}
 		resp.SetEdns0(udpSize, opt.Do())
 	}
+}
+
+func buildEmptyNODATA(r *dns.Msg) *dns.Msg {
+	resp := new(dns.Msg)
+	resp.SetReply(r)
+	resp.Authoritative = false
+	resp.RecursionAvailable = true
+	resp.Rcode = dns.RcodeSuccess
+	resp.Answer = nil
+	resp.Ns = nil
+	resp.Compress = true
+	copyEdns0Option(r, resp)
+	return resp
+}
+
+func buildSyntheticAResponse(r *dns.Msg, ip net.IP, ttl uint32) *dns.Msg {
+	resp := new(dns.Msg)
+	resp.SetReply(r)
+	resp.Authoritative = false
+	resp.RecursionAvailable = true
+	resp.Rcode = dns.RcodeSuccess
+	resp.Compress = true
+	resp.Answer = []dns.RR{
+		&dns.A{
+			Hdr: dns.RR_Header{
+				Name:   r.Question[0].Name,
+				Rrtype: dns.TypeA,
+				Class:  dns.ClassINET,
+				Ttl:    ttl,
+			},
+			A: ip,
+		},
+	}
+	copyEdns0Option(r, resp)
 	return resp
 }
 

@@ -452,6 +452,16 @@ AFTER DELETE ON users
 BEGIN
   DELETE FROM traffic_hourly_rollups WHERE user_id = OLD.id;
 END;`},
+	{
+		version: 12,
+		name:    "012_socks5_unlock",
+		ddl: `
+ALTER TABLE nodes ADD COLUMN dns_unlock_mode TEXT NOT NULL DEFAULT 'dns' CHECK (dns_unlock_mode IN ('dns', 'socks5'));
+ALTER TABLE nodes ADD COLUMN socks5_unlock_config TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE lb_groups ADD COLUMN dns_unlock_mode TEXT NOT NULL DEFAULT 'dns' CHECK (dns_unlock_mode IN ('dns', 'socks5'));
+ALTER TABLE lb_groups ADD COLUMN socks5_unlock_config TEXT NOT NULL DEFAULT '{}';
+`,
+	},
 }
 
 func LatestSchema() int { return migrations[len(migrations)-1].version }

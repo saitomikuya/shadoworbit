@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1902,4 +1903,129 @@ func TestDNSCache_HitExpiryNegativeLRUAndReloadFlush(t *testing.T) {
 			t.Fatalf("expected 1 more upstream hit after reload flush + cache re-hit (total 3), got %d", normalMock.Hits())
 		}
 	})
+}
+
+func TestParseSingBoxDomainRules(t *testing.T) {
+	exact, suffixes := ParseSingBoxDomainRules([]string{
+		"# comment",
+		"netflix.com // inline comment",
+		"^nflxvideo.net",
+		"@openai.com",
+		"*.disneyplus.com",
+		".hulu.com",
+		"NETFLIX.COM",
+		"bad domain",
+	})
+
+	wantExact := []string{"nflxvideo.net", "openai.com"}
+	wantSuffixes := []string{".disneyplus.com", ".hulu.com", "netflix.com"}
+	if !slices.Equal(exact, wantExact) {
+		t.Fatalf("exact = %v, want %v", exact, wantExact)
+	}
+	if !slices.Equal(suffixes, wantSuffixes) {
+		t.Fatalf("suffixes = %v, want %v", suffixes, wantSuffixes)
+	}
+}
+
+func TestSocks5UnlockSyntheticDNSAndBypass(t *testing.T) {
+	normalMock := startMockDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
+		resp := new(dns.Msg)
+		resp.SetReply(r)
+		resp.RecursionAvailable = true
+		switch r.Question[0].Qtype {
+		case dns.TypeA:
+			resp.Answer = []dns.RR{&dns.A{
+				Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120},
+				A:   net.ParseIP("93.184.216.34"),
+			}}
+		case dns.TypeTXT:
+			resp.Answer = []dns.RR{&dns.TXT{
+				Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 120},
+				Txt: []string{"ok"},
+			}}
+		}
+		_ = w.WriteMsg(resp)
+	})
+	unlockMock := startMockDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
+		t.Errorf("unlock DNS should not be queried in socks5 mode: %v", r.Question)
+		writeServFail(w, r)
+	})
+
+	srv, err := New(Config{
+		ListenHost:      "127.0.0.1",
+		ListenPort:      0,
+		UnlockEnabled:   true,
+		UnlockMode:      protocol.UnlockModeSocks5,
+		UnlockServer:    unlockMock.addr,
+		SyntheticIPv4:   "127.0.0.1",
+		BypassDomain:    "proxy.netflix.com",
+		Rules:           []string{"netflix.com"},
+		UpstreamDNS:     normalMock.addr,
+		UpstreamTimeout: time.Second,
+		CacheMaxEntries: 32,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Stop(context.Background()) })
+
+	// Matched A record synthesizes 127.0.0.1 with 0 upstream hits.
+	respA := exchangeQuery(t, "udp", srv.Addr(), "www.netflix.com", dns.TypeA, 0)
+	if len(respA.Answer) != 1 {
+		t.Fatalf("expected 1 A answer, got %+v", respA.Answer)
+	}
+	aRec, ok := respA.Answer[0].(*dns.A)
+	if !ok || aRec.A.String() != "127.0.0.1" {
+		t.Fatalf("expected synthetic 127.0.0.1, got %+v", respA.Answer[0])
+	}
+	if normalMock.Hits() != 0 {
+		t.Fatalf("expected 0 normal upstream hits for synthetic A, got %d", normalMock.Hits())
+	}
+
+	// Matched AAAA returns empty NODATA.
+	respAAAA := exchangeQuery(t, "udp", srv.Addr(), "www.netflix.com", dns.TypeAAAA, 0)
+	if respAAAA.Rcode != dns.RcodeSuccess || len(respAAAA.Answer) != 0 {
+		t.Fatalf("expected empty NODATA for AAAA, got rcode=%d ans=%v", respAAAA.Rcode, respAAAA.Answer)
+	}
+
+	// Matched TXT falls back to normal upstream.
+	respTXT := exchangeQuery(t, "udp", srv.Addr(), "www.netflix.com", dns.TypeTXT, 0)
+	if len(respTXT.Answer) != 1 || normalMock.Hits() != 1 {
+		t.Fatalf("expected TXT forwarded to normal upstream, got ans=%v hits=%d", respTXT.Answer, normalMock.Hits())
+	}
+
+	// BypassDomain (SOCKS5 proxy hostname) must NOT be hijacked even though it matches netflix.com.
+	respBypass := exchangeQuery(t, "udp", srv.Addr(), "proxy.netflix.com", dns.TypeA, 0)
+	if len(respBypass.Answer) != 1 || respBypass.Answer[0].(*dns.A).A.String() != "93.184.216.34" {
+		t.Fatalf("expected bypass domain to resolve normally, got %+v", respBypass.Answer)
+	}
+	if normalMock.Hits() != 2 {
+		t.Fatalf("expected 2 normal upstream hits, got %d", normalMock.Hits())
+	}
+
+	// Inspect reports route="socks5" for matched A query.
+	insp := srv.Inspect(protocol.DNSInspect{Domain: "www.netflix.com", Type: "A"})
+	if insp.Route != "socks5" || !insp.Matched || insp.Cached {
+		t.Fatalf("unexpected inspect result for socks5 A: %+v", insp)
+	}
+
+	// Degraded SOCKS5 (SyntheticIPv4 == "") forwards matched A queries to normal upstream.
+	if err := srv.ApplyProtocolConfig(protocol.DNSConfig{
+		Revision:      2,
+		UnlockEnabled: true,
+		UnlockMode:    protocol.UnlockModeSocks5,
+		Socks5:        protocol.Socks5UnlockConfig{Server: "proxy.netflix.com", Port: 1080},
+		Rules:         []string{"netflix.com"},
+		UpstreamDNS:   normalMock.addr,
+		LocalPort:     0,
+	}); err != nil {
+		t.Fatalf("ApplyProtocolConfig degraded socks5: %v", err)
+	}
+	respDegraded := exchangeQuery(t, "udp", srv.Addr(), "www.netflix.com", dns.TypeA, 0)
+	if len(respDegraded.Answer) != 1 || respDegraded.Answer[0].(*dns.A).A.String() != "93.184.216.34" {
+		t.Fatalf("expected degraded socks5 to resolve via normal upstream, got %+v", respDegraded.Answer)
+	}
 }

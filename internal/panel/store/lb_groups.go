@@ -17,7 +17,7 @@ const lbGroupColumns = `
 id, name, region_tag, enabled, sort_order,
 dns_zone_id, dns_zone_name, dns_domain, dns_ttl,
 strategy, switch_diff_bytes, switch_cooldown_minutes, failover_threshold_percent,
-snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
+snell_config, ss_config, dns_unlock_enabled, dns_unlock_mode, dns_unlock_server, socks5_unlock_config, dns_rule_group_id, dns_extra_rules,
 pinned_node_id, active_node_id, active_records_json,
 last_switch_at, last_sync_at, last_sync_error, is_exhausted, created_at, updated_at`
 
@@ -46,6 +46,7 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 		isExhaustedInt    int
 		snellJSON         string
 		ssJSON            string
+		socks5JSON        string
 		dnsRuleGroupID    sql.NullInt64
 		dnsExtraRulesJSON string
 		pinnedNodeID      sql.NullInt64
@@ -61,7 +62,7 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 		&g.ID, &g.Name, &g.RegionTag, &enabledInt, &g.SortOrder,
 		&g.DNSZoneID, &g.DNSZoneName, &g.DNSDomain, &g.DNSTTL,
 		&g.Strategy, &g.SwitchDiffBytes, &g.SwitchCooldownMinutes, &g.FailoverThresholdPercent,
-		&snellJSON, &ssJSON, &dnsUnlockInt, &g.DNSUnlockServer, &dnsRuleGroupID, &dnsExtraRulesJSON,
+		&snellJSON, &ssJSON, &dnsUnlockInt, &g.DNSUnlockMode, &g.DNSUnlockServer, &socks5JSON, &dnsRuleGroupID, &dnsExtraRulesJSON,
 		&pinnedNodeID, &activeNodeID, &activeRecordsJSON,
 		&lastSwitchStr, &lastSyncStr, &g.LastSyncError, &isExhaustedInt, &createdAtStr, &updatedAtStr,
 	)
@@ -71,6 +72,9 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 
 	g.Enabled = enabledInt == 1
 	g.DNSUnlockEnabled = dnsUnlockInt == 1
+	if g.DNSUnlockMode == "" {
+		g.DNSUnlockMode = protocol.UnlockModeDNS
+	}
 	g.IsExhausted = isExhaustedInt == 1
 
 	if dnsRuleGroupID.Valid {
@@ -97,6 +101,11 @@ func scanLBGroup(row rowScanner) (*LBGroup, error) {
 		}
 	}
 	g.SSConfig.Users = nil
+	if socks5JSON != "" && socks5JSON != "{}" {
+		if err := json.Unmarshal([]byte(socks5JSON), &g.Socks5UnlockConfig); err != nil {
+			return nil, fmt.Errorf("store: decode lb_group %d socks5_unlock_config: %w", g.ID, err)
+		}
+	}
 
 	if dnsExtraRulesJSON != "" && dnsExtraRulesJSON != "null" {
 		if err := json.Unmarshal([]byte(dnsExtraRulesJSON), &g.DNSExtraRules); err != nil {
@@ -169,6 +178,12 @@ func validateLBGroupForStore(grp *LBGroup) error {
 	}
 	if grp.FailoverThresholdPercent < 1 || grp.FailoverThresholdPercent > 100 {
 		return fmt.Errorf("%w: failover_threshold_percent must be between 1 and 100", ErrInvalidArgument)
+	}
+	if grp.DNSUnlockMode == "" {
+		grp.DNSUnlockMode = protocol.UnlockModeDNS
+	}
+	if !protocol.IsValidUnlockMode(grp.DNSUnlockMode) {
+		return fmt.Errorf("%w: invalid dns_unlock_mode %q", ErrInvalidArgument, grp.DNSUnlockMode)
 	}
 	return nil
 }
@@ -288,6 +303,14 @@ func syncNodeWithSharedConfigTx(
 	if err != nil {
 		return fmt.Errorf("store: marshal merged ss_config: %w", err)
 	}
+	sharedMode := shared.DNSUnlockMode
+	if sharedMode == "" {
+		sharedMode = protocol.UnlockModeDNS
+	}
+	socks5Bytes, err := json.Marshal(shared.Socks5UnlockConfig)
+	if err != nil {
+		return fmt.Errorf("store: marshal merged socks5_unlock_config: %w", err)
+	}
 	extraRulesBytes, err := json.Marshal(extraRules)
 	if err != nil {
 		return fmt.Errorf("store: marshal merged dns_extra_rules: %w", err)
@@ -301,11 +324,11 @@ func syncNodeWithSharedConfigTx(
 	if _, err := tx.ExecContext(ctx, `
 UPDATE nodes
 SET snell_config = ?, ss_config = ?,
-    dns_unlock_enabled = ?, dns_unlock_server = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
+    dns_unlock_enabled = ?, dns_unlock_mode = ?, dns_unlock_server = ?, socks5_unlock_config = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
     config_revision = config_revision + 1, updated_at = ?
 WHERE id = ?`,
 		string(snellBytes), string(ssBytes),
-		boolToInt(shared.DNSUnlockEnabled), shared.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
+		boolToInt(shared.DNSUnlockEnabled), sharedMode, shared.DNSUnlockServer, string(socks5Bytes), dnsGroupArg, string(extraRulesBytes),
 		nowStr, nid,
 	); err != nil {
 		return mapSQLiteErr(err)
@@ -416,6 +439,10 @@ func (s *Store) CreateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group ss_config: %w", err)
 	}
+	socks5Bytes, err := json.Marshal(grp.Socks5UnlockConfig)
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal lb_group socks5_unlock_config: %w", err)
+	}
 	dnsExtraBytes, err := json.Marshal(grp.DNSExtraRules)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group dns_extra_rules: %w", err)
@@ -434,12 +461,14 @@ func (s *Store) CreateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	}
 
 	shared := LBGroupSharedConfig{
-		SnellConfig:      grp.SnellConfig,
-		SSConfig:         ssToStore,
-		DNSUnlockEnabled: grp.DNSUnlockEnabled,
-		DNSUnlockServer:  grp.DNSUnlockServer,
-		DNSRuleGroupID:   grp.DNSRuleGroupID,
-		DNSExtraRules:    grp.DNSExtraRules,
+		SnellConfig:        grp.SnellConfig,
+		SSConfig:           ssToStore,
+		DNSUnlockEnabled:   grp.DNSUnlockEnabled,
+		DNSUnlockMode:      grp.DNSUnlockMode,
+		DNSUnlockServer:    grp.DNSUnlockServer,
+		Socks5UnlockConfig: grp.Socks5UnlockConfig,
+		DNSRuleGroupID:     grp.DNSRuleGroupID,
+		DNSExtraRules:      grp.DNSExtraRules,
 	}
 
 	now := time.Now().UTC()
@@ -459,21 +488,21 @@ INSERT INTO lb_groups (
     name, region_tag, enabled, sort_order,
     dns_zone_id, dns_zone_name, dns_domain, dns_ttl,
     strategy, switch_diff_bytes, switch_cooldown_minutes, failover_threshold_percent,
-    snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
+    snell_config, ss_config, dns_unlock_enabled, dns_unlock_mode, dns_unlock_server, socks5_unlock_config, dns_rule_group_id, dns_extra_rules,
     pinned_node_id, active_node_id, active_records_json,
     last_switch_at, last_sync_at, last_sync_error, is_exhausted, created_at, updated_at
 ) VALUES (
     ?, ?, ?, ?,
     ?, ?, ?, ?,
     ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?, ?, ?,
     NULL, NULL, ?,
     NULL, NULL, '', 0, ?, ?
 )`,
 			grp.Name, grp.RegionTag, boolToInt(grp.Enabled), grp.SortOrder,
 			grp.DNSZoneID, grp.DNSZoneName, grp.DNSDomain, grp.DNSTTL,
 			grp.Strategy, grp.SwitchDiffBytes, grp.SwitchCooldownMinutes, grp.FailoverThresholdPercent,
-			string(snellBytes), string(ssBytes), boolToInt(grp.DNSUnlockEnabled), grp.DNSUnlockServer, dnsRuleGroupArg, string(dnsExtraBytes),
+			string(snellBytes), string(ssBytes), boolToInt(grp.DNSUnlockEnabled), grp.DNSUnlockMode, grp.DNSUnlockServer, string(socks5Bytes), dnsRuleGroupArg, string(dnsExtraBytes),
 			string(activeBytes),
 			nowStr, nowStr,
 		)
@@ -527,6 +556,10 @@ func (s *Store) UpdateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group ss_config: %w", err)
 	}
+	socks5Bytes, err := json.Marshal(grp.Socks5UnlockConfig)
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal lb_group socks5_unlock_config: %w", err)
+	}
 	dnsExtraBytes, err := json.Marshal(grp.DNSExtraRules)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal lb_group dns_extra_rules: %w", err)
@@ -538,12 +571,14 @@ func (s *Store) UpdateLBGroup(ctx context.Context, grp *LBGroup, memberNodeIDs [
 	}
 
 	shared := LBGroupSharedConfig{
-		SnellConfig:      grp.SnellConfig,
-		SSConfig:         ssToStore,
-		DNSUnlockEnabled: grp.DNSUnlockEnabled,
-		DNSUnlockServer:  grp.DNSUnlockServer,
-		DNSRuleGroupID:   grp.DNSRuleGroupID,
-		DNSExtraRules:    grp.DNSExtraRules,
+		SnellConfig:        grp.SnellConfig,
+		SSConfig:           ssToStore,
+		DNSUnlockEnabled:   grp.DNSUnlockEnabled,
+		DNSUnlockMode:      grp.DNSUnlockMode,
+		DNSUnlockServer:    grp.DNSUnlockServer,
+		Socks5UnlockConfig: grp.Socks5UnlockConfig,
+		DNSRuleGroupID:     grp.DNSRuleGroupID,
+		DNSExtraRules:      grp.DNSExtraRules,
 	}
 
 	now := time.Now().UTC()
@@ -590,13 +625,13 @@ UPDATE lb_groups SET
     name = ?, region_tag = ?, enabled = ?, sort_order = ?,
     dns_zone_id = ?, dns_zone_name = ?, dns_domain = ?, dns_ttl = ?,
     strategy = ?, switch_diff_bytes = ?, switch_cooldown_minutes = ?, failover_threshold_percent = ?,
-    snell_config = ?, ss_config = ?, dns_unlock_enabled = ?, dns_unlock_server = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
+    snell_config = ?, ss_config = ?, dns_unlock_enabled = ?, dns_unlock_mode = ?, dns_unlock_server = ?, socks5_unlock_config = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
     pinned_node_id = ?, active_node_id = ?, updated_at = ?
 WHERE id = ?`,
 			grp.Name, grp.RegionTag, boolToInt(grp.Enabled), grp.SortOrder,
 			grp.DNSZoneID, grp.DNSZoneName, grp.DNSDomain, grp.DNSTTL,
 			grp.Strategy, grp.SwitchDiffBytes, grp.SwitchCooldownMinutes, grp.FailoverThresholdPercent,
-			string(snellBytes), string(ssBytes), boolToInt(grp.DNSUnlockEnabled), grp.DNSUnlockServer, dnsRuleGroupArg, string(dnsExtraBytes),
+			string(snellBytes), string(ssBytes), boolToInt(grp.DNSUnlockEnabled), grp.DNSUnlockMode, grp.DNSUnlockServer, string(socks5Bytes), dnsRuleGroupArg, string(dnsExtraBytes),
 			nextPinned, nextActive, nowStr,
 			grp.ID,
 		)
@@ -1093,7 +1128,9 @@ func nodeSharedConfigChanged(a, b *Node) bool {
 	}
 
 	if a.DNSUnlockEnabled != b.DNSUnlockEnabled ||
+		a.DNSUnlockMode != b.DNSUnlockMode ||
 		a.DNSUnlockServer != b.DNSUnlockServer ||
+		a.Socks5UnlockConfig != b.Socks5UnlockConfig ||
 		!equalNullableInt64(a.DNSRuleGroupID, b.DNSRuleGroupID) ||
 		!equalStringSlices(a.DNSExtraRules, b.DNSExtraRules) {
 		return true
@@ -1166,6 +1203,14 @@ WHERE m.node_id = ?`, id).Scan(&groupID, &groupName)
 			if err != nil {
 				return fmt.Errorf("store: marshal shared ss_config: %w", err)
 			}
+			sharedMode := updated.DNSUnlockMode
+			if sharedMode == "" {
+				sharedMode = protocol.UnlockModeDNS
+			}
+			socks5Bytes, err := json.Marshal(updated.Socks5UnlockConfig)
+			if err != nil {
+				return fmt.Errorf("store: marshal shared socks5_unlock_config: %w", err)
+			}
 			extraRulesBytes, err := json.Marshal(extraRules)
 			if err != nil {
 				return fmt.Errorf("store: marshal shared dns_extra_rules: %w", err)
@@ -1180,11 +1225,11 @@ WHERE m.node_id = ?`, id).Scan(&groupID, &groupName)
 			if _, err := tx.ExecContext(ctx, `
 UPDATE lb_groups
 SET snell_config = ?, ss_config = ?,
-    dns_unlock_enabled = ?, dns_unlock_server = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
+    dns_unlock_enabled = ?, dns_unlock_mode = ?, dns_unlock_server = ?, socks5_unlock_config = ?, dns_rule_group_id = ?, dns_extra_rules = ?,
     updated_at = ?
 WHERE id = ?`,
 				string(snellBytes), string(ssBytes),
-				boolToInt(updated.DNSUnlockEnabled), updated.DNSUnlockServer, dnsRuleGroupArg, string(extraRulesBytes),
+				boolToInt(updated.DNSUnlockEnabled), sharedMode, updated.DNSUnlockServer, string(socks5Bytes), dnsRuleGroupArg, string(extraRulesBytes),
 				nowStr, groupID,
 			); err != nil {
 				return mapSQLiteErr(err)
@@ -1214,12 +1259,14 @@ ORDER BY priority ASC, node_id ASC`, groupID)
 			_ = rows.Close()
 
 			shared := LBGroupSharedConfig{
-				SnellConfig:      sharedSnell,
-				SSConfig:         sharedSS,
-				DNSUnlockEnabled: updated.DNSUnlockEnabled,
-				DNSUnlockServer:  updated.DNSUnlockServer,
-				DNSRuleGroupID:   updated.DNSRuleGroupID,
-				DNSExtraRules:    extraRules,
+				SnellConfig:        sharedSnell,
+				SSConfig:           sharedSS,
+				DNSUnlockEnabled:   updated.DNSUnlockEnabled,
+				DNSUnlockMode:      sharedMode,
+				DNSUnlockServer:    updated.DNSUnlockServer,
+				Socks5UnlockConfig: updated.Socks5UnlockConfig,
+				DNSRuleGroupID:     updated.DNSRuleGroupID,
+				DNSExtraRules:      extraRules,
 			}
 			for _, nid := range memberIDs {
 				if nid == id {

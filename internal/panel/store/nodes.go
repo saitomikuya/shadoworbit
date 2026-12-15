@@ -19,7 +19,7 @@ custom_entry_host, custom_entry_port,
 ddns_enabled, ddns_zone_id, ddns_zone_name, ddns_domain, ddns_record_type, ddns_ttl,
 ddns_last_synced_ipv4, ddns_last_synced_ipv6, ddns_last_sync_at, ddns_last_sync_error,
 sort_order, enabled, status, paused_reason,
-snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
+snell_config, ss_config, dns_unlock_enabled, dns_unlock_mode, dns_unlock_server, socks5_unlock_config, dns_rule_group_id, dns_extra_rules,
 traffic_limit_bytes, traffic_threshold_bytes, traffic_count_mode, threshold_action, billing_reset_day,
 cycle_rx_bytes, cycle_tx_bytes, total_rx_bytes, total_tx_bytes, last_reset_at, is_traffic_paused,
 config_revision, reported_config_revision, reported_versions, agent_os, agent_arch, cpu_cores,
@@ -94,6 +94,7 @@ func scanNode(row rowScanner) (*Node, error) {
 		dnsGroupID      sql.NullInt64
 		snellJSON       string
 		ssJSON          string
+		socks5JSON      string
 		extraRulesJSON  string
 		versionsJSON    string
 		lastResetStr    sql.NullString
@@ -108,7 +109,7 @@ func scanNode(row rowScanner) (*Node, error) {
 		&ddnsEnabledInt, &n.DDNSZoneID, &n.DDNSZoneName, &n.DDNSDomain, &n.DDNSRecordType, &n.DDNSTTL,
 		&n.DDNSLastSyncedIPv4, &n.DDNSLastSyncedIPv6, &ddnsLastSyncStr, &n.DDNSLastSyncError,
 		&n.SortOrder, &enabledInt, &n.Status, &n.PausedReason,
-		&snellJSON, &ssJSON, &dnsUnlockInt, &n.DNSUnlockServer, &dnsGroupID, &extraRulesJSON,
+		&snellJSON, &ssJSON, &dnsUnlockInt, &n.DNSUnlockMode, &n.DNSUnlockServer, &socks5JSON, &dnsGroupID, &extraRulesJSON,
 		&n.TrafficLimitBytes, &n.TrafficThresholdBytes, &n.TrafficCountMode, &n.ThresholdAction, &n.BillingResetDay,
 		&n.CycleRxBytes, &n.CycleTxBytes, &n.TotalRxBytes, &n.TotalTxBytes, &lastResetStr, &isPausedInt,
 		&n.ConfigRevision, &n.ReportedConfigRevision, &versionsJSON, &n.AgentOS, &n.AgentArch, &n.CPUCores,
@@ -122,6 +123,9 @@ func scanNode(row rowScanner) (*Node, error) {
 	n.DDNSEnabled = ddnsEnabledInt == 1
 	n.Enabled = enabledInt == 1
 	n.DNSUnlockEnabled = dnsUnlockInt == 1
+	if n.DNSUnlockMode == "" {
+		n.DNSUnlockMode = protocol.UnlockModeDNS
+	}
 	n.IsTrafficPaused = isPausedInt == 1
 	n.CoreAHealthy = coreAInt == 1
 	n.CoreBHealthy = coreBInt == 1
@@ -139,6 +143,11 @@ func scanNode(row rowScanner) (*Node, error) {
 	if ssJSON != "" && ssJSON != "{}" {
 		if err := json.Unmarshal([]byte(ssJSON), &n.SSConfig); err != nil {
 			return nil, fmt.Errorf("store: decode ss_config for node %d: %w", n.ID, err)
+		}
+	}
+	if socks5JSON != "" && socks5JSON != "{}" {
+		if err := json.Unmarshal([]byte(socks5JSON), &n.Socks5UnlockConfig); err != nil {
+			return nil, fmt.Errorf("store: decode socks5_unlock_config for node %d: %w", n.ID, err)
 		}
 	}
 	if extraRulesJSON != "" {
@@ -230,6 +239,12 @@ func (s *Store) CreateProvisionedNode(ctx context.Context, node *Node, p NodePro
 	if node.ConfigRevision <= 0 {
 		node.ConfigRevision = 1
 	}
+	if node.DNSUnlockMode == "" {
+		node.DNSUnlockMode = protocol.UnlockModeDNS
+	}
+	if !protocol.IsValidUnlockMode(node.DNSUnlockMode) {
+		return fmt.Errorf("%w: invalid dns_unlock_mode %q", ErrInvalidArgument, node.DNSUnlockMode)
+	}
 	if node.DNSExtraRules == nil {
 		node.DNSExtraRules = []string{}
 	}
@@ -256,6 +271,10 @@ func (s *Store) CreateProvisionedNode(ctx context.Context, node *Node, p NodePro
 	if err != nil {
 		return fmt.Errorf("store: marshal ss_config: %w", err)
 	}
+	socks5Bytes, err := json.Marshal(node.Socks5UnlockConfig)
+	if err != nil {
+		return fmt.Errorf("store: marshal socks5_unlock_config: %w", err)
+	}
 	extraRulesBytes, err := json.Marshal(node.DNSExtraRules)
 	if err != nil {
 		return fmt.Errorf("store: marshal dns_extra_rules: %w", err)
@@ -281,7 +300,7 @@ INSERT INTO nodes (
     ddns_enabled, ddns_zone_id, ddns_zone_name, ddns_domain, ddns_record_type, ddns_ttl,
     ddns_last_synced_ipv4, ddns_last_synced_ipv6, ddns_last_sync_at, ddns_last_sync_error,
     sort_order, enabled, status, paused_reason,
-    snell_config, ss_config, dns_unlock_enabled, dns_unlock_server, dns_rule_group_id, dns_extra_rules,
+    snell_config, ss_config, dns_unlock_enabled, dns_unlock_mode, dns_unlock_server, socks5_unlock_config, dns_rule_group_id, dns_extra_rules,
     traffic_limit_bytes, traffic_threshold_bytes, traffic_count_mode, threshold_action, billing_reset_day,
     cycle_rx_bytes, cycle_tx_bytes, total_rx_bytes, total_tx_bytes, last_reset_at, is_traffic_paused,
     config_revision, reported_config_revision, reported_versions, agent_os, agent_arch, cpu_cores,
@@ -293,7 +312,7 @@ INSERT INTO nodes (
     ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?,
     ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?,
@@ -305,7 +324,7 @@ INSERT INTO nodes (
 			boolToInt(node.DDNSEnabled), node.DDNSZoneID, node.DDNSZoneName, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
 			node.DDNSLastSyncedIPv4, node.DDNSLastSyncedIPv6, formatNullableTime(node.DDNSLastSyncAt), node.DDNSLastSyncError,
 			node.SortOrder, boolToInt(node.Enabled), node.Status, node.PausedReason,
-			string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
+			string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockMode, node.DNSUnlockServer, string(socks5Bytes), dnsGroupArg, string(extraRulesBytes),
 			node.TrafficLimitBytes, node.TrafficThresholdBytes, node.TrafficCountMode, node.ThresholdAction, node.BillingResetDay,
 			node.CycleRxBytes, node.CycleTxBytes, node.TotalRxBytes, node.TotalTxBytes, formatNullableTime(node.LastResetAt), boolToInt(node.IsTrafficPaused),
 			node.ConfigRevision, node.ReportedConfigRevision, string(versionsBytes), node.AgentOS, node.AgentArch, node.CPUCores,
@@ -451,6 +470,12 @@ func updateNodeWithQuerier(ctx context.Context, q queryRower, node *Node) error 
 	if node.BillingResetDay < 1 || node.BillingResetDay > 31 {
 		return fmt.Errorf("%w: billing_reset_day must be between 1 and 31", ErrInvalidArgument)
 	}
+	if node.DNSUnlockMode == "" {
+		node.DNSUnlockMode = protocol.UnlockModeDNS
+	}
+	if !protocol.IsValidUnlockMode(node.DNSUnlockMode) {
+		return fmt.Errorf("%w: invalid dns_unlock_mode %q", ErrInvalidArgument, node.DNSUnlockMode)
+	}
 	if node.DNSExtraRules == nil {
 		node.DNSExtraRules = []string{}
 	}
@@ -470,6 +495,10 @@ func updateNodeWithQuerier(ctx context.Context, q queryRower, node *Node) error 
 	ssBytes, err := json.Marshal(ssToStore)
 	if err != nil {
 		return fmt.Errorf("store: marshal ss_config: %w", err)
+	}
+	socks5Bytes, err := json.Marshal(node.Socks5UnlockConfig)
+	if err != nil {
+		return fmt.Errorf("store: marshal socks5_unlock_config: %w", err)
 	}
 	extraRulesBytes, err := json.Marshal(node.DNSExtraRules)
 	if err != nil {
@@ -527,7 +556,9 @@ UPDATE nodes SET
     snell_config = ?,
     ss_config = ?,
     dns_unlock_enabled = ?,
+    dns_unlock_mode = ?,
     dns_unlock_server = ?,
+    socks5_unlock_config = ?,
     dns_rule_group_id = ?,
     dns_extra_rules = ?,
     traffic_limit_bytes = ?,
@@ -547,7 +578,7 @@ RETURNING public_ip, public_ipv6, ddns_last_synced_ipv4, ddns_last_synced_ipv6, 
 		node.DDNSZoneID, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
 		ddnsEnabledInt, node.DDNSZoneID, node.DDNSDomain, node.DDNSRecordType, node.DDNSTTL,
 		node.SortOrder, boolToInt(node.Enabled),
-		string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockServer, dnsGroupArg, string(extraRulesBytes),
+		string(snellBytes), string(ssBytes), boolToInt(node.DNSUnlockEnabled), node.DNSUnlockMode, node.DNSUnlockServer, string(socks5Bytes), dnsGroupArg, string(extraRulesBytes),
 		node.TrafficLimitBytes, node.TrafficThresholdBytes, node.TrafficCountMode, node.ThresholdAction, node.BillingResetDay,
 		node.ConfigRevision, FormatSQLiteTime(now), node.ID,
 	).Scan(&keptIPv4, &keptIPv6, &keptDDNSIPv4, &keptDDNSIPv6, &keptDDNSSyncAt, &keptDDNSSyncErr)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"snell-panel/internal/agent/dnsproxy"
+	"snell-panel/internal/agent/sniproxy"
 	"snell-panel/internal/protocol"
 )
 
@@ -76,12 +77,18 @@ type collectorManager interface {
 	SetStatsEnabled(enabled bool)
 }
 
+type sniProxyManager interface {
+	ApplyConfig(cfg sniproxy.Config) (bool, error)
+	Active() bool
+}
+
 type configCoordinator struct {
 	opLock            *ctxMutex
 	mu                sync.Mutex
 	dns               dnsManager
 	sup               supervisorManager
 	col               collectorManager
+	sni               sniProxyManager
 	emitEvent         func(protocol.AgentEvent)
 	saveLastConfig    func(path string, cfg protocol.ServerConfigSync) error
 	logger            *slog.Logger
@@ -125,6 +132,12 @@ func newConfigCoordinator(
 		statsPort:         statsPort,
 		lastConfigPath:    filepath.Join(dataDir, lastConfigFilename),
 	}
+}
+
+func (c *configCoordinator) SetSNIProxy(sni sniProxyManager) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sni = sni
 }
 
 func (c *configCoordinator) CurrentRevision() int64 {
@@ -206,6 +219,20 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 		return err
 	}
 
+	wantSNIForPort := func(port int) bool {
+		return c.sni != nil &&
+			nextCfg.Snell.Enabled &&
+			nextCfg.DNS.IsSocks5UnlockActive() &&
+			port == 53 &&
+			!portsConflictWithSNIProxy(nextCfg, c.statsPort) &&
+			dnsproxy.ParseRules(nextCfg.DNS.Rules).Len() > 0
+	}
+	if c.sni != nil && c.sni.Active() && wantSNIForPort(checkPort) {
+		effectiveDNS.SyntheticIPv4 = "127.0.0.1"
+	} else {
+		effectiveDNS.SyntheticIPv4 = ""
+	}
+
 	prevDNSPort := c.dns.Port()
 	if err := c.dns.ApplyProtocolConfig(effectiveDNS); err != nil {
 		c.emit(protocol.AgentEvent{
@@ -245,6 +272,38 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 			}
 		}
 		return err
+	}
+
+	if c.sni != nil {
+		wantSNI := wantSNIForPort(boundPort)
+		sniActive, sniErr := c.sni.ApplyConfig(sniproxy.Config{
+			Enabled: wantSNI,
+			Socks5:  nextCfg.DNS.Socks5,
+			Rules:   slices.Clone(nextCfg.DNS.Rules),
+		})
+		if sniErr != nil {
+			c.logger.Warn("snell socks5 sni forwarder unavailable; sing-box socks5 routing remains active", "error", sniErr)
+			sniActive = false
+		} else if nextCfg.Snell.Enabled && nextCfg.DNS.IsSocks5UnlockActive() && !wantSNI {
+			c.logger.Info("snell socks5 sni forwarder inactive",
+				"dns_port", boundPort,
+				"port_conflict_80_443", portsConflictWithSNIProxy(nextCfg, c.statsPort),
+				"rule_count", dnsproxy.ParseRules(nextCfg.DNS.Rules).Len(),
+			)
+		}
+		desiredSynthetic := ""
+		if sniActive {
+			desiredSynthetic = "127.0.0.1"
+		}
+		if effectiveDNS.SyntheticIPv4 != desiredSynthetic {
+			effectiveDNS.SyntheticIPv4 = desiredSynthetic
+			if err := c.dns.ApplyProtocolConfig(effectiveDNS); err != nil {
+				c.logger.Error("failed to update dnsproxy synthetic ipv4 state", "error", err)
+				_, _ = c.sni.ApplyConfig(sniproxy.Config{Enabled: false})
+				effectiveDNS.SyntheticIPv4 = ""
+				_ = c.dns.ApplyProtocolConfig(effectiveDNS)
+			}
+		}
 	}
 
 	c.col.SetActiveUsers(nextCfg.SS.Users)
@@ -381,6 +440,19 @@ func saveLastConfigAtomic(path string, cfg protocol.ServerConfigSync) error {
 		_ = dirFD.Close()
 	}
 	return nil
+}
+
+func portsConflictWithSNIProxy(cfg protocol.ServerConfigSync, statsPort int) bool {
+	if statsPort == 80 || statsPort == 443 {
+		return true
+	}
+	if cfg.Snell.Enabled && (cfg.Snell.PublicPort == 80 || cfg.Snell.PublicPort == 443 || cfg.Snell.InnerPort == 80 || cfg.Snell.InnerPort == 443) {
+		return true
+	}
+	if cfg.SS.Enabled && (cfg.SS.TCPPort == 80 || cfg.SS.TCPPort == 443) {
+		return true
+	}
+	return false
 }
 
 func cloneDNSProxyConfig(cfg dnsproxy.Config) dnsproxy.Config {

@@ -1,5 +1,7 @@
 package protocol
 
+import "strings"
+
 // AgentVersions reports installed binary versions on the node.
 type AgentVersions struct {
 	Agent       string `json:"agent,omitempty"`
@@ -107,14 +109,42 @@ type SSConfig struct {
 	Users   []SSUserEntry `json:"users"`
 }
 
+// Socks5UnlockConfig defines an upstream SOCKS5 proxy used for streaming unlock split-routing.
+type Socks5UnlockConfig struct {
+	Server   string `json:"server"`
+	Port     int    `json:"port"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
 // DNSConfig defines the built-in miekg/dns loopback unlock dispatcher settings.
 type DNSConfig struct {
-	Revision      int64    `json:"-"` // Set by the Agent from the enclosing config revision.
-	UnlockEnabled bool     `json:"unlock_enabled"`
-	UnlockServer  string   `json:"unlock_server"`
-	Rules         []string `json:"rules"`
-	UpstreamDNS   string   `json:"upstream_dns"`
-	LocalPort     int      `json:"local_port"`
+	Revision      int64              `json:"-"` // Set by the Agent from the enclosing config revision.
+	SyntheticIPv4 string             `json:"-"` // Set by the Agent when local SNI/HTTP-to-SOCKS5 forwarder is active.
+	UnlockEnabled bool               `json:"unlock_enabled"`
+	UnlockMode    string             `json:"unlock_mode,omitempty"`
+	UnlockServer  string             `json:"unlock_server"`
+	Socks5        Socks5UnlockConfig `json:"socks5,omitzero"`
+	Rules         []string           `json:"rules"`
+	UpstreamDNS   string             `json:"upstream_dns"`
+	LocalPort     int                `json:"local_port"`
+}
+
+// EffectiveUnlockMode returns the normalized unlock mode ("dns" or "socks5"), defaulting to "dns".
+func (c DNSConfig) EffectiveUnlockMode() string {
+	if strings.EqualFold(strings.TrimSpace(c.UnlockMode), UnlockModeSocks5) {
+		return UnlockModeSocks5
+	}
+	return UnlockModeDNS
+}
+
+// IsSocks5UnlockActive reports whether SOCKS5 unlock split-routing is enabled and has a valid server and port.
+func (c DNSConfig) IsSocks5UnlockActive() bool {
+	return c.UnlockEnabled &&
+		c.EffectiveUnlockMode() == UnlockModeSocks5 &&
+		strings.TrimSpace(c.Socks5.Server) != "" &&
+		c.Socks5.Port >= 1 &&
+		c.Socks5.Port <= 65535
 }
 
 // ServerConfigSync delivers the desired node state snapshot (type: "server.config_sync").

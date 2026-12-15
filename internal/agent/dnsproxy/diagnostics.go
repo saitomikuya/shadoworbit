@@ -16,8 +16,24 @@ type dnsCounters struct {
 }
 
 func (st *runtimeState) route(q dns.Question) (string, bool) {
+	if st.bypassDomain != "" {
+		if norm, ok := normalizeQueryDomain(q.Name); ok && norm == st.bypassDomain {
+			return "normal", false
+		}
+	}
 	matched := st.matcher.MatchDomain(q.Name)
 	if matched && st.unlockEnabled {
+		if st.unlockMode == protocol.UnlockModeSocks5 {
+			if st.syntheticIPv4 != nil {
+				if isBlockedUnlockQtype(q.Qtype) {
+					return "empty", true
+				}
+				if q.Qtype == dns.TypeA {
+					return "socks5", true
+				}
+			}
+			return "normal", true
+		}
 		if isBlockedUnlockQtype(q.Qtype) {
 			return "empty", true
 		}
@@ -55,7 +71,7 @@ func (s *Server) Inspect(req protocol.DNSInspect) protocol.DNSInspection {
 	if c := st.cache; c != nil {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if key.name != "" && d.Route != "empty" {
+		if key.name != "" && d.Route != "empty" && d.Route != "socks5" {
 			if req.Evict {
 				c.generation++
 			} // discard late fills already in flight

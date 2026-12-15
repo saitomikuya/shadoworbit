@@ -82,11 +82,13 @@ type createNodeRequest struct {
 	DDNSTTL               *int                      `json:"ddns_ttl"`
 	SortOrder             int                       `json:"sort_order"`
 	Enabled               *bool                     `json:"enabled"`
-	SnellConfig           *createSnellConfigRequest `json:"snell_config"`
-	SSConfig              *createSSConfigRequest    `json:"ss_config"`
-	DNSUnlockEnabled      bool                      `json:"dns_unlock_enabled"`
-	DNSUnlockServer       string                    `json:"dns_unlock_server"`
-	DNSRuleGroupID        *int64                    `json:"dns_rule_group_id"`
+	SnellConfig           *createSnellConfigRequest     `json:"snell_config"`
+	SSConfig              *createSSConfigRequest        `json:"ss_config"`
+	DNSUnlockEnabled      bool                          `json:"dns_unlock_enabled"`
+	DNSUnlockMode         string                        `json:"dns_unlock_mode"`
+	DNSUnlockServer       string                        `json:"dns_unlock_server"`
+	Socks5UnlockConfig    *protocol.Socks5UnlockConfig  `json:"socks5_unlock_config"`
+	DNSRuleGroupID        *int64                        `json:"dns_rule_group_id"`
 	DNSExtraRules         []string                  `json:"dns_extra_rules"`
 	TrafficLimitBytes     int64                     `json:"traffic_limit_bytes"`
 	TrafficThresholdBytes int64                     `json:"traffic_threshold_bytes"`
@@ -138,26 +140,35 @@ type updateSSConfigRequest struct {
 	TFO     *bool   `json:"tfo"`
 }
 
+type updateSocks5UnlockConfigRequest struct {
+	Server   *string `json:"server"`
+	Port     *int    `json:"port"`
+	Username *string `json:"username"`
+	Password *string `json:"password"`
+}
+
 type updateNodeRequest struct {
-	Name                  *string                   `json:"name"`
-	RegionTag             *string                   `json:"region_tag"`
-	PublicIP              *string                   `json:"public_ip"`
-	PublicIPv6            *string                   `json:"public_ipv6"`
-	CustomEntryHost       *string                   `json:"custom_entry_host"`
-	CustomEntryPort       *int                      `json:"custom_entry_port"`
-	DDNSEnabled           *bool                     `json:"ddns_enabled"`
-	DDNSZoneID            *string                   `json:"ddns_zone_id"`
-	DDNSZoneName          *string                   `json:"ddns_zone_name"`
-	DDNSDomain            *string                   `json:"ddns_domain"`
-	DDNSRecordType        *string                   `json:"ddns_record_type"`
-	DDNSTTL               *int                      `json:"ddns_ttl"`
-	SortOrder             *int                      `json:"sort_order"`
-	Enabled               *bool                     `json:"enabled"`
-	SnellConfig           *updateSnellConfigRequest `json:"snell_config"`
-	SSConfig              *updateSSConfigRequest    `json:"ss_config"`
-	DNSUnlockEnabled      *bool                     `json:"dns_unlock_enabled"`
-	DNSUnlockServer       *string                   `json:"dns_unlock_server"`
-	DNSRuleGroupID        optionalInt64             `json:"dns_rule_group_id"`
+	Name                  *string                          `json:"name"`
+	RegionTag             *string                          `json:"region_tag"`
+	PublicIP              *string                          `json:"public_ip"`
+	PublicIPv6            *string                          `json:"public_ipv6"`
+	CustomEntryHost       *string                          `json:"custom_entry_host"`
+	CustomEntryPort       *int                             `json:"custom_entry_port"`
+	DDNSEnabled           *bool                            `json:"ddns_enabled"`
+	DDNSZoneID            *string                          `json:"ddns_zone_id"`
+	DDNSZoneName          *string                          `json:"ddns_zone_name"`
+	DDNSDomain            *string                          `json:"ddns_domain"`
+	DDNSRecordType        *string                          `json:"ddns_record_type"`
+	DDNSTTL               *int                             `json:"ddns_ttl"`
+	SortOrder             *int                             `json:"sort_order"`
+	Enabled               *bool                            `json:"enabled"`
+	SnellConfig           *updateSnellConfigRequest        `json:"snell_config"`
+	SSConfig              *updateSSConfigRequest           `json:"ss_config"`
+	DNSUnlockEnabled      *bool                            `json:"dns_unlock_enabled"`
+	DNSUnlockMode         *string                          `json:"dns_unlock_mode"`
+	DNSUnlockServer       *string                          `json:"dns_unlock_server"`
+	Socks5UnlockConfig    *updateSocks5UnlockConfigRequest `json:"socks5_unlock_config"`
+	DNSRuleGroupID        optionalInt64                    `json:"dns_rule_group_id"`
 	DNSExtraRules         *[]string                 `json:"dns_extra_rules"`
 	TrafficLimitBytes     *int64                    `json:"traffic_limit_bytes"`
 	TrafficThresholdBytes *int64                    `json:"traffic_threshold_bytes"`
@@ -183,6 +194,9 @@ type reorderNodesRequest struct {
 func (s *server) toNodeDTO(n store.Node, rawToken string, group ...store.LBGroupSummary) nodeDTO {
 	if n.DNSExtraRules == nil {
 		n.DNSExtraRules = []string{}
+	}
+	if n.DNSUnlockMode == "" {
+		n.DNSUnlockMode = protocol.UnlockModeDNS
 	}
 	n.SSConfig.Users = nil
 
@@ -374,6 +388,16 @@ func validateNodeConfig(n *store.Node) error {
 			return fmt.Errorf("invalid ss_config.ipsk: %w", err)
 		}
 	}
+	n.DNSUnlockMode = strings.ToLower(strings.TrimSpace(n.DNSUnlockMode))
+	if n.DNSUnlockMode == "" {
+		n.DNSUnlockMode = protocol.UnlockModeDNS
+	}
+	if !protocol.IsValidUnlockMode(n.DNSUnlockMode) {
+		return fmt.Errorf("invalid dns_unlock_mode %q", n.DNSUnlockMode)
+	}
+	if err := protocol.NormalizeAndValidateSocks5Unlock(&n.Socks5UnlockConfig, n.DNSUnlockEnabled && n.DNSUnlockMode == protocol.UnlockModeSocks5); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -484,6 +508,11 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		ddnsTTL = *req.DDNSTTL
 	}
 
+	var socks5Cfg protocol.Socks5UnlockConfig
+	if req.Socks5UnlockConfig != nil {
+		socks5Cfg = *req.Socks5UnlockConfig
+	}
+
 	node := &store.Node{
 		Name:                  strings.TrimSpace(req.Name),
 		RegionTag:             req.RegionTag,
@@ -503,7 +532,9 @@ func (s *server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		SnellConfig:           snellCfg,
 		SSConfig:              ssCfg,
 		DNSUnlockEnabled:      req.DNSUnlockEnabled,
+		DNSUnlockMode:         req.DNSUnlockMode,
 		DNSUnlockServer:       req.DNSUnlockServer,
+		Socks5UnlockConfig:    socks5Cfg,
 		DNSRuleGroupID:        req.DNSRuleGroupID,
 		DNSExtraRules:         extraRules,
 		TrafficLimitBytes:     req.TrafficLimitBytes,
@@ -704,8 +735,25 @@ func (s *server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *aut
 		if req.DNSUnlockEnabled != nil {
 			updated.DNSUnlockEnabled = *req.DNSUnlockEnabled
 		}
+		if req.DNSUnlockMode != nil {
+			updated.DNSUnlockMode = *req.DNSUnlockMode
+		}
 		if req.DNSUnlockServer != nil {
 			updated.DNSUnlockServer = *req.DNSUnlockServer
+		}
+		if req.Socks5UnlockConfig != nil {
+			if req.Socks5UnlockConfig.Server != nil {
+				updated.Socks5UnlockConfig.Server = *req.Socks5UnlockConfig.Server
+			}
+			if req.Socks5UnlockConfig.Port != nil {
+				updated.Socks5UnlockConfig.Port = *req.Socks5UnlockConfig.Port
+			}
+			if req.Socks5UnlockConfig.Username != nil {
+				updated.Socks5UnlockConfig.Username = *req.Socks5UnlockConfig.Username
+			}
+			if req.Socks5UnlockConfig.Password != nil {
+				updated.Socks5UnlockConfig.Password = *req.Socks5UnlockConfig.Password
+			}
 		}
 		if req.DNSRuleGroupID.set {
 			updated.DNSRuleGroupID = req.DNSRuleGroupID.value

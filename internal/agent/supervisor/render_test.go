@@ -676,3 +676,130 @@ func TestSingBoxLogLevelRenderingAndValidation(t *testing.T) {
 		t.Fatal("expected error for invalid SingBoxLogLevel")
 	}
 }
+
+func TestRenderSingBoxJSONForSync_Socks5Unlock(t *testing.T) {
+	t.Run("socks5 outbound and route rules with typed DNS >= 1.12", func(t *testing.T) {
+		cfg := validSyncConfig()
+		cfg.DNS.UnlockEnabled = true
+		cfg.DNS.UnlockMode = protocol.UnlockModeSocks5
+		cfg.DNS.Socks5 = protocol.Socks5UnlockConfig{
+			Server:   "[2001:db8::10]",
+			Port:     1080,
+			Username: "unlock-user",
+			Password: "unlock-password",
+		}
+		cfg.DNS.Rules = []string{
+			"netflix.com",
+			"^nflxvideo.net",
+			"*.disneyplus.com",
+		}
+
+		raw, err := renderSingBoxJSONForSync(cfg, 15353, 18080, 31002, true, true, "warn")
+		if err != nil {
+			t.Fatalf("renderSingBoxJSONForSync failed: %v", err)
+		}
+
+		var doc struct {
+			Outbounds []map[string]any `json:"outbounds"`
+			Route     struct {
+				Rules []map[string]any `json:"rules"`
+				Final string           `json:"final"`
+			} `json:"route"`
+			Experimental *struct {
+				V2RayAPI struct {
+					Stats struct {
+						Outbounds []string `json:"outbounds"`
+					} `json:"stats"`
+				} `json:"v2ray_api"`
+			} `json:"experimental"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal sing-box json: %v\n%s", err, raw)
+		}
+
+		if len(doc.Outbounds) != 2 {
+			t.Fatalf("expected 2 outbounds (direct + socks-unlock), got %d: %+v", len(doc.Outbounds), doc.Outbounds)
+		}
+		s5Out := doc.Outbounds[1]
+		if s5Out["type"] != "socks" || s5Out["tag"] != "socks-unlock" ||
+			s5Out["server"] != "2001:db8::10" || s5Out["server_port"] != float64(1080) ||
+			s5Out["version"] != "5" || s5Out["username"] != "unlock-user" || s5Out["password"] != "unlock-password" {
+			t.Fatalf("unexpected socks5 outbound: %+v", s5Out)
+		}
+
+		if len(doc.Route.Rules) != 2 {
+			t.Fatalf("expected 2 route rules (sniff + match), got %d: %+v", len(doc.Route.Rules), doc.Route.Rules)
+		}
+		if doc.Route.Rules[0]["action"] != "sniff" {
+			t.Fatalf("expected first route rule action=sniff, got %+v", doc.Route.Rules[0])
+		}
+		matchRule := doc.Route.Rules[1]
+		if matchRule["outbound"] != "socks-unlock" {
+			t.Fatalf("expected second rule outbound=socks-unlock, got %+v", matchRule)
+		}
+		if doc.Experimental == nil || len(doc.Experimental.V2RayAPI.Stats.Outbounds) != 2 {
+			t.Fatalf("expected socks-unlock in stats.outbounds, got %+v", doc.Experimental)
+		}
+	})
+
+	t.Run("legacy <1.12 omits sniff action and no-auth omits username/password", func(t *testing.T) {
+		cfg := validSyncConfig()
+		cfg.DNS.UnlockEnabled = true
+		cfg.DNS.UnlockMode = protocol.UnlockModeSocks5
+		cfg.DNS.Socks5 = protocol.Socks5UnlockConfig{
+			Server: "10.0.0.5",
+			Port:   1080,
+		}
+		cfg.DNS.Rules = []string{"netflix.com"}
+
+		raw, err := renderSingBoxJSONForSync(cfg, 15353, 18080, 31002, false, false, "warn")
+		if err != nil {
+			t.Fatalf("renderSingBoxJSONForSync failed: %v", err)
+		}
+		s := string(raw)
+		if strings.Contains(s, `"action": "sniff"`) {
+			t.Fatalf("legacy <1.12 should omit action=sniff:\n%s", s)
+		}
+		if strings.Contains(s, `"username"`) || strings.Contains(s, `"password"`) {
+			t.Fatalf("no-auth socks5 should omit username/password:\n%s", s)
+		}
+		if !strings.Contains(s, `"socks-unlock"`) {
+			t.Fatalf("expected socks-unlock outbound:\n%s", s)
+		}
+	})
+
+	t.Run("dns mode or empty rules omits socks-unlock outbound", func(t *testing.T) {
+		cfg := validSyncConfig()
+		cfg.DNS.UnlockEnabled = true
+		cfg.DNS.UnlockMode = protocol.UnlockModeDNS
+		cfg.DNS.Socks5 = protocol.Socks5UnlockConfig{Server: "10.0.0.5", Port: 1080}
+		raw, err := renderSingBoxJSONForSync(cfg, 15353, 18080, 31002, true, true, "warn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "socks-unlock") {
+			t.Fatalf("dns mode must not emit socks-unlock:\n%s", raw)
+		}
+
+		cfg.DNS.UnlockMode = protocol.UnlockModeSocks5
+		cfg.DNS.Rules = nil
+		rawEmpty, err := renderSingBoxJSONForSync(cfg, 15353, 18080, 31002, true, true, "warn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(rawEmpty), "socks-unlock") {
+			t.Fatalf("empty rules must not emit socks-unlock:\n%s", rawEmpty)
+		}
+	})
+
+	t.Run("validateAndResolve rejects invalid socks5 config when socks5 mode enabled", func(t *testing.T) {
+		opts := Options{DataDir: t.TempDir(), StatsPort: 18080, LocalDNSPort: 1053}
+		cfg := validSyncConfig()
+		cfg.DNS.UnlockEnabled = true
+		cfg.DNS.UnlockMode = protocol.UnlockModeSocks5
+		cfg.DNS.Socks5 = protocol.Socks5UnlockConfig{Server: "", Port: 1080}
+		if _, err := validateAndResolve(cfg, opts, resolvedPorts{}, false); !errors.Is(err, ErrValidation) {
+			t.Fatalf("expected ErrValidation for missing socks5 server, got %v", err)
+		}
+	})
+}

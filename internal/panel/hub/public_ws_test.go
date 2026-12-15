@@ -35,7 +35,8 @@ func assertRedactedSnapshotJSON(t *testing.T, raw []byte) {
 
 	forbidden := map[string]bool{
 		"public_ip": true, "public_ipv6": true, "custom_entry_host": true, "custom_entry_port": true,
-		"snell_config": true, "ss_config": true, "dns_unlock_server": true, "token": true,
+		"snell_config": true, "ss_config": true, "dns_unlock_server": true, "dns_unlock_mode": true,
+		"socks5_unlock_config": true, "token": true,
 		"token_hash": true, "psk": true, "ipsk": true, "upsk": true, "ss_upsk_16": true,
 		"ss_upsk_32": true, "stls_password": true, "sub_token": true, "admin_sub_token": true,
 		"username": true, "users": true,
@@ -123,6 +124,13 @@ func TestBuildPublicSnapshot_RedactionAndModes(t *testing.T) {
 		dbN.TrafficThresholdBytes = m.threshold
 		dbN.CustomEntryHost = "secret.entry.internal"
 		dbN.DNSUnlockServer = "10.9.9.9:53"
+		dbN.DNSUnlockMode = protocol.UnlockModeSocks5
+		dbN.Socks5UnlockConfig = protocol.Socks5UnlockConfig{
+			Server:   "socks5.secret.internal",
+			Port:     1080,
+			Username: "socks5_secret_user",
+			Password: "socks5_secret_password",
+		}
 		if err := st.UpdateNode(ctx, dbN); err != nil {
 			t.Fatal(err)
 		}
@@ -160,7 +168,7 @@ func TestBuildPublicSnapshot_RedactionAndModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRedactedSnapshotJSON(t, raw)
-	for _, secret := range []string{"secret.entry.internal", "10.9.9.9:53", "203.0.113.1"} {
+	for _, secret := range []string{"secret.entry.internal", "10.9.9.9:53", "203.0.113.1", "socks5.secret.internal", "socks5_secret_user", "socks5_secret_password"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("secret %q leaked in public snapshot: %s", secret, string(raw))
 		}

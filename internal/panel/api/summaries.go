@@ -41,24 +41,45 @@ func previewSSConfig(v protocol.SSConfig) ssPreview {
 	return ssPreview{Enabled: v.Enabled, TCPPort: v.TCPPort, UDPPort: v.UDPPort, Cipher: v.Cipher, STLSSNI: v.STLSSNI, TFO: v.TFO}
 }
 
+type socks5UnlockPreview struct {
+	Server string `json:"server"`
+	Port   int    `json:"port"`
+}
+
+func previewSocks5UnlockConfig(v protocol.Socks5UnlockConfig) socks5UnlockPreview {
+	return socks5UnlockPreview{Server: v.Server, Port: v.Port}
+}
+
 type nodeSummary struct {
 	nodeDTO
-	SnellConfig snellPreview `json:"snell_config"`
-	SSConfig    ssPreview    `json:"ss_config"`
+	SnellConfig        snellPreview        `json:"snell_config"`
+	SSConfig           ssPreview           `json:"ss_config"`
+	Socks5UnlockConfig socks5UnlockPreview `json:"socks5_unlock_config"`
 }
 
 func summarizeNode(v nodeDTO) nodeSummary {
-	return nodeSummary{nodeDTO: v, SnellConfig: previewSnellConfig(v.SnellConfig), SSConfig: previewSSConfig(v.SSConfig)}
+	return nodeSummary{
+		nodeDTO:            v,
+		SnellConfig:        previewSnellConfig(v.SnellConfig),
+		SSConfig:           previewSSConfig(v.SSConfig),
+		Socks5UnlockConfig: previewSocks5UnlockConfig(v.Socks5UnlockConfig),
+	}
 }
 
 type groupSummary struct {
 	lbGroupDTO
-	SnellConfig snellPreview `json:"snell_config"`
-	SSConfig    ssPreview    `json:"ss_config"`
+	SnellConfig        snellPreview        `json:"snell_config"`
+	SSConfig           ssPreview           `json:"ss_config"`
+	Socks5UnlockConfig socks5UnlockPreview `json:"socks5_unlock_config"`
 }
 
 func summarizeGroup(v lbGroupDTO) groupSummary {
-	return groupSummary{lbGroupDTO: v, SnellConfig: previewSnellConfig(v.SnellConfig), SSConfig: previewSSConfig(v.SSConfig)}
+	return groupSummary{
+		lbGroupDTO:         v,
+		SnellConfig:        previewSnellConfig(v.SnellConfig),
+		SSConfig:           previewSSConfig(v.SSConfig),
+		Socks5UnlockConfig: previewSocks5UnlockConfig(v.Socks5UnlockConfig),
+	}
 }
 
 type userSummary struct {

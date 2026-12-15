@@ -2,6 +2,14 @@ export type NodeStatus = 'online' | 'offline' | 'traffic_paused';
 export type SnellVersion = 'v4' | 'v5';
 export type SnellObfs = 'off' | 'http' | 'tls';
 export type DNSIPPreference = 'prefer-ipv4' | 'prefer-ipv6' | 'ipv4-only' | 'auto';
+export type UnlockMode = 'dns' | 'socks5';
+
+export interface Socks5UnlockConfig {
+  server: string;
+  port: number;
+  username?: string;
+  password?: string;
+}
 export type SSCipher = '2022-blake3-aes-128-gcm' | '2022-blake3-aes-256-gcm';
 export type TrafficCountMode = 'both' | 'tx_only' | 'rx_only' | 'max_dir';
 export type ThresholdAction = 'stop_all' | 'stop_ss_only';
@@ -160,7 +168,9 @@ export interface NodeDTO extends DNSStatusFields {
   snell_config: SnellConfig;
   ss_config: SSConfig;
   dns_unlock_enabled: boolean;
+  dns_unlock_mode: UnlockMode;
   dns_unlock_server: string;
+  socks5_unlock_config: Socks5UnlockConfig;
   dns_rule_group_id: number | null;
   dns_extra_rules: string[];
   traffic_limit_bytes: number;
@@ -244,7 +254,9 @@ export interface NodeUpsertRequest {
   snell_config: SnellConfig;
   ss_config: SSConfig;
   dns_unlock_enabled: boolean;
+  dns_unlock_mode: UnlockMode;
   dns_unlock_server: string;
+  socks5_unlock_config: Socks5UnlockConfig;
   dns_rule_group_id: number | null;
   dns_extra_rules: string[];
   traffic_limit_bytes: number;
@@ -284,7 +296,7 @@ export interface CalibrateTrafficRequest {
 export interface DNSInspection {
   revision: number; capacity: number; entries: number;
   queries: number; hits: number; misses: number; timeouts: number; errors: number;
-  matched: boolean; route: '' | 'normal' | 'special' | 'empty';
+  matched: boolean; route: '' | 'normal' | 'special' | 'empty' | 'socks5';
   cached: boolean; expires_in: number; evicted: boolean;
 }
 
@@ -666,7 +678,9 @@ export interface LBGroupDTO extends DNSStatusFields {
   snell_config: SnellConfig;
   ss_config: SSConfig;
   dns_unlock_enabled: boolean;
+  dns_unlock_mode: UnlockMode;
   dns_unlock_server: string;
+  socks5_unlock_config: Socks5UnlockConfig;
   dns_rule_group_id: number | null;
   dns_extra_rules: string[];
   pinned_node_id: number | null;
@@ -699,7 +713,9 @@ export interface LBGroupUpsertRequest {
   snell_config: SnellConfig;
   ss_config: SSConfig;
   dns_unlock_enabled: boolean;
+  dns_unlock_mode: UnlockMode;
   dns_unlock_server: string;
+  socks5_unlock_config: Socks5UnlockConfig;
   dns_rule_group_id: number | null;
   dns_extra_rules: string[];
   member_node_ids: number[];

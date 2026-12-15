@@ -2393,3 +2393,77 @@ func TestProvisionAtomic(t *testing.T) {
 		t.Fatal("grant re-enabled a user")
 	}
 }
+
+func TestNodeSocks5UnlockPersistenceAndAuthorizedQuery(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	u := &User{
+		Username:     "s5user",
+		Enabled:      true,
+		SubToken:     "sub-s5",
+		SSUPSK16:     "a",
+		SSUPSK32:     "b",
+		STLSPassword: "c",
+	}
+	if err := s.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+
+	n := &Node{
+		Name:             "S5-Node",
+		TokenHash:        "tok-s5-node",
+		Enabled:          true,
+		DNSUnlockEnabled: true,
+		DNSUnlockMode:    protocol.UnlockModeSocks5,
+		Socks5UnlockConfig: protocol.Socks5UnlockConfig{
+			Server:   "10.10.0.2",
+			Port:     1080,
+			Username: "proxy-u",
+			Password: "proxy-p",
+		},
+		SSConfig: protocol.SSConfig{Enabled: true},
+	}
+	if err := s.CreateProvisionedNode(ctx, n, NodeProvision{GrantMode: "all"}); err != nil {
+		t.Fatalf("CreateProvisionedNode: %v", err)
+	}
+
+	got, err := s.GetNodeByID(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DNSUnlockMode != protocol.UnlockModeSocks5 ||
+		got.Socks5UnlockConfig.Server != "10.10.0.2" ||
+		got.Socks5UnlockConfig.Port != 1080 ||
+		got.Socks5UnlockConfig.Username != "proxy-u" ||
+		got.Socks5UnlockConfig.Password != "proxy-p" {
+		t.Fatalf("unexpected persisted socks5 config: %+v", got)
+	}
+
+	authNodes, err := s.ListAuthorizedNodesForUser(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("ListAuthorizedNodesForUser: %v", err)
+	}
+	if len(authNodes) != 1 || authNodes[0].DNSUnlockMode != protocol.UnlockModeSocks5 || authNodes[0].Socks5UnlockConfig.Port != 1080 {
+		t.Fatalf("unexpected ListAuthorizedNodesForUser result: %+v", authNodes)
+	}
+
+	// Update back to dns mode and verify invalid mode is rejected.
+	got.DNSUnlockMode = protocol.UnlockModeDNS
+	got.Socks5UnlockConfig = protocol.Socks5UnlockConfig{}
+	if err := s.UpdateNode(ctx, got); err != nil {
+		t.Fatalf("UpdateNode: %v", err)
+	}
+	reloaded, err := s.GetNodeByID(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.DNSUnlockMode != protocol.UnlockModeDNS || reloaded.Socks5UnlockConfig != (protocol.Socks5UnlockConfig{}) {
+		t.Fatalf("expected reset to dns mode, got %+v", reloaded)
+	}
+
+	reloaded.DNSUnlockMode = "invalid_mode"
+	if err := s.UpdateNode(ctx, reloaded); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument for invalid dns_unlock_mode, got %v", err)
+	}
+}

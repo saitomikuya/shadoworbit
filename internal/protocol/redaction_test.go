@@ -23,8 +23,12 @@ func TestPublicDTOReflectionRedactionGuard(t *testing.T) {
 		"snell_config":      {},
 		"ssconfig":          {},
 		"ss_config":         {},
-		"dnsunlockserver":   {},
-		"dns_unlock_server": {},
+		"dnsunlockserver":      {},
+		"dns_unlock_server":    {},
+		"dnsunlockmode":        {},
+		"dns_unlock_mode":      {},
+		"socks5unlockconfig":   {},
+		"socks5_unlock_config": {},
 		"token":             {},
 		"tokenhash":         {},
 		"token_hash":        {},
@@ -75,8 +79,11 @@ func TestPublicDTOPositiveJSONKeysAndCanaryGuard(t *testing.T) {
 		canaryIP       = "203.0.113.42"
 		canaryToken    = "nd_live_deadbeefcafebabe1234567890"
 		canaryPSK      = "super_secret_snell_psk"
-		canaryUser     = "alice_sensitive_user"
-		canaryUnlockIP = "198.51.100.77:3535"
+		canaryUser       = "alice_sensitive_user"
+		canaryUnlockIP   = "198.51.100.77:3535"
+		canarySocks5Host = "socks5.secret.internal"
+		canarySocks5User = "socks5_secret_user"
+		canarySocks5Pass = "socks5_secret_pass"
 	)
 
 	// Hold canaries in local internal structs to verify PublicStatusSnapshot serialization
@@ -84,7 +91,16 @@ func TestPublicDTOPositiveJSONKeysAndCanaryGuard(t *testing.T) {
 	_ = ServerConfigSync{
 		Snell: SnellConfig{PSK: canaryPSK, STLSPassword: canaryToken},
 		SS:    SSConfig{IPSK: canaryPSK, Users: []SSUserEntry{{Username: canaryUser, UPSK: canaryPSK}}},
-		DNS:   DNSConfig{UnlockServer: canaryUnlockIP},
+		DNS: DNSConfig{
+			UnlockServer: canaryUnlockIP,
+			UnlockMode:   UnlockModeSocks5,
+			Socks5: Socks5UnlockConfig{
+				Server:   canarySocks5Host,
+				Port:     1080,
+				Username: canarySocks5User,
+				Password: canarySocks5Pass,
+			},
+		},
 	}
 	_ = AgentHello{PublicIPv4: canaryIP}
 
@@ -123,7 +139,7 @@ func TestPublicDTOPositiveJSONKeysAndCanaryGuard(t *testing.T) {
 	}
 	jsonStr := string(raw)
 
-	for _, secret := range []string{canaryIP, canaryToken, canaryPSK, canaryUser, canaryUnlockIP} {
+	for _, secret := range []string{canaryIP, canaryToken, canaryPSK, canaryUser, canaryUnlockIP, canarySocks5Host, canarySocks5User, canarySocks5Pass} {
 		if strings.Contains(jsonStr, secret) {
 			t.Fatalf("public snapshot leaked canary value %q: %s", secret, jsonStr)
 		}

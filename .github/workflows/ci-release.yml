@@ -2,119 +2,213 @@ name: CI & Multi-Arch Release
 
 on:
   push:
-    branches:
-      - main
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
   pull_request:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: shadoworbit-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
+  HUB_USER: ${{ vars.DOCKERHUB_USERNAME || github.repository_owner }}
 
 jobs:
   test:
-    name: Web Build, Go Vet & Tests
-    runs-on: ubuntu-latest
+    name: Build, Go race tests and browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: 'web/package-lock.json'
-
-      - name: Build embedded web UI
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+      - name: Build embedded UI
         working-directory: web
         run: |
           npm ci
           npm run build
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 -timeout 20m ./...
+      - name: Exercise registry retries and rollback
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+      - run: go build -o "$RUNNER_TEMP/panel" ./cmd/panel
+      - name: Run UI against a disposable Panel
+        working-directory: web
+        env:
+          PANEL_BINARY: ${{ runner.temp }}/panel
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            npx playwright install --with-deps chromium
+            npm run test:ui -- --project chromium
+          else
+            npx playwright install --with-deps chromium firefox webkit
+            npm run test:ui
+          fi
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+  e2e:
+    name: End-to-end validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.24'
-          cache: true
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+      - working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Full protocol, metering, persistence, transport doubles and deployment tests
+        run: go test -tags e2e -race -count=1 -timeout 60m ./tests/e2e/...
 
-      - name: Run go vet
-        run: go vet ./...
-
-      - name: Run unit and integration tests
-        run: go test -race -count=1 ./...
-
-      - name: Run E2E test suite
-        run: go test -tags e2e -race -count=1 -timeout 25m ./tests/e2e/...
-
-  docker:
-    name: Multi-Arch Docker (${{ matrix.target }})
-    needs: test
-    runs-on: ubuntu-latest
+  stage:
+    needs: [test, e2e]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    name: Build once and stage both indexes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
     permissions:
       contents: read
       packages: write
+    env:
+      CANDIDATE: build-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      indices: ${{ steps.stage.outputs.indices }}
+      hub: ${{ steps.login.outputs.hub }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set release identity
+        id: meta
+        run: |
+          [[ "$VERSION" == main || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "root=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "date=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
+      - id: login
+        uses: ./.github/actions/registry
+        with:
+          gh_token: ${{ secrets.GITHUB_TOKEN }}
+          hub_user: ${{ env.HUB_USER }}
+          hub_token: ${{ github.ref_type == 'tag' && secrets.DOCKERHUB_TOKEN || '' }}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build Panel
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.panel
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.root }}/shadoworbit:${{ env.CANDIDATE }}
+          labels: &labels |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          build-args: &build-args |
+            VERSION=${{ env.VERSION }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ steps.meta.outputs.date }}
+          cache-from: type=gha,scope=panel
+          cache-to: type=gha,scope=panel,mode=max
+      - name: Build Agent
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.agent
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.root }}/shadoworbit-agent:${{ env.CANDIDATE }}
+          labels: *labels
+          build-args: *build-args
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,scope=agent,mode=max
+      - name: Verify manifests and stage fixed versions
+        id: stage
+        env:
+          HUB_ENABLED: ${{ steps.login.outputs.hub }}
+        run: python3 .github/scripts/release.py stage
+
+  smoke:
+    name: Verify actual images on Linux ${{ matrix.arch }}
+    needs: stage
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: panel
-            image_name: shadoworbit
-          - target: agent
-            image_name: shadoworbit-agent
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set build timestamp
-        id: build_time
-        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract image metadata
-        id: meta
-        uses: docker/metadata-action@v5
+          persist-credentials: false
+      - id: login
+        uses: ./.github/actions/registry
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image_name }}
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha
+          gh_token: ${{ secrets.GITHUB_TOKEN }}
+          hub_user: ${{ env.HUB_USER }}
+          hub_token: ${{ needs.stage.outputs.hub == 'true' && secrets.DOCKERHUB_TOKEN || '' }}
+      - name: Pull by digest and exercise loopback traffic
+        env:
+          ARCH: ${{ matrix.arch }}
+          INDICES: ${{ needs.stage.outputs.indices }}
+          HUB_ENABLED: ${{ needs.stage.outputs.hub }}
+        run: python3 .github/scripts/release.py smoke
 
-      - name: Build and push multi-arch image
-        uses: docker/build-push-action@v6
+  promote:
+    name: Publish verified digests
+    needs: [stage, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: shadoworbit-promote
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          context: .
-          file: deploy/Dockerfile.${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            COMMIT=${{ github.sha }}
-            DATE=${{ steps.build_time.outputs.date }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope={0}', matrix.target) || '' }}
+          persist-credentials: false
+      - id: login
+        uses: ./.github/actions/registry
+        with:
+          gh_token: ${{ secrets.GITHUB_TOKEN }}
+          hub_user: ${{ env.HUB_USER }}
+          hub_token: ${{ needs.stage.outputs.hub == 'true' && secrets.DOCKERHUB_TOKEN || '' }}
+      - name: Update main or latest, with rollback on partial failure
+        env:
+          INDICES: ${{ needs.stage.outputs.indices }}
+          HUB_ENABLED: ${{ needs.stage.outputs.hub }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [[ "$current" == "$GITHUB_SHA" ]] || { echo '::error::main has moved, skipping mutable tags'; exit 1; }
+          python3 .github/scripts/release.py promote

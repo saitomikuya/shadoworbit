@@ -32,6 +32,7 @@ import type {
   SSCipher,
 } from '../../types/api';
 import { GroupGrants } from './NodeGrants';
+import { UnlockConfigFields } from './UnlockConfigFields';
 import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { DNSStatus } from './DNSStatus';
@@ -48,6 +49,7 @@ import {
   randomAlnum,
   randomBase64,
 } from '../../utils/format';
+import { normalizeSocks5Payload, validateUnlockConfig } from '../../utils/socks5';
 
 const STRATEGY_LABELS: Record<LBStrategy, string> = {
   remaining_balance: '动态均衡（按剩余流量）',
@@ -103,7 +105,14 @@ function makeDefaultGroupForm(sortOrder = 0): LBGroupUpsertRequest {
       tfo: true,
     },
     dns_unlock_enabled: false,
+    dns_unlock_mode: 'dns',
     dns_unlock_server: '',
+    socks5_unlock_config: {
+      server: '',
+      port: 1080,
+      username: '',
+      password: '',
+    },
     dns_rule_group_id: null,
     dns_extra_rules: [],
     member_node_ids: [],
@@ -146,7 +155,14 @@ function groupToForm(g: LBGroupDTO): LBGroupUpsertRequest {
       tfo: Boolean(g.ss_config.tfo),
     },
     dns_unlock_enabled: Boolean(g.dns_unlock_enabled),
+    dns_unlock_mode: g.dns_unlock_mode === 'socks5' ? 'socks5' : 'dns',
     dns_unlock_server: g.dns_unlock_server || '',
+    socks5_unlock_config: {
+      server: g.socks5_unlock_config?.server || '',
+      port: g.socks5_unlock_config?.port || 1080,
+      username: g.socks5_unlock_config?.username || '',
+      password: g.socks5_unlock_config?.password || '',
+    },
     dns_rule_group_id: g.dns_rule_group_id ?? null,
     dns_extra_rules: [...(g.dns_extra_rules || [])],
     member_node_ids: [...(g.member_node_ids || [])],
@@ -333,7 +349,14 @@ export function LBGroupsPage() {
         tfo: Boolean(n.ss_config.tfo),
       },
       dns_unlock_enabled: Boolean(n.dns_unlock_enabled),
+      dns_unlock_mode: n.dns_unlock_mode === 'socks5' ? 'socks5' : 'dns',
       dns_unlock_server: n.dns_unlock_server || '',
+      socks5_unlock_config: {
+        server: n.socks5_unlock_config?.server || '',
+        port: n.socks5_unlock_config?.port || 1080,
+        username: n.socks5_unlock_config?.username || '',
+        password: n.socks5_unlock_config?.password || '',
+      },
       dns_rule_group_id: n.dns_rule_group_id ?? null,
       dns_extra_rules: [...(n.dns_extra_rules || [])],
     }));
@@ -373,6 +396,16 @@ export function LBGroupsPage() {
       setActiveTab('basic');
       return;
     }
+    const socks5Err = validateUnlockConfig(
+      form.dns_unlock_enabled,
+      form.dns_unlock_mode,
+      form.socks5_unlock_config,
+    );
+    if (socks5Err) {
+      toast.error(socks5Err);
+      setActiveTab('dns');
+      return;
+    }
     setSaving(true);
     try {
       const payload: LBGroupUpsertRequest = {
@@ -380,7 +413,9 @@ export function LBGroupsPage() {
         name: form.name.trim(),
         region_tag: form.region_tag.trim(),
         dns_domain: form.dns_domain.trim().toLowerCase(),
+        dns_unlock_mode: form.dns_unlock_mode,
         dns_unlock_server: form.dns_unlock_server.trim(),
+        socks5_unlock_config: normalizeSocks5Payload(form.socks5_unlock_config),
         dns_rule_group_id: form.dns_rule_group_id ?? null,
         dns_extra_rules: extraRulesText
           .split('\n')
@@ -576,7 +611,7 @@ export function LBGroupsPage() {
                     )}
                     {g.dns_unlock_enabled && (
                       <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                        DNS 解锁已启用
+                        {g.dns_unlock_mode === 'socks5' ? 'SOCKS5 解锁已启用' : 'DNS 解锁已启用'}
                       </span>
                     )}
                   </div>
@@ -812,7 +847,7 @@ export function LBGroupsPage() {
               ['members', '成员与均衡策略'],
               ['snell', 'Snell + ShadowTLS'],
               ['ss', 'sing-box (SS2022)'],
-              ['dns', 'DNS 解锁'],
+              ['dns', 'DNS / SOCKS5 解锁'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -1406,74 +1441,23 @@ export function LBGroupsPage() {
           )}
 
           {activeTab === 'dns' && (
-            <div className="space-y-4">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input
-                  type="checkbox"
-                  checked={form.dns_unlock_enabled}
-                  onChange={(e) => setForm({ ...form, dns_unlock_enabled: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                />
-                启用内置本地回环 DNS 流媒体解锁分流器（自动同步至组内所有成员）
-              </label>
-              {form.dns_unlock_enabled && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-                  提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
-                  <code className="font-mono">53</code> 端口（写入{' '}
-                  <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
-                  53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
-                  <code className="font-mono">53</code>。
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="lbgroups-dns_unlock_server" className="mb-1 block text-xs font-medium">解锁上游 DNS 服务器</label>
-                  <input id="lbgroups-dns_unlock_server"
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.dns_unlock_server}
-                    onChange={(e) => setForm({ ...form, dns_unlock_server: e.target.value })}
-                    placeholder="例如：1.2.3.4:53 或 1.2.3.4:5353"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-dns_rule_group_idnull" className="mb-1 block text-xs font-medium">绑定 DNS 规则组</label>
-                  <select id="lbgroups-dns_rule_group_idnull"
-                    className="input-field"
-                    value={form.dns_rule_group_id === null ? '' : String(form.dns_rule_group_id)}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        dns_rule_group_id: e.target.value === '' ? null : Number(e.target.value),
-                      })
-                    }
-                  >
-                    <option value="">（不绑定规则组）</option>
-                    {dnsGroups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}（{g.rules.length} 条规则）
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="lbgroups-extrarulestext" className="mb-1 block text-xs font-medium">集群共享额外解锁规则（每行一条）</label>
-                <textarea aria-describedby="lbgroups-extrarulestext-hint" id="lbgroups-extrarulestext"
-                  rows={5}
-                  className="input-field font-mono text-xs"
-                  value={extraRulesText}
-                  onChange={(e) => setExtraRulesText(e.target.value)}
-                  placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
-                />
-                <p id="lbgroups-extrarulestext-hint" className="mt-1 text-[11px] text-slate-500">
-                  支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
-                  <code>*.abc.com</code>（仅子域）。
-                </p>
-              </div>
-            </div>
+            <UnlockConfigFields
+              idPrefix="lbgroups"
+              enabled={form.dns_unlock_enabled}
+              mode={form.dns_unlock_mode}
+              server={form.dns_unlock_server}
+              socks5={form.socks5_unlock_config}
+              ruleGroupId={form.dns_rule_group_id}
+              extraRulesText={extraRulesText}
+              dnsGroups={dnsGroups}
+              isCluster
+              onEnabledChange={(v) => setForm({ ...form, dns_unlock_enabled: v })}
+              onModeChange={(v) => setForm({ ...form, dns_unlock_mode: v })}
+              onServerChange={(v) => setForm({ ...form, dns_unlock_server: v })}
+              onSocks5Change={(v) => setForm({ ...form, socks5_unlock_config: v })}
+              onRuleGroupChange={(v) => setForm({ ...form, dns_rule_group_id: v })}
+              onExtraRulesChange={setExtraRulesText}
+            />
           )}
         </form>
       </Modal>

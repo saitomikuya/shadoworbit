@@ -98,6 +98,12 @@ func validateAndResolve(cfg protocol.ServerConfigSync, opts Options, prevPorts r
 		}
 		return resolvedPorts{}, err
 	}
+	if cfg.DNS.UnlockEnabled && cfg.DNS.EffectiveUnlockMode() == protocol.UnlockModeSocks5 {
+		s5 := cfg.DNS.Socks5
+		if err := protocol.NormalizeAndValidateSocks5Unlock(&s5, true); err != nil {
+			return resolvedPorts{}, newValidationError(protocol.KernelSingBox, "%v", err)
+		}
+	}
 	// Protocol-separated port collision matrix:
 	// TCP listeners and UDP listeners are independent, so SS.TCPPort == SS.UDPPort is valid,
 	// whereas SS.UDPPort == effectiveDNSPort (which binds both UDP and TCP) is rejected.

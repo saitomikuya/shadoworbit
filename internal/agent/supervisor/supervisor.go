@@ -145,7 +145,7 @@ func (s *Supervisor) ApplyConfig(ctx context.Context, cfg protocol.ServerConfigS
 	if cloned.SS.Enabled {
 		var useTypedDNS bool
 		useTypedDNS, hasV2RayAPI = s.detectSingBoxCapabilities(ctx)
-		singBoxBytes, err = renderSingBoxJSONWithLogLevel(cloned.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI, s.opts.SingBoxLogLevel)
+		singBoxBytes, err = renderSingBoxJSONForSync(cloned, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI, s.opts.SingBoxLogLevel)
 		if err != nil {
 			s.emitEvent(protocol.AgentEvent{
 				Event:          protocol.EventConfigError,
@@ -600,7 +600,7 @@ func (s *Supervisor) restartSingBoxLocked(ctx context.Context, cfg protocol.Serv
 	s.versionCacheMu.Unlock()
 
 	useTypedDNS, hasV2RayAPI := s.detectSingBoxCapabilities(ctx)
-	singBoxBytes, err := renderSingBoxJSONWithLogLevel(cfg.SS, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI, s.opts.SingBoxLogLevel)
+	singBoxBytes, err := renderSingBoxJSONForSync(cfg, ports.EffectiveDNSPort, ports.StatsPort, ports.SSInnerTCPPort, useTypedDNS, hasV2RayAPI, s.opts.SingBoxLogLevel)
 	if err != nil {
 		return fmt.Errorf("render sing-box.json on restart: %w", err)
 	}

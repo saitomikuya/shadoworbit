@@ -3,7 +3,7 @@ import { Activity } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type { DNSInspection, NodeDTO } from '../../types/api';
 
-const routes = {normal: '普通上游', special: '指定上游', empty: '本地返回空记录'};
+const routes = {normal: '普通上游', special: '指定上游', empty: '本地返回空记录', socks5: 'SOCKS5 本地分流 (Snell 80/443)'};
 
 export function DNSInspector() {
   const [open, setOpen] = useState(false);
