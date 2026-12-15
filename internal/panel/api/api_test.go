@@ -3132,7 +3132,11 @@ func TestNodeSocks5UnlockAPIValidationAndListRedaction(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("get node detail: %d %s", st, string(rawDetail))
 	}
-	var detail nodeDTO
+	type nodeUnlockResp struct {
+		DNSUnlockMode      string                      `json:"dns_unlock_mode"`
+		Socks5UnlockConfig protocol.Socks5UnlockConfig `json:"socks5_unlock_config"`
+	}
+	var detail nodeUnlockResp
 	if err := json.Unmarshal(rawDetail, &detail); err != nil {
 		t.Fatal(err)
 	}
@@ -3153,7 +3157,7 @@ func TestNodeSocks5UnlockAPIValidationAndListRedaction(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("update node socks5 port: %d %s", st, string(rawUpd))
 	}
-	var updated nodeDTO
+	var updated nodeUnlockResp
 	if err := json.Unmarshal(rawUpd, &updated); err != nil {
 		t.Fatal(err)
 	}
