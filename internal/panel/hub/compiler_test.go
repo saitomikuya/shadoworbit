@@ -228,6 +228,10 @@ func TestBuildConfigSync_DNSGroupExtraRulesAndSettings(t *testing.T) {
 	}
 
 	// SOCKS5 mode emits Socks5 config when active and omits it in dns mode / disabled state.
+	dbNode, err = st.GetNodeByID(ctx, node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dbNode.DNSUnlockEnabled = true
 	dbNode.DNSUnlockMode = protocol.UnlockModeSocks5
 	dbNode.Socks5UnlockConfig = protocol.Socks5UnlockConfig{

@@ -760,11 +760,27 @@ func TestRenderSingBoxJSONForSync_Socks5Unlock(t *testing.T) {
 		if strings.Contains(s, `"action": "sniff"`) {
 			t.Fatalf("legacy <1.12 should omit action=sniff:\n%s", s)
 		}
-		if strings.Contains(s, `"username"`) || strings.Contains(s, `"password"`) {
-			t.Fatalf("no-auth socks5 should omit username/password:\n%s", s)
+		var doc struct {
+			Outbounds []map[string]any `json:"outbounds"`
 		}
-		if !strings.Contains(s, `"socks-unlock"`) {
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal sing-box json: %v\n%s", err, s)
+		}
+		var s5Out map[string]any
+		for _, ob := range doc.Outbounds {
+			if ob["tag"] == "socks-unlock" {
+				s5Out = ob
+				break
+			}
+		}
+		if s5Out == nil {
 			t.Fatalf("expected socks-unlock outbound:\n%s", s)
+		}
+		if _, hasUser := s5Out["username"]; hasUser {
+			t.Fatalf("no-auth socks5 should omit username on socks-unlock outbound: %+v", s5Out)
+		}
+		if _, hasPass := s5Out["password"]; hasPass {
+			t.Fatalf("no-auth socks5 should omit password on socks-unlock outbound: %+v", s5Out)
 		}
 	})
 

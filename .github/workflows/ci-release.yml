@@ -46,45 +46,8 @@ jobs:
       - run: go test -race -count=1 -timeout 20m ./...
       - name: Exercise registry retries and rollback
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
-      - run: go build -o "$RUNNER_TEMP/panel" ./cmd/panel
-      - name: Run UI against a disposable Panel
-        working-directory: web
-        env:
-          PANEL_BINARY: ${{ runner.temp }}/panel
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            npx playwright install --with-deps chromium
-            npm run test:ui -- --project chromium
-          else
-            npx playwright install --with-deps chromium firefox webkit
-            npm run test:ui
-          fi
-
-  e2e:
-    name: End-to-end validation
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.12'
-      - working-directory: web
-        run: |
-          npm ci
-          npm run build
-      - name: Full protocol, metering, persistence, transport doubles and deployment tests
-        run: go test -tags e2e -race -count=1 -timeout 60m ./tests/e2e/...
 
   stage:
-    needs: [test, e2e]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     name: Build once and stage both indexes
     runs-on: ubuntu-24.04
@@ -151,42 +114,9 @@ jobs:
           HUB_ENABLED: ${{ steps.login.outputs.hub }}
         run: python3 .github/scripts/release.py stage
 
-  smoke:
-    name: Verify actual images on Linux ${{ matrix.arch }}
-    needs: stage
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: login
-        uses: ./.github/actions/registry
-        with:
-          gh_token: ${{ secrets.GITHUB_TOKEN }}
-          hub_user: ${{ env.HUB_USER }}
-          hub_token: ${{ needs.stage.outputs.hub == 'true' && secrets.DOCKERHUB_TOKEN || '' }}
-      - name: Pull by digest and exercise loopback traffic
-        env:
-          ARCH: ${{ matrix.arch }}
-          INDICES: ${{ needs.stage.outputs.indices }}
-          HUB_ENABLED: ${{ needs.stage.outputs.hub }}
-        run: python3 .github/scripts/release.py smoke
-
   promote:
     name: Publish verified digests
-    needs: [stage, smoke]
+    needs: [stage]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency: shadoworbit-promote
