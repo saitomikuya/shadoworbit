@@ -1,6 +1,6 @@
 services:
   snell-panel:
-    image: ${SHADOWORBIT_PANEL_IMAGE:-saitomikuya/shadoworbit:v1.3.0}
+    image: ${SHADOWORBIT_PANEL_IMAGE:-saitomikuya/shadoworbit:v1.3.1}
     container_name: shadoworbit
     restart: always
     ports:

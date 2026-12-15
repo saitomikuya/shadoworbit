@@ -227,28 +227,61 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 			!portsConflictWithSNIProxy(nextCfg, c.statsPort) &&
 			dnsproxy.ParseRules(nextCfg.DNS.Rules).Len() > 0
 	}
-	if c.sni != nil && c.sni.Active() && wantSNIForPort(checkPort) {
-		effectiveDNS.SyntheticIPv4 = "127.0.0.1"
-	} else {
-		effectiveDNS.SyntheticIPv4 = ""
-	}
 
 	prevDNSPort := c.dns.Port()
-	if err := c.dns.ApplyProtocolConfig(effectiveDNS); err != nil {
-		c.emit(protocol.AgentEvent{
-			Event:          protocol.EventConfigError,
-			ConfigRevision: nextCfg.ConfigRevision,
-			Status:         protocol.EventStatusFailed,
-			Message:        "dnsproxy config apply failed",
-			Detail:         err.Error(),
-		})
-		return err
+	autoPreferPort53 := effectiveDNS.LocalPort != 53 &&
+		wantSNIForPort(53) &&
+		!portCollidesWithServices(nextCfg, c.statsPort, 53)
+	if autoPreferPort53 {
+		preferredDNS := cloneProtocolDNS(effectiveDNS)
+		preferredDNS.LocalPort = 53
+		if c.sni != nil && c.sni.Active() {
+			preferredDNS.SyntheticIPv4 = "127.0.0.1"
+		} else {
+			preferredDNS.SyntheticIPv4 = ""
+		}
+		if err := c.dns.ApplyProtocolConfig(preferredDNS); err == nil {
+			effectiveDNS = preferredDNS
+		} else {
+			c.logger.Warn("snell socks5 unlock preferred local dns port 53 unavailable; falling back to configured local_dns_port",
+				"fallback_port", effectiveDNS.LocalPort,
+				"error", err,
+			)
+			effectiveDNS.SyntheticIPv4 = ""
+			if fbErr := c.dns.ApplyProtocolConfig(effectiveDNS); fbErr != nil {
+				c.emit(protocol.AgentEvent{
+					Event:          protocol.EventConfigError,
+					ConfigRevision: nextCfg.ConfigRevision,
+					Status:         protocol.EventStatusFailed,
+					Message:        "dnsproxy config apply failed",
+					Detail:         fbErr.Error(),
+				})
+				return fbErr
+			}
+		}
+	} else {
+		if c.sni != nil && c.sni.Active() && wantSNIForPort(checkPort) {
+			effectiveDNS.SyntheticIPv4 = "127.0.0.1"
+		} else {
+			effectiveDNS.SyntheticIPv4 = ""
+		}
+		if err := c.dns.ApplyProtocolConfig(effectiveDNS); err != nil {
+			c.emit(protocol.AgentEvent{
+				Event:          protocol.EventConfigError,
+				ConfigRevision: nextCfg.ConfigRevision,
+				Status:         protocol.EventStatusFailed,
+				Message:        "dnsproxy config apply failed",
+				Detail:         err.Error(),
+			})
+			return err
+		}
 	}
 
 	boundPort := c.dns.Port()
 	if boundPort <= 0 {
 		boundPort = effectiveDNS.LocalPort
 	}
+	effectiveDNS.LocalPort = boundPort
 	if prevDNSPort > 0 && boundPort != prevDNSPort {
 		c.logger.Info("reconciled local_dns_port",
 			"previous_port", prevDNSPort,
@@ -442,17 +475,24 @@ func saveLastConfigAtomic(path string, cfg protocol.ServerConfigSync) error {
 	return nil
 }
 
-func portsConflictWithSNIProxy(cfg protocol.ServerConfigSync, statsPort int) bool {
-	if statsPort == 80 || statsPort == 443 {
+func portCollidesWithServices(cfg protocol.ServerConfigSync, statsPort int, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	if statsPort == port {
 		return true
 	}
-	if cfg.Snell.Enabled && (cfg.Snell.PublicPort == 80 || cfg.Snell.PublicPort == 443 || cfg.Snell.InnerPort == 80 || cfg.Snell.InnerPort == 443) {
+	if cfg.Snell.Enabled && (cfg.Snell.PublicPort == port || cfg.Snell.InnerPort == port) {
 		return true
 	}
-	if cfg.SS.Enabled && (cfg.SS.TCPPort == 80 || cfg.SS.TCPPort == 443) {
+	if cfg.SS.Enabled && (cfg.SS.TCPPort == port || cfg.SS.UDPPort == port) {
 		return true
 	}
 	return false
+}
+
+func portsConflictWithSNIProxy(cfg protocol.ServerConfigSync, statsPort int) bool {
+	return portCollidesWithServices(cfg, statsPort, 80) || portCollidesWithServices(cfg, statsPort, 443)
 }
 
 func cloneDNSProxyConfig(cfg dnsproxy.Config) dnsproxy.Config {

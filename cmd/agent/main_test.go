@@ -301,6 +301,7 @@ type fakeDNSManager struct {
 	applyCalls  []protocol.DNSConfig
 	updateCalls []dnsproxy.Config
 	applyErr    error
+	applyErrFn  func(protocol.DNSConfig) error
 	onApply     func(protocol.DNSConfig)
 }
 
@@ -311,6 +312,11 @@ func (f *fakeDNSManager) ApplyProtocolConfig(cfg protocol.DNSConfig) error {
 		f.onApply(cfg)
 	}
 	f.applyCalls = append(f.applyCalls, cfg)
+	if f.applyErrFn != nil {
+		if err := f.applyErrFn(cfg); err != nil {
+			return err
+		}
+	}
 	if f.applyErr != nil {
 		return f.applyErr
 	}
@@ -2669,19 +2675,19 @@ func TestAgentNewFlagsHealthCheckAndHostTFO(t *testing.T) {
 func TestConfigCoordinatorSocks5SNIProxyLifecycle(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	newCoord := func(sni *fakeSNIProxyManager) (*configCoordinator, *fakeDNSManager) {
+	newCoord := func(sni *fakeSNIProxyManager) (*configCoordinator, *fakeDNSManager, *fakeSupervisorManager) {
 		dns := &fakeDNSManager{port: 15353}
 		sup := &fakeSupervisorManager{}
 		col := &fakeCollectorManager{}
 		initialDNS := dnsproxy.Config{ListenHost: "127.0.0.1", ListenPort: 15353, UpstreamDNS: dnsproxy.DefaultUpstreamDNS}
 		coord := newConfigCoordinator(dns, sup, col, nil, logger, initialDNS, 15353, 10085, t.TempDir())
 		coord.SetSNIProxy(sni)
-		return coord, dns
+		return coord, dns, sup
 	}
 
 	t.Run("port 53 activates SNI proxy and sets synthetic 127.0.0.1", func(t *testing.T) {
 		sni := &fakeSNIProxyManager{}
-		coord, dns := newCoord(sni)
+		coord, dns, _ := newCoord(sni)
 		cfg := protocol.ServerConfigSync{
 			ConfigRevision: 1,
 			Snell:          protocol.SnellConfig{Enabled: true, PublicPort: 18443},
@@ -2720,10 +2726,60 @@ func TestConfigCoordinatorSocks5SNIProxyLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("non-53 DNS port, 443 conflict, or bind failure degrades cleanly without failing sync", func(t *testing.T) {
-		// 1. LocalPort = 15353
+	t.Run("non-53 DNS port auto-upgrades to 53 on demand for Snell SOCKS5 unlock and reverts when disabled", func(t *testing.T) {
+		sni := &fakeSNIProxyManager{}
+		coord, dns, sup := newCoord(sni)
+		cfg := protocol.ServerConfigSync{
+			ConfigRevision: 1,
+			Snell:          protocol.SnellConfig{Enabled: true, PublicPort: 18443},
+			SS:             protocol.SSConfig{Enabled: true, TCPPort: 28443, UDPPort: 28444},
+			DNS: protocol.DNSConfig{
+				LocalPort:     15353,
+				UnlockEnabled: true,
+				UnlockMode:    protocol.UnlockModeSocks5,
+				Socks5:        protocol.Socks5UnlockConfig{Server: "10.0.0.5", Port: 1080},
+				Rules:         []string{"netflix.com"},
+			},
+		}
+		if err := coord.Apply(context.Background(), cfg, false); err != nil {
+			t.Fatalf("Apply with auto-upgrade failed: %v", err)
+		}
+		if dns.Port() != 53 {
+			t.Fatalf("expected dnsproxy auto-upgraded to port 53, got %d", dns.Port())
+		}
+		if len(sup.applyCalls) != 1 || sup.applyCalls[0].DNS.LocalPort != 53 {
+			t.Fatalf("expected supervisor to receive DNS.LocalPort=53, got %+v", sup.applyCalls)
+		}
+		lastDNS := dns.applyCalls[len(dns.applyCalls)-1]
+		if !sni.Active() || lastDNS.SyntheticIPv4 != "127.0.0.1" {
+			t.Fatalf("expected SNI proxy active and SyntheticIPv4=127.0.0.1, active=%v synthetic=%q", sni.Active(), lastDNS.SyntheticIPv4)
+		}
+
+		// Disabling unlock returns dnsproxy cleanly to configured 15353 and stops SNI proxy.
+		cfg2 := cfg
+		cfg2.ConfigRevision = 2
+		cfg2.DNS.UnlockEnabled = false
+		if err := coord.Apply(context.Background(), cfg2, false); err != nil {
+			t.Fatalf("Apply with unlock disabled failed: %v", err)
+		}
+		if dns.Port() != 15353 || sup.applyCalls[1].DNS.LocalPort != 15353 {
+			t.Fatalf("expected return to port 15353, dns=%d sup=%d", dns.Port(), sup.applyCalls[1].DNS.LocalPort)
+		}
+		if sni.Active() || dns.applyCalls[len(dns.applyCalls)-1].SyntheticIPv4 != "" {
+			t.Fatalf("expected SNI proxy deactivated and SyntheticIPv4 cleared")
+		}
+	})
+
+	t.Run("port 53 bind failure falls back to 15353, 443 conflict, or 80/443 bind failure degrades cleanly", func(t *testing.T) {
+		// 1. Auto port 53 bind failure falls back to configured 15353 without failing sync.
 		sni1 := &fakeSNIProxyManager{}
-		coord1, dns1 := newCoord(sni1)
+		coord1, dns1, sup1 := newCoord(sni1)
+		dns1.applyErrFn = func(c protocol.DNSConfig) error {
+			if c.LocalPort == 53 {
+				return errors.New("bind udp 127.0.0.1:53: address already in use")
+			}
+			return nil
+		}
 		base := protocol.ServerConfigSync{
 			ConfigRevision: 1,
 			Snell:          protocol.SnellConfig{Enabled: true, PublicPort: 18443},
@@ -2737,15 +2793,18 @@ func TestConfigCoordinatorSocks5SNIProxyLifecycle(t *testing.T) {
 			},
 		}
 		if err := coord1.Apply(context.Background(), base, false); err != nil {
-			t.Fatalf("Apply with port 15353 failed: %v", err)
+			t.Fatalf("Apply with port 53 fallback failed: %v", err)
+		}
+		if dns1.Port() != 15353 || sup1.applyCalls[0].DNS.LocalPort != 15353 {
+			t.Fatalf("expected fallback to port 15353, dns=%d sup=%d", dns1.Port(), sup1.applyCalls[0].DNS.LocalPort)
 		}
 		if sni1.Active() || dns1.applyCalls[len(dns1.applyCalls)-1].SyntheticIPv4 != "" {
-			t.Fatal("expected SNI proxy inactive on non-53 DNS port")
+			t.Fatal("expected SNI proxy inactive after fallback to 15353")
 		}
 
-		// 2. SS.TCPPort = 443 conflict on port 53
+		// 2. SS.TCPPort = 443 conflict skips port 53 upgrade and leaves SNI proxy inactive.
 		sni2 := &fakeSNIProxyManager{}
-		coord2, dns2 := newCoord(sni2)
+		coord2, dns2, _ := newCoord(sni2)
 		conflict := base
 		conflict.DNS.LocalPort = 53
 		conflict.SS.TCPPort = 443
@@ -2756,9 +2815,9 @@ func TestConfigCoordinatorSocks5SNIProxyLifecycle(t *testing.T) {
 			t.Fatal("expected SNI proxy inactive when port 443 is used by SS")
 		}
 
-		// 3. Port 53 free, but host port 80/443 bind returns error -> graceful degradation
+		// 3. Port 53 free, but host port 80/443 bind returns error -> graceful degradation.
 		sni3 := &fakeSNIProxyManager{applyErr: errors.New("address already in use")}
-		coord3, dns3 := newCoord(sni3)
+		coord3, dns3, _ := newCoord(sni3)
 		bindErrCfg := base
 		bindErrCfg.DNS.LocalPort = 53
 		if err := coord3.Apply(context.Background(), bindErrCfg, false); err != nil {

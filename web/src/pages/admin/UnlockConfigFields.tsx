@@ -109,8 +109,8 @@ export function UnlockConfigFields({
       {enabled && mode === 'socks5' && (
         <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
           提示：SS2022（sing-box）原生通过 <code className="font-mono">socks</code> 出站将命中域名（含 TCP/UDP）自动分流至 SOCKS5 代理；
-          Snell 通道在系统设置本地 DNS 监听端口为 <code className="font-mono">53</code> 且宿主机{' '}
-          <code className="font-mono">127.0.0.1:80/443</code> 空闲时，由 Agent 内置 SNI/HTTP 转发器自动分流 HTTP/HTTPS 流量。
+          Snell 通道在宿主机 <code className="font-mono">127.0.0.1:53</code> 与{' '}
+          <code className="font-mono">127.0.0.1:80/443</code> 空闲时，Agent 会自动按需绑定本地 53 端口并启用内置 SNI/HTTP 转发器分流 HTTP/HTTPS 流量（无需修改全局本地 DNS 端口）。
         </div>
       )}
 
