@@ -168,6 +168,22 @@ export function NodeSummary({node: n, expanded, toggle}: {node: NodeDTO; expande
         <strong>{n.name}</strong>
         {!!n.meter_interrupted_at && <span className="text-xs text-amber-800 dark:text-amber-300">核对用量</span>}
         {n.region_tag && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">{n.region_tag}</span>}
+        {n.dns_unlock_enabled && (
+          <span
+            className={
+              n.dns_unlock_mode === 'socks5'
+                ? 'rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
+                : 'rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+            }
+            title={
+              n.dns_unlock_mode === 'socks5'
+                ? `SOCKS5 解锁分流: ${n.socks5_unlock_config?.server || '-'}:${n.socks5_unlock_config?.port || 0}`
+                : `DNS 解锁: ${n.dns_unlock_server || '规则匹配'}`
+            }
+          >
+            {n.dns_unlock_mode === 'socks5' ? 'SOCKS5 解锁' : 'DNS 解锁'}
+          </span>
+        )}
       </span>
       <NodeHealthBadge node={n}/>
       {applied && isOnline ? (

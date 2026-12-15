@@ -1410,6 +1410,19 @@ export function NodesPage() {
                         {node.ss_config.enabled && (
                           <HealthPill label="sing-box" healthy={node.core_b_healthy} />
                         )}
+                        {node.dns_unlock_enabled && (
+                          <span
+                            className={
+                              node.dns_unlock_mode === 'socks5'
+                                ? 'shrink-0 whitespace-nowrap rounded bg-violet-100 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:bg-violet-950/60 dark:text-violet-300'
+                                : 'shrink-0 whitespace-nowrap rounded bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                            }
+                          >
+                            {node.dns_unlock_mode === 'socks5'
+                              ? `SOCKS5 解锁: ${node.socks5_unlock_config?.server || '-'}:${node.socks5_unlock_config?.port || 0}`
+                              : `DNS 解锁${node.dns_unlock_server ? `: ${node.dns_unlock_server}` : ''}`}
+                          </span>
+                        )}
                         <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-100/90 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
                           <Cpu className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
                           <span className="min-w-0 truncate" title={`Agent: ${node.reported_versions?.agent || '旧版'} · Snell: ${formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS: ${formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box: ${formatKernelVersion(node.reported_versions?.sing_box)}`}>
