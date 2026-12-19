@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,5 +282,42 @@ func TestSweepNodeThresholds_SkipsDeletedNodeMidSweep(t *testing.T) {
 	}
 	if err := sched.EvaluateNodeThreshold(ctx, n2.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for deleted node n2, got %v", err)
+	}
+}
+
+func TestEvaluateNodeThreshold_DisableThresholdRecoveryMessage(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	notifier := newMockNotifier()
+	sched := scheduler.NewScheduler(st, nil, notifier)
+
+	n, _ := createTestNode(t, st, "disable-threshold-node", true)
+	n.TrafficThresholdBytes = 1000
+	if err := st.UpdateNode(ctx, n); err != nil {
+		t.Fatalf("update node: %v", err)
+	}
+	if err := st.CalibrateNodeTraffic(ctx, n.ID, 600, 600); err != nil {
+		t.Fatalf("calibrate: %v", err)
+	}
+	if err := sched.EvaluateNodeThreshold(ctx, n.ID); err != nil {
+		t.Fatalf("evaluate pause: %v", err)
+	}
+
+	fresh, _ := st.GetNodeByID(ctx, n.ID)
+	fresh.TrafficThresholdBytes = 0
+	if err := st.UpdateNode(ctx, fresh); err != nil {
+		t.Fatalf("disable threshold: %v", err)
+	}
+	if err := sched.EvaluateNodeThreshold(ctx, n.ID); err != nil {
+		t.Fatalf("evaluate recovery: %v", err)
+	}
+
+	evts := notifier.Events()
+	last := evts[len(evts)-1]
+	if last.Type != webhook.EventTrafficRecovered || !last.Resolved {
+		t.Fatalf("expected resolved traffic_recovered, got %+v", last)
+	}
+	if !strings.Contains(last.Message, "已取消流量熔断限制") || strings.Contains(last.Message, "0 B") {
+		t.Fatalf("unexpected disable-threshold recovery message: %q", last.Message)
 	}
 }

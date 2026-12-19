@@ -207,7 +207,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 				TargetID:   n.ID,
 				TargetName: n.Name,
 				Title:      fmt.Sprintf("节点 DDNS 同步失败：%s", n.Name),
-				Message:    fmt.Sprintf("节点 %s 绑定域名 %s 同步失败：%s", n.Name, n.DDNSDomain, errMsg),
+				Message:    fmt.Sprintf("节点 %s 绑定域名 %s 同步失败", n.Name, n.DDNSDomain),
 				Detail:     errMsg,
 				Resolved:   false,
 				Timestamp:  nowUTC,
@@ -256,7 +256,7 @@ func (s *Scheduler) EvaluateNodeDDNS(ctx context.Context, nodeID int64, opts DDN
 			TargetName: n.Name,
 			Title:      fmt.Sprintf("节点 DDNS 解析更新：%s", n.Name),
 			Message:    fmt.Sprintf("节点 %s (%s) 解析已更新：%s", n.Name, n.DDNSDomain, strings.Join(changes, "；")),
-			Resolved:   true,
+			Resolved:   false,
 			Timestamp:  nowUTC,
 		})
 	}
@@ -283,7 +283,7 @@ func (s *Scheduler) recordNodeDDNSError(ctx context.Context, n *store.Node, errM
 			TargetID:   n.ID,
 			TargetName: n.Name,
 			Title:      fmt.Sprintf("节点 DDNS 同步失败：%s", n.Name),
-			Message:    fmt.Sprintf("节点 %s 绑定域名 %s 同步失败：%s", n.Name, n.DDNSDomain, errMsg),
+			Message:    fmt.Sprintf("节点 %s 绑定域名 %s 同步失败", n.Name, n.DDNSDomain),
 			Detail:     errMsg,
 			Resolved:   false,
 			Timestamp:  nowUTC,

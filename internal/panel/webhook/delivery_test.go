@@ -142,3 +142,54 @@ func TestRetriesBoundedAndDisabledChannelsStop(t *testing.T) {
 		t.Fatalf("retry to disabled channel: %d", calls.Load())
 	}
 }
+
+func TestInfoNotificationsSkipCooldownAndCancelFailingUpdate(t *testing.T) {
+	var ddnsCalls, failCalls, okCalls atomic.Int32
+	started := make(chan struct{}, 1)
+	e, ch, _ := deliveryHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		var v AlertEvent
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Error(err)
+			return
+		}
+		if v.Type == EventNodeDDNSUpdated {
+			ddnsCalls.Add(1)
+			return
+		}
+		if v.Type == EventKernelUpdate && v.Severity == SeverityCritical {
+			failCalls.Add(1)
+			http.Error(w, "unavailable", 503)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			return
+		}
+		if v.Type == EventKernelUpdate && v.Severity == SeverityInfo {
+			okCalls.Add(1)
+			return
+		}
+	}, 2*time.Second)
+
+	infoEvt := AlertEvent{Type: EventNodeDDNSUpdated, Severity: SeverityInfo, TargetType: TargetTypeNode, TargetID: 7, Resolved: false}
+	e.Notify(t.Context(), infoEvt)
+	e.Wait()
+	e.Notify(t.Context(), infoEvt)
+	e.Wait()
+	if ddnsCalls.Load() != 2 {
+		t.Fatalf("expected info notifications to bypass cooldown, got %d", ddnsCalls.Load())
+	}
+
+	e.Notify(t.Context(), AlertEvent{Dimension: "sing-box", Type: EventKernelUpdate, Severity: SeverityCritical, TargetType: TargetTypeNode, TargetID: 7, Resolved: false})
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing first kernel_update failure attempt")
+	}
+	e.Notify(t.Context(), AlertEvent{Dimension: "sing-box", Type: EventKernelUpdate, Severity: SeverityInfo, TargetType: TargetTypeNode, TargetID: 7, Resolved: false})
+	e.Wait()
+	state, _ := e.Status()
+	if failCalls.Load() != 1 || okCalls.Load() != 1 || state[ch.ID].Event != EventKernelUpdate || state[ch.ID].State != "delivered" {
+		t.Fatalf("expected info kernel_update to cancel failing retry: fail=%d ok=%d state=%+v", failCalls.Load(), okCalls.Load(), state)
+	}
+}

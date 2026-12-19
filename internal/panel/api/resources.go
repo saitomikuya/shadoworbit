@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"text/template"
 	"time"
 
 	"snell-panel/internal/panel/auth"
@@ -539,72 +538,9 @@ func validateCustomWebhookSecretAndTemplate(secret string, customTpl *string) er
 		tplText = *customTpl
 	}
 	if strings.TrimSpace(tplText) != "" {
-		if err := validateCustomGoTemplate(tplText); err != nil {
+		if err := webhook.ValidateCustomTemplate(tplText); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func validateCustomGoTemplate(tplText string) error {
-	funcs := template.FuncMap{
-		"jsonEscape": func(v any) (string, error) {
-			var buf bytes.Buffer
-			enc := json.NewEncoder(&buf)
-			enc.SetEscapeHTML(false)
-			if err := enc.Encode(fmt.Sprint(v)); err != nil {
-				return "", err
-			}
-			s := strings.TrimSuffix(buf.String(), "\n")
-			if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-				s = s[1 : len(s)-1]
-			}
-			return s, nil
-		},
-		"jsonQuote": func(v any) (string, error) {
-			b, err := json.Marshal(v)
-			return string(b), err
-		},
-		"toJSON": func(v any) (string, error) {
-			b, err := json.Marshal(v)
-			return string(b), err
-		},
-	}
-
-	tpl, err := template.New("custom").Option("missingkey=zero").Funcs(funcs).Parse(tplText)
-	if err != nil {
-		return fmt.Errorf("invalid custom template syntax: %w", err)
-	}
-
-	sample := struct {
-		webhook.AlertEvent
-		Status           string
-		TimestampRFC3339 string
-		TimestampUnix    int64
-	}{
-		AlertEvent: webhook.AlertEvent{
-			Type:       webhook.EventTest,
-			Severity:   webhook.SeverityInfo,
-			TargetType: webhook.TargetTypeSystem,
-			TargetID:   1,
-			TargetName: "node \"alpha\" \\ beta",
-			Title:      "alert \"title\" \\ line\nnext",
-			Message:    "msg with \"quotes\", \\backslash, and\nnewline",
-			Detail:     "detail \"quoted\" \\ path\nline2",
-			Resolved:   false,
-			Timestamp:  time.Unix(1700000000, 0).UTC(),
-		},
-		Status:           "firing",
-		TimestampRFC3339: "2023-11-14T22:13:20Z",
-		TimestampUnix:    1700000000,
-	}
-
-	var buf bytes.Buffer
-	if err := tpl.Execute(&buf, sample); err != nil {
-		return fmt.Errorf("custom template execution failed: %w", err)
-	}
-	if !json.Valid(buf.Bytes()) {
-		return errors.New("custom template must render valid JSON (hint: wrap string fields with jsonEscape or use jsonQuote)")
 	}
 	return nil
 }

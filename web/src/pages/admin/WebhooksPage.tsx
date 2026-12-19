@@ -68,15 +68,15 @@ const EVENT_LABELS: Record<string, string> = {
   traffic_warning: '节点流量预警',
   meter_error: '流量采集异常',
   traffic_paused: '节点流量超限暂停',
-  traffic_recovered: '节点计费周期重置恢复',
+  traffic_recovered: '节点流量恢复正常',
   user_quota_exhausted: '用户流量配额耗尽',
-  user_expired: '用户账号过期',
-  high_resource_usage: '高负载资源告警',
+  user_expired: '用户账号已到期',
+  high_resource_usage: '节点资源高负载/恢复',
   dns_lb_switched: 'DNS 负载均衡自动切换',
   dns_lb_failover: 'DNS 故障转移（离线/超限）',
   dns_lb_exhausted: '负载均衡分组不可用/恢复',
   node_ddns_updated: '节点 DDNS 解析更新',
-  node_ddns_failed: '节点 DDNS 同步失败',
+  node_ddns_failed: '节点 DDNS 同步失败/恢复',
 };
 
 export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
@@ -562,8 +562,11 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                   className="input-field font-mono text-xs"
                   value={customTemplate}
                   onChange={(e) => setCustomTemplate(e.target.value)}
-                  placeholder='{"event":"{{jsonEscape .Type}}","title":"{{jsonEscape .Title}}","message":"{{jsonEscape .Message}}"}'
+                  placeholder='{"event":"{{jsonEscape .Type}}","title":"{{jsonEscape .HeaderTitle}}","message":"{{jsonEscape .Message}}"}'
                 />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  可用字段：<code>.Type</code>、<code>.EventLabel</code>、<code>.Severity</code>、<code>.SeverityTag</code>、<code>.Status</code>、<code>.StatusLabel</code>、<code>.HeaderTitle</code>、<code>.Title</code>、<code>.Message</code>、<code>.Detail</code>、<code>.TargetType</code>、<code>.TargetID</code>、<code>.TargetName</code>、<code>.TargetDisplay</code>、<code>.Resolved</code>、<code>.LocalTime</code>、<code>.TimestampRFC3339</code>、<code>.TimestampUnix</code>；函数：<code>jsonEscape</code>、<code>jsonQuote</code>、<code>toJSON</code>。
+                </p>
               </div>
             </div>
           )}

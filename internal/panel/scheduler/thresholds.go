@@ -142,6 +142,10 @@ func (s *Scheduler) evaluateNodeLocked(ctx context.Context, node *store.Node) er
 		}
 		s.setNodeWarned(node.ID, false)
 
+		msg := fmt.Sprintf("节点 %s 本周期流量（%s）已低于熔断阈值（%s），代理服务已自动恢复", node.Name, webhook.FormatBytes(uint64(counted)), webhook.FormatBytes(uint64(node.TrafficThresholdBytes)))
+		if node.TrafficThresholdBytes <= 0 {
+			msg = fmt.Sprintf("节点 %s 已取消流量熔断限制（当前周期已用 %s），代理服务已自动恢复", node.Name, webhook.FormatBytes(uint64(counted)))
+		}
 		s.notify(ctx, webhook.AlertEvent{
 			Type:       webhook.EventTrafficRecovered,
 			Severity:   webhook.SeverityInfo,
@@ -149,7 +153,7 @@ func (s *Scheduler) evaluateNodeLocked(ctx context.Context, node *store.Node) er
 			TargetID:   node.ID,
 			TargetName: node.Name,
 			Title:      fmt.Sprintf("节点流量恢复：%s", node.Name),
-			Message:    fmt.Sprintf("节点 %s 本周期流量（%s）已低于熔断阈值（%s），代理服务已自动恢复", node.Name, webhook.FormatBytes(uint64(counted)), webhook.FormatBytes(uint64(node.TrafficThresholdBytes))),
+			Message:    msg,
 			Resolved:   true,
 			Timestamp:  nowUTC,
 		})

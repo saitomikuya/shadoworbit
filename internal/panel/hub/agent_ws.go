@@ -569,6 +569,10 @@ func (h *Hub) handleAgentHello(s *agentSession, env protocol.Envelope) {
 		(prevNode.Status == protocol.NodeStatusOffline && prevNode.LastSeenAt != nil)
 
 	if recoveredFromOffline {
+		var detail string
+		if prevNode.LastSeenAt != nil && now.After(*prevNode.LastSeenAt) {
+			detail = fmt.Sprintf("上次在线：%s（离线约 %s）", webhook.FormatLocalTime(*prevNode.LastSeenAt), webhook.FormatDuration(now.Sub(*prevNode.LastSeenAt)))
+		}
 		h.notify(s.ctx, webhook.AlertEvent{
 			Type:       webhook.EventNodeOnline,
 			Severity:   webhook.SeverityInfo,
@@ -577,6 +581,7 @@ func (h *Hub) handleAgentHello(s *agentSession, env protocol.Envelope) {
 			TargetName: prevNode.Name,
 			Title:      fmt.Sprintf("节点恢复上线：%s", prevNode.Name),
 			Message:    fmt.Sprintf("节点 %s 已重新连接并恢复在线", prevNode.Name),
+			Detail:     detail,
 			Resolved:   true,
 			Timestamp:  now,
 		})
@@ -790,9 +795,28 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 		}
 
 	case protocol.EventMeterError:
-		h.notify(s.ctx, webhook.AlertEvent{Type: webhook.EventMeterError, Severity: webhook.SeverityWarning,
-			TargetType: webhook.TargetTypeNode, TargetID: s.nodeID, TargetName: nodeName, Timestamp: now,
-			Title: "流量采集异常", Message: fmt.Sprintf("节点 %s 的最后一次采集未确认，已落盘的批次会继续补报，请核实中断期间的用量", nodeName)})
+		detail := strings.TrimSpace(ev.Detail)
+		if detail == "" {
+			switch strings.TrimSpace(ev.Message) {
+			case "unclean shutdown":
+				detail = "节点端非正常退出，停机前最后一次流量采样未落盘"
+			case "final usage sample failed":
+				detail = "停机前最后一次流量采样失败"
+			default:
+				detail = strings.TrimSpace(ev.Message)
+			}
+		}
+		h.notify(s.ctx, webhook.AlertEvent{
+			Type:       webhook.EventMeterError,
+			Severity:   webhook.SeverityWarning,
+			TargetType: webhook.TargetTypeNode,
+			TargetID:   s.nodeID,
+			TargetName: nodeName,
+			Title:      fmt.Sprintf("流量采集异常：%s", nodeName),
+			Message:    fmt.Sprintf("节点 %s 的最后一次采集未确认，已落盘的批次会继续补报，请核实中断期间的用量", nodeName),
+			Detail:     detail,
+			Timestamp:  now,
+		})
 	case protocol.EventConfigError:
 		h.mu.Lock()
 		if h.sessions[s.nodeID] == s {
@@ -802,9 +826,18 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 		}
 		h.mu.Unlock()
 
-		msg := fmt.Sprintf("节点 %s 应用配置失败", nodeName)
-		if strings.TrimSpace(ev.Message) != "" {
-			msg = fmt.Sprintf("节点 %s 应用配置失败：%s", nodeName, ev.Message)
+		kernel := strings.TrimSpace(ev.Kernel)
+		title := fmt.Sprintf("节点配置异常：%s", nodeName)
+		if kernel != "" {
+			title = fmt.Sprintf("节点配置异常（%s）：%s", kernel, nodeName)
+		}
+		action := "应用配置失败"
+		if ev.ConfigRevision > 0 {
+			action = fmt.Sprintf("应用配置 #%d 失败", ev.ConfigRevision)
+		}
+		msg := fmt.Sprintf("节点 %s %s", nodeName, action)
+		if rawMsg := strings.TrimSpace(ev.Message); rawMsg != "" {
+			msg = fmt.Sprintf("%s：%s", msg, rawMsg)
 		}
 		h.notify(s.ctx, webhook.AlertEvent{
 			Type:       webhook.EventConfigError,
@@ -812,23 +845,25 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 			TargetType: webhook.TargetTypeNode,
 			TargetID:   s.nodeID,
 			TargetName: nodeName,
-			Title:      fmt.Sprintf("节点配置异常：%s", nodeName),
+			Title:      title,
 			Message:    msg,
-			Detail:     ev.Detail,
+			Detail:     dedupAlertDetail(ev.Message, ev.Detail),
 			Resolved:   false,
 			Timestamp:  now,
 		})
 
 	case protocol.EventProcessCrashed:
+		kernel := strings.TrimSpace(ev.Kernel)
 		title := fmt.Sprintf("节点进程异常退出：%s", nodeName)
-		if strings.TrimSpace(ev.Kernel) != "" {
-			title = fmt.Sprintf("内核进程异常退出（%s）：%s", ev.Kernel, nodeName)
+		if kernel != "" {
+			title = fmt.Sprintf("内核进程异常退出（%s）：%s", kernel, nodeName)
 		}
 		msg := fmt.Sprintf("节点 %s 代理进程异常退出", nodeName)
 		if strings.TrimSpace(ev.Message) != "" {
 			msg = fmt.Sprintf("节点 %s 进程异常退出：%s", nodeName, ev.Message)
 		}
 		h.notify(s.ctx, webhook.AlertEvent{
+			Dimension:  kernel,
 			Type:       webhook.EventProcessCrashed,
 			Severity:   webhook.SeverityCritical,
 			TargetType: webhook.TargetTypeNode,
@@ -836,7 +871,7 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 			TargetName: nodeName,
 			Title:      title,
 			Message:    msg,
-			Detail:     ev.Detail,
+			Detail:     dedupAlertDetail(ev.Message, ev.Detail),
 			Resolved:   false,
 			Timestamp:  now,
 		})
@@ -897,15 +932,29 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 				h.telemetry[s.nodeID] = tel
 				h.mu.Unlock()
 			}
+			kernel := strings.TrimSpace(ev.Kernel)
+			ver := strings.TrimSpace(ev.Version)
+			rawMsg := strings.TrimSpace(ev.Message)
 			title := fmt.Sprintf("内核更新成功：%s", nodeName)
-			if strings.TrimSpace(ev.Kernel) != "" {
-				title = fmt.Sprintf("内核更新成功（%s）：%s", ev.Kernel, nodeName)
+			if kernel != "" {
+				title = fmt.Sprintf("内核更新成功（%s）：%s", kernel, nodeName)
 			}
-			msg := fmt.Sprintf("节点 %s 已成功更新 %s 至 %s", nodeName, ev.Kernel, ev.Version)
-			if strings.TrimSpace(ev.Message) != "" {
-				msg = fmt.Sprintf("节点 %s 内核更新完成：%s", nodeName, ev.Message)
+			var msg string
+			switch {
+			case kernel != "" && ver != "":
+				msg = fmt.Sprintf("节点 %s 已成功更新 %s 至 %s", nodeName, kernel, ver)
+				if rawMsg != "" && !strings.EqualFold(rawMsg, "kernel updated successfully") {
+					msg += fmt.Sprintf("（%s）", rawMsg)
+				}
+			case rawMsg != "":
+				msg = fmt.Sprintf("节点 %s 内核更新完成：%s", nodeName, rawMsg)
+			case kernel != "":
+				msg = fmt.Sprintf("节点 %s 已成功更新 %s", nodeName, kernel)
+			default:
+				msg = fmt.Sprintf("节点 %s 内核更新完成", nodeName)
 			}
 			h.notify(s.ctx, webhook.AlertEvent{
+				Dimension:  kernel,
 				Type:       webhook.EventKernelUpdate,
 				Severity:   webhook.SeverityInfo,
 				TargetType: webhook.TargetTypeNode,
@@ -913,21 +962,33 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 				TargetName: nodeName,
 				Title:      title,
 				Message:    msg,
-				Detail:     ev.Detail,
-				Resolved:   true,
+				Detail:     dedupAlertDetail(ev.Message, ev.Detail),
+				Resolved:   false,
 				Timestamp:  now,
 			})
 
 		case protocol.EventStatusFailed, "update_failed":
+			kernel := strings.TrimSpace(ev.Kernel)
+			ver := strings.TrimSpace(ev.Version)
+			rawMsg := strings.TrimSpace(ev.Message)
 			title := fmt.Sprintf("内核更新失败：%s", nodeName)
-			if strings.TrimSpace(ev.Kernel) != "" {
-				title = fmt.Sprintf("内核更新失败（%s）：%s", ev.Kernel, nodeName)
+			if kernel != "" {
+				title = fmt.Sprintf("内核更新失败（%s）：%s", kernel, nodeName)
 			}
-			msg := fmt.Sprintf("节点 %s 更新 %s 失败", nodeName, ev.Kernel)
-			if strings.TrimSpace(ev.Message) != "" {
-				msg = fmt.Sprintf("节点 %s 内核更新失败：%s", nodeName, ev.Message)
+			var msg string
+			switch {
+			case kernel != "" && ver != "":
+				msg = fmt.Sprintf("节点 %s 更新 %s (%s) 失败", nodeName, kernel, ver)
+			case kernel != "":
+				msg = fmt.Sprintf("节点 %s 更新 %s 失败", nodeName, kernel)
+			default:
+				msg = fmt.Sprintf("节点 %s 内核更新失败", nodeName)
+			}
+			if rawMsg != "" {
+				msg = fmt.Sprintf("%s：%s", msg, rawMsg)
 			}
 			h.notify(s.ctx, webhook.AlertEvent{
+				Dimension:  kernel,
 				Type:       webhook.EventKernelUpdate,
 				Severity:   webhook.SeverityCritical,
 				TargetType: webhook.TargetTypeNode,
@@ -935,7 +996,7 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 				TargetName: nodeName,
 				Title:      title,
 				Message:    msg,
-				Detail:     ev.Detail,
+				Detail:     dedupAlertDetail(ev.Message, ev.Detail),
 				Resolved:   false,
 				Timestamp:  now,
 			})
@@ -947,6 +1008,14 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 	default:
 		h.logger.Debug("hub: ignoring unknown agent.event type", "node_id", s.nodeID, "event", ev.Event)
 	}
+}
+
+func dedupAlertDetail(msg, detail string) string {
+	d := strings.TrimSpace(detail)
+	if d == "" || d == strings.TrimSpace(msg) {
+		return ""
+	}
+	return d
 }
 
 func clampUint64ToInt64(v uint64) int64 {

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,8 +150,8 @@ func TestSchedulerNodeDDNS_IPv4IPChangeAndIdempotency(t *testing.T) {
 	if len(prov.getCalls()) != 1 || prov.getCalls()[0].recordType != "A" || prov.getCalls()[0].ip != "1.2.3.4" {
 		t.Fatalf("unexpected dns calls: %+v", prov.getCalls())
 	}
-	if len(notifier.events) != 1 || notifier.events[0].Type != webhook.EventNodeDDNSUpdated {
-		t.Fatalf("expected 1 node_ddns_updated event, got %+v", notifier.events)
+	if len(notifier.events) != 1 || notifier.events[0].Type != webhook.EventNodeDDNSUpdated || notifier.events[0].Resolved {
+		t.Fatalf("expected 1 unresolved info node_ddns_updated event, got %+v", notifier.events)
 	}
 
 	// 2. Second sweep with same IP -> no-op (no provider call, no webhook).
@@ -297,6 +298,9 @@ func TestSchedulerNodeDDNS_OfflineSkipAndErrorRecovery(t *testing.T) {
 	if len(notifier.events) != 1 || notifier.events[0].Type != webhook.EventNodeDDNSFailed || notifier.events[0].Resolved {
 		t.Fatalf("expected 1 unresolved node_ddns_failed alert, got %+v", notifier.events)
 	}
+	if notifier.events[0].Detail == "" || strings.Contains(notifier.events[0].Message, notifier.events[0].Detail) {
+		t.Fatalf("expected non-duplicated detail in node_ddns_failed: msg=%q detail=%q", notifier.events[0].Message, notifier.events[0].Detail)
+	}
 
 	// Repeat failure should NOT spam duplicate failed alerts.
 	if _, err := sched.EvaluateNodeDDNS(ctx, nOffline.ID, DDNSEvalOptions{ForceSync: true, Trigger: "manual"}); err == nil {
@@ -321,7 +325,7 @@ func TestSchedulerNodeDDNS_OfflineSkipAndErrorRecovery(t *testing.T) {
 	if notifier.events[1].Type != webhook.EventNodeDDNSFailed || !notifier.events[1].Resolved {
 		t.Fatalf("expected resolved node_ddns_failed, got %+v", notifier.events[1])
 	}
-	if notifier.events[2].Type != webhook.EventNodeDDNSUpdated {
-		t.Fatalf("expected node_ddns_updated, got %+v", notifier.events[2])
+	if notifier.events[2].Type != webhook.EventNodeDDNSUpdated || notifier.events[2].Resolved {
+		t.Fatalf("expected unresolved info node_ddns_updated, got %+v", notifier.events[2])
 	}
 }

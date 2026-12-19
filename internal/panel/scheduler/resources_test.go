@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,9 @@ func TestResourceWindowsAndReconfiguration(t *testing.T) {
 	check(2)
 	if events[0].Dimension != "CPU" || events[1].Dimension != "内存" || events[0].Resolved || events[1].Resolved {
 		t.Fatalf("%+v", events)
+	}
+	if !strings.Contains(events[0].Title, node.Name) || !strings.Contains(events[0].Detail, "90%") {
+		t.Fatalf("expected node name in title and threshold in detail: %+v", events[0])
 	}
 	for range 10 {
 		tick(10, 88, 76)

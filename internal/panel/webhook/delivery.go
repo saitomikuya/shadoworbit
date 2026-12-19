@@ -28,6 +28,11 @@ type DeliveryStatus struct {
 type delivery struct {
 	cancel   context.CancelFunc
 	resolved bool
+	severity string
+}
+
+func isInfoNotification(evt AlertEvent) bool {
+	return !evt.Resolved && evt.Severity == SeverityInfo
 }
 
 type httpFailure int
@@ -110,7 +115,7 @@ func (e *Engine) enqueue(event AlertEvent) {
 		if p.TargetType != event.TargetType || p.TargetID != event.TargetID || p.Dimension != event.Dimension {
 			continue
 		}
-		if p.Type == event.Type && p.Resolved == event.Resolved {
+		if p.Type == event.Type && p.Resolved == event.Resolved && p.Severity == event.Severity {
 			e.queue[i] = event
 			return
 		}
@@ -165,7 +170,7 @@ func (e *Engine) schedule(ch store.WebhookChannel, evt AlertEvent, cooldown time
 		return
 	}
 	if old := e.jobs[key]; old != nil {
-		if evt.Resolved == old.resolved {
+		if evt.Resolved == old.resolved && evt.Severity == old.severity {
 			return
 		}
 		e.forget(key)
@@ -177,6 +182,8 @@ func (e *Engine) schedule(ch store.WebhookChannel, evt AlertEvent, cooldown time
 			parent.EventType = p
 			e.forget(parent)
 		}
+	} else if isInfoNotification(evt) {
+		delete(e.cooldown, key)
 	} else {
 		for recovery, parents := range resolvedParentEvents {
 			for _, p := range parents {
@@ -211,7 +218,7 @@ func (e *Engine) schedule(ch store.WebhookChannel, evt AlertEvent, cooldown time
 		return
 	}
 	ctx, cancel := context.WithCancel(e.baseCtx)
-	job := &delivery{cancel: cancel, resolved: evt.Resolved}
+	job := &delivery{cancel: cancel, resolved: evt.Resolved, severity: evt.Severity}
 	e.jobs[key] = job
 	e.running++
 	e.status[key] = DeliveryStatus{State: "sending", Event: evt.Type, Updated: now}
@@ -291,7 +298,7 @@ func (e *Engine) send(ctx context.Context, job *delivery, key cooldownKey, ch st
 			e.mu.Unlock()
 			return
 		}
-		if err == nil && !evt.Resolved {
+		if err == nil && !evt.Resolved && evt.Severity != SeverityInfo {
 			e.cooldown[key] = now
 		}
 		e.status[key] = state

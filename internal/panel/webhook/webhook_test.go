@@ -265,6 +265,30 @@ func TestDingTalkMarkdownAndURLSign(t *testing.T) {
 	if err := eng.SendTest(ctx, ch); !errors.Is(err, ErrProviderResponse) {
 		t.Fatalf("expected ErrProviderResponse on dingtalk errcode!=0, got %v", err)
 	}
+
+	mu.Lock()
+	respBody = `{"errcode":0,"errmsg":"ok"}`
+	mu.Unlock()
+	multiEvt := normalizeEvent(AlertEvent{
+		Type:       EventConfigError,
+		Severity:   SeverityCritical,
+		TargetType: TargetTypeNode,
+		TargetID:   5,
+		TargetName: "SG-01",
+		Title:      "Config Error",
+		Message:    "Apply failed",
+		Detail:     "line 1\nline 2",
+	}, func() time.Time { return fixedNow })
+	if err := eng.deliverOne(ctx, ch, multiEvt); err != nil {
+		t.Fatalf("DingTalk multiline deliverOne failed: %v", err)
+	}
+	mu.Lock()
+	var multiBody dingTalkPayload
+	_ = json.Unmarshal(lastReq.Body, &multiBody)
+	mu.Unlock()
+	if !strings.Contains(multiBody.Markdown.Text, "- **详细信息**：line 1\n  line 2") {
+		t.Fatalf("expected indented multiline detail in dingtalk markdown, got %q", multiBody.Markdown.Text)
+	}
 }
 
 func TestWeComMarkdownAndUTF8Truncation(t *testing.T) {
@@ -347,6 +371,31 @@ func TestWeComMarkdownAndUTF8Truncation(t *testing.T) {
 		t.Fatalf("expected info color in resolved wecom payload: %s", p2.Markdown.Content)
 	}
 
+	infoEvt := normalizeEvent(AlertEvent{
+		Type:       EventNodeDDNSUpdated,
+		Severity:   SeverityInfo,
+		TargetType: TargetTypeNode,
+		TargetID:   2,
+		TargetName: "JP-02",
+		Title:      "DDNS Updated",
+		Message:    "Record updated",
+		Detail:     "line A\nline B",
+		Resolved:   false,
+	}, func() time.Time { return fixedNow })
+	if err := eng.deliverOne(ctx, ch, infoEvt); err != nil {
+		t.Fatalf("WeCom info deliverOne failed: %v", err)
+	}
+	mu.Lock()
+	var p3 wecomPayload
+	_ = json.Unmarshal(requests[2].Body, &p3)
+	mu.Unlock()
+	if !strings.Contains(p3.Markdown.Content, `<font color="info">`) {
+		t.Fatalf("expected info color in unresolved info wecom payload: %s", p3.Markdown.Content)
+	}
+	if !strings.Contains(p3.Markdown.Content, "> **详细信息**：line A\n> line B") {
+		t.Fatalf("expected quoted multiline detail in wecom payload: %q", p3.Markdown.Content)
+	}
+
 	mu.Lock()
 	respBody = `{"errcode":40058,"errmsg":"exceed max length"}`
 	mu.Unlock()
@@ -398,7 +447,7 @@ func TestCustomWebhookHeadersTemplatesAndSettingsFallback(t *testing.T) {
 	}
 
 	// 3. Structured config with template + jsonEscape + jsonQuote + HTML chars + quotes/newlines.
-	structuredSecret := `{"headers":{"X-Api-Key":"k1","Content-Type":"application/vnd.custom+json"},"template":"{\"event\":{{jsonQuote .Type}},\"msg\":\"{{jsonEscape .Message}}\",\"status\":\"{{.Status}}\",\"ok\":{{.Resolved}},\"ts\":{{.TimestampUnix}}}"}`
+	structuredSecret := `{"headers":{"X-Api-Key":"k1","Content-Type":"application/vnd.custom+json"},"template":"{\"event\":{{jsonQuote .Type}},\"event_label\":{{jsonQuote .EventLabel}},\"status_label\":{{jsonQuote .StatusLabel}},\"header_title\":{{jsonQuote .HeaderTitle}},\"target_display\":{{jsonQuote .TargetDisplay}},\"local_time\":{{jsonQuote .LocalTime}},\"msg\":\"{{jsonEscape .Message}}\",\"status\":\"{{.Status}}\",\"ok\":{{.Resolved}},\"ts\":{{.TimestampUnix}}}"}`
 	evt := normalizeEvent(AlertEvent{
 		Type:    EventConfigError,
 		Title:   "Config Error",
@@ -441,6 +490,15 @@ func TestCustomWebhookHeadersTemplatesAndSettingsFallback(t *testing.T) {
 	}
 	if decoded["msg"] != evt.Message || decoded["status"] != "firing" {
 		t.Fatalf("unexpected decoded template body: %v", decoded)
+	}
+	if decoded["event_label"] == "" || decoded["status_label"] == "" || decoded["header_title"] == "" || decoded["target_display"] == "" || decoded["local_time"] == "" {
+		t.Fatalf("expected enriched custom template fields populated, got %v", decoded)
+	}
+	if err := ValidateCustomTemplate(`{"title":{{jsonQuote .HeaderTitle}},"event":{{jsonQuote .EventLabel}}}`); err != nil {
+		t.Fatalf("expected ValidateCustomTemplate to accept valid template, got %v", err)
+	}
+	if err := ValidateCustomTemplate(`{"title":"{{.Title}}"}`); err == nil || !strings.Contains(err.Error(), "jsonEscape") {
+		t.Fatalf("expected ValidateCustomTemplate to reject unescaped template with jsonEscape hint, got %v", err)
 	}
 	if !strings.Contains(string(requests[2].Body), "<tag>&amp;") {
 		t.Fatalf("expected SetEscapeHTML(false) to preserve <tag>&amp; verbatim, got %s", string(requests[2].Body))
@@ -1106,7 +1164,8 @@ func TestServerChanDeliveryAndValidation(t *testing.T) {
 		TargetID:   1,
 		TargetName: "SG-01-Super-Long-Node-Name-Exceeds-Limit",
 		Title:      "节点离线告警标题需要自动截断到三十二个字符以内避免被服务端拒绝",
-		Message:    "Node stopped responding",
+		Message:    "Node   stopped\nresponding",
+		Detail:     "detail 1\ndetail 2",
 		Timestamp:  fixedNow,
 	}); err != nil {
 		t.Fatalf("ServerChan deliverOne failed: %v", err)
@@ -1131,8 +1190,11 @@ func TestServerChanDeliveryAndValidation(t *testing.T) {
 	if payload["channel"] != "9" || payload["tags"] != "ShadowOrbit" {
 		t.Fatalf("unexpected optional options in serverchan payload: %+v", payload)
 	}
+	if short, _ := payload["short"].(string); short != "Node stopped responding" {
+		t.Fatalf("expected collapsed single-line short preview, got %q", short)
+	}
 	desp, _ := payload["desp"].(string)
-	if !strings.Contains(desp, "Node stopped responding") || !strings.Contains(desp, "SG-01") || !strings.Contains(desp, "告警状态") || !strings.Contains(desp, "事件类型") || !strings.Contains(desp, "影响对象") || !strings.Contains(desp, "触发时间") {
+	if !strings.Contains(desp, "Node   stopped\n  responding") || !strings.Contains(desp, "- **详细信息**：detail 1\n  detail 2") || !strings.Contains(desp, "SG-01") || !strings.Contains(desp, "告警状态") || !strings.Contains(desp, "事件类型") || !strings.Contains(desp, "影响对象") || !strings.Contains(desp, "触发时间") {
 		t.Fatalf("unexpected serverchan desp: %q", desp)
 	}
 
@@ -1172,8 +1234,17 @@ func TestChineseFormattingHelpers(t *testing.T) {
 	if got := FormatDuration(2*time.Hour + 15*time.Minute); got != "2 小时 15 分钟" {
 		t.Fatalf("FormatDuration(2h15m) = %q", got)
 	}
+	if got := FormatDuration(2 * time.Hour); got != "2 小时" {
+		t.Fatalf("FormatDuration(2h) = %q", got)
+	}
+	if got := FormatDuration(24 * time.Hour); got != "1 天" {
+		t.Fatalf("FormatDuration(24h) = %q", got)
+	}
 	if got := formatAlertHeaderTitle(AlertEvent{Type: EventNodeOffline, Severity: SeverityCritical, Title: "节点离线：HK-01"}); got != "【严重】节点离线：HK-01" {
 		t.Fatalf("formatAlertHeaderTitle firing = %q", got)
+	}
+	if got := formatAlertHeaderTitle(AlertEvent{Type: EventNodeDDNSUpdated, Severity: SeverityInfo, Resolved: false, Title: "节点 DDNS 解析更新：HK-01"}); got != "【通知】节点 DDNS 解析更新：HK-01" {
+		t.Fatalf("formatAlertHeaderTitle info = %q", got)
 	}
 	if got := formatAlertHeaderTitle(AlertEvent{Type: EventNodeOnline, Severity: SeverityInfo, Resolved: true, Title: "节点恢复上线：HK-01"}); got != "【已恢复】节点恢复上线：HK-01" {
 		t.Fatalf("formatAlertHeaderTitle resolved = %q", got)

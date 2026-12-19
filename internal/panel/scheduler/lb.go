@@ -504,7 +504,7 @@ func (s *Scheduler) EvaluateLBGroup(ctx context.Context, groupID int64, opts LBE
 				Title:      fmt.Sprintf("DNS 负载均衡切换：%s → %s", g.Name, target.node.Name),
 				Message:    fmt.Sprintf("分组 %s (%s) 已自动切换至 %s (%s)", g.Name, g.DNSDomain, target.node.Name, target.ipv4),
 				Detail:     reason,
-				Resolved:   true,
+				Resolved:   false,
 				Timestamp:  nowUTC,
 			})
 		}
@@ -660,6 +660,10 @@ func (s *Scheduler) evaluateWeightedMulti(
 			Reason:     reason,
 			CreatedAt:  nowUTC,
 		})
+		var prevDetail string
+		if prevIPs != "" {
+			prevDetail = fmt.Sprintf("变更前解析：%s", prevIPs)
+		}
 		if ipRemoved {
 			s.notify(ctx, webhook.AlertEvent{
 				Type:       webhook.EventDNSLBFailover,
@@ -669,6 +673,7 @@ func (s *Scheduler) evaluateWeightedMulti(
 				TargetName: g.Name,
 				Title:      fmt.Sprintf("DNS 多 IP 节点剔除：%s", g.Name),
 				Message:    fmt.Sprintf("分组 %s (%s) 已剔除不可用节点，当前解析：%s", g.Name, g.DNSDomain, toIPs),
+				Detail:     prevDetail,
 				Resolved:   false,
 				Timestamp:  nowUTC,
 			})
@@ -681,7 +686,8 @@ func (s *Scheduler) evaluateWeightedMulti(
 				TargetName: g.Name,
 				Title:      fmt.Sprintf("DNS 权重解析调整：%s", g.Name),
 				Message:    fmt.Sprintf("分组 %s (%s) 已调整各节点解析权重：%s", g.Name, g.DNSDomain, toIPs),
-				Resolved:   true,
+				Detail:     prevDetail,
+				Resolved:   false,
 				Timestamp:  nowUTC,
 			})
 		}

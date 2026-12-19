@@ -165,11 +165,23 @@ func (s *Scheduler) observeResources(ctx context.Context, n *store.Node) {
 			severity, label = webhook.SeverityInfo, "负载已恢复"
 		}
 		metric := transition.Metric
+		sep := ""
+		if metric == "CPU" {
+			sep = " "
+		}
+		title := fmt.Sprintf("%s%s持续高负载：%s", metric, sep, n.Name)
+		if !transition.Active {
+			title = fmt.Sprintf("%s%s负载恢复：%s", metric, sep, n.Name)
+		}
+		thresholdPct := []int{cfg.CPUPercent, cfg.MemoryPercent}[i]
+		thresholdSecs := []int{cfg.CPUSeconds, cfg.MemorySeconds}[i]
+		detail := fmt.Sprintf("告警阈值：%d%%（持续 %s）", thresholdPct, webhook.FormatDuration(time.Duration(thresholdSecs)*time.Second))
 		s.notify(ctx, webhook.AlertEvent{
 			Type: webhook.EventHighResourceUsage, Dimension: metric, TargetType: webhook.TargetTypeNode,
 			TargetID: n.ID, TargetName: n.Name, Timestamp: now, Severity: severity, Resolved: !transition.Active,
-			Title:   metric + label,
+			Title:   title,
 			Message: fmt.Sprintf("节点 %s 的 %s %s，当前使用率 %.1f%%", n.Name, metric, label, []float64{n.CPUPercent, memory}[i]),
+			Detail:  detail,
 		})
 	}
 }

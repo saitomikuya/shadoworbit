@@ -121,14 +121,53 @@ func FormatDuration(d time.Duration) string {
 	secs := totalSecs % 60
 	switch {
 	case days > 0:
+		if hours == 0 {
+			return fmt.Sprintf("%d 天", days)
+		}
 		return fmt.Sprintf("%d 天 %d 小时", days, hours)
 	case hours > 0:
+		if mins == 0 {
+			return fmt.Sprintf("%d 小时", hours)
+		}
 		return fmt.Sprintf("%d 小时 %d 分钟", hours, mins)
 	case mins > 0:
 		return fmt.Sprintf("%d 分钟", mins)
 	default:
 		return fmt.Sprintf("%d 秒", secs)
 	}
+}
+
+func normalizeMultilineText(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.TrimSpace(s)
+}
+
+func formatMarkdownListField(label, value string) string {
+	v := normalizeMultilineText(value)
+	if v == "" {
+		return ""
+	}
+	return fmt.Sprintf("- **%s**：%s", label, strings.ReplaceAll(v, "\n", "\n  "))
+}
+
+func formatMarkdownQuoteField(label, value string) string {
+	v := normalizeMultilineText(value)
+	if v == "" {
+		return ""
+	}
+	return fmt.Sprintf("> **%s**：%s", label, strings.ReplaceAll(v, "\n", "\n> "))
+}
+
+func formatSingleLinePreview(s string, maxRunes int) string {
+	clean := strings.Join(strings.Fields(s), " ")
+	if clean == "" {
+		return ""
+	}
+	return truncateRunes(clean, maxRunes)
 }
 
 // FormatLocalTime formats ts in local timezone with timezone abbreviation.
@@ -334,11 +373,11 @@ func (e *Engine) buildFeishuRequest(ctx context.Context, ch store.WebhookChannel
 	lines = append(lines, fmt.Sprintf("**告警状态**：%s", formatStatusLabel(evt)))
 	lines = append(lines, fmt.Sprintf("**事件类型**：%s", formatEventDisplay(evt)))
 	lines = append(lines, fmt.Sprintf("**影响对象**：%s", formatTargetLine(evt)))
-	if evt.Message != "" {
-		lines = append(lines, fmt.Sprintf("**告警内容**：%s", evt.Message))
+	if msg := normalizeMultilineText(evt.Message); msg != "" {
+		lines = append(lines, fmt.Sprintf("**告警内容**：%s", msg))
 	}
-	if evt.Detail != "" {
-		lines = append(lines, fmt.Sprintf("**详细信息**：%s", evt.Detail))
+	if detail := normalizeMultilineText(evt.Detail); detail != "" {
+		lines = append(lines, fmt.Sprintf("**详细信息**：%s", detail))
 	}
 	lines = append(lines, fmt.Sprintf("**触发时间**：%s", FormatLocalTime(evt.Timestamp)))
 
@@ -443,11 +482,11 @@ func (e *Engine) buildDingTalkRequest(ctx context.Context, ch store.WebhookChann
 	lines = append(lines, fmt.Sprintf("- **告警状态**：%s", formatStatusLabel(evt)))
 	lines = append(lines, fmt.Sprintf("- **事件类型**：%s", formatEventDisplay(evt)))
 	lines = append(lines, fmt.Sprintf("- **影响对象**：%s", formatTargetLine(evt)))
-	if evt.Message != "" {
-		lines = append(lines, fmt.Sprintf("- **告警内容**：%s", evt.Message))
+	if line := formatMarkdownListField("告警内容", evt.Message); line != "" {
+		lines = append(lines, line)
 	}
-	if evt.Detail != "" {
-		lines = append(lines, fmt.Sprintf("- **详细信息**：%s", evt.Detail))
+	if line := formatMarkdownListField("详细信息", evt.Detail); line != "" {
+		lines = append(lines, line)
 	}
 	lines = append(lines, fmt.Sprintf("- **触发时间**：%s", FormatLocalTime(evt.Timestamp)))
 
@@ -484,7 +523,7 @@ type wecomMarkdown struct {
 
 func (e *Engine) buildWeComRequest(ctx context.Context, ch store.WebhookChannel, evt AlertEvent) (*http.Request, error) {
 	statusColor := "warning"
-	if evt.Resolved {
+	if evt.Resolved || evt.Severity == SeverityInfo {
 		statusColor = "info"
 	}
 	var lines []string
@@ -492,11 +531,11 @@ func (e *Engine) buildWeComRequest(ctx context.Context, ch store.WebhookChannel,
 	lines = append(lines, fmt.Sprintf(`> **告警状态**：<font color="%s">%s</font>`, statusColor, formatStatusLabel(evt)))
 	lines = append(lines, fmt.Sprintf("> **事件类型**：%s", formatEventDisplay(evt)))
 	lines = append(lines, fmt.Sprintf("> **影响对象**：%s", formatTargetLine(evt)))
-	if evt.Message != "" {
-		lines = append(lines, fmt.Sprintf("> **告警内容**：%s", evt.Message))
+	if line := formatMarkdownQuoteField("告警内容", evt.Message); line != "" {
+		lines = append(lines, line)
 	}
-	if evt.Detail != "" {
-		lines = append(lines, fmt.Sprintf("> **详细信息**：%s", evt.Detail))
+	if line := formatMarkdownQuoteField("详细信息", evt.Detail); line != "" {
+		lines = append(lines, line)
 	}
 	lines = append(lines, fmt.Sprintf("> **触发时间**：%s", FormatLocalTime(evt.Timestamp)))
 
@@ -557,11 +596,11 @@ func (e *Engine) buildServerChanRequest(ctx context.Context, ch store.WebhookCha
 	lines = append(lines, fmt.Sprintf("- **告警状态**：%s", formatStatusLabel(evt)))
 	lines = append(lines, fmt.Sprintf("- **事件类型**：%s", formatEventDisplay(evt)))
 	lines = append(lines, fmt.Sprintf("- **影响对象**：%s", formatTargetLine(evt)))
-	if evt.Message != "" {
-		lines = append(lines, fmt.Sprintf("- **告警内容**：%s", evt.Message))
+	if line := formatMarkdownListField("告警内容", evt.Message); line != "" {
+		lines = append(lines, line)
 	}
-	if evt.Detail != "" {
-		lines = append(lines, fmt.Sprintf("- **详细信息**：%s", evt.Detail))
+	if line := formatMarkdownListField("详细信息", evt.Detail); line != "" {
+		lines = append(lines, line)
 	}
 	lines = append(lines, fmt.Sprintf("- **触发时间**：%s", FormatLocalTime(evt.Timestamp)))
 
@@ -569,8 +608,8 @@ func (e *Engine) buildServerChanRequest(ctx context.Context, ch store.WebhookCha
 		"title": title,
 		"desp":  strings.Join(lines, "\n"),
 	}
-	if evt.Message != "" {
-		payload["short"] = truncateRunes(evt.Message, 64)
+	if short := formatSingleLinePreview(evt.Message, 64); short != "" {
+		payload["short"] = short
 	}
 
 	if secret := strings.TrimSpace(ch.Secret); secret != "" {
@@ -650,8 +689,62 @@ type customConfig struct {
 type customTemplateData struct {
 	AlertEvent
 	Status           string
+	EventLabel       string
+	StatusLabel      string
+	SeverityTag      string
+	HeaderTitle      string
+	TargetDisplay    string
+	LocalTime        string
 	TimestampRFC3339 string
 	TimestampUnix    int64
+}
+
+func buildCustomTemplateData(evt AlertEvent) customTemplateData {
+	status := "firing"
+	if evt.Resolved {
+		status = "resolved"
+	}
+	return customTemplateData{
+		AlertEvent:       evt,
+		Status:           status,
+		EventLabel:       formatEventTypeLabel(evt.Type),
+		StatusLabel:      formatStatusLabel(evt),
+		SeverityTag:      formatSeverityTag(evt),
+		HeaderTitle:      formatAlertHeaderTitle(evt),
+		TargetDisplay:    formatTargetLine(evt),
+		LocalTime:        FormatLocalTime(evt.Timestamp),
+		TimestampRFC3339: evt.Timestamp.UTC().Format(time.RFC3339),
+		TimestampUnix:    evt.Timestamp.UTC().Unix(),
+	}
+}
+
+// ValidateCustomTemplate parses and executes a custom Go text/template against a
+// sample AlertEvent containing special JSON characters and verifies the output is valid JSON.
+func ValidateCustomTemplate(tplText string) error {
+	tpl, err := template.New("custom").Option("missingkey=zero").Funcs(customTemplateFuncs()).Parse(tplText)
+	if err != nil {
+		return fmt.Errorf("invalid custom template syntax: %w", err)
+	}
+	sample := buildCustomTemplateData(AlertEvent{
+		Type:       EventTest,
+		Severity:   SeverityInfo,
+		TargetType: TargetTypeSystem,
+		TargetID:   1,
+		TargetName: "node \"alpha\" \\ beta",
+		Title:      "alert \"title\" \\ line\nnext",
+		Message:    "msg with \"quotes\", \\backslash, and\nnewline",
+		Detail:     "detail \"quoted\" \\ path\nline2",
+		Resolved:   false,
+		Timestamp:  time.Unix(1700000000, 0).UTC(),
+	})
+	var buf bytes.Buffer
+	if err := tpl.Execute(&buf, sample); err != nil {
+		return fmt.Errorf("custom template execution failed: %w", err)
+	}
+	if !json.Valid(buf.Bytes()) {
+		return fmt.Errorf("custom template must render valid JSON (hint: wrap string fields with jsonEscape or use jsonQuote)")
+	}
+	return nil
 }
 
 func parseCustomConfig(secret string) (customConfig, error) {
@@ -769,16 +862,7 @@ func (e *Engine) buildCustomRequest(ctx context.Context, ch store.WebhookChannel
 		if err != nil {
 			return nil, fmt.Errorf("%w: parse custom template: %v", ErrInvalidSecretConfig, err)
 		}
-		status := "firing"
-		if evt.Resolved {
-			status = "resolved"
-		}
-		data := customTemplateData{
-			AlertEvent:       evt,
-			Status:           status,
-			TimestampRFC3339: evt.Timestamp.UTC().Format(time.RFC3339),
-			TimestampUnix:    evt.Timestamp.UTC().Unix(),
-		}
+		data := buildCustomTemplateData(evt)
 		var buf bytes.Buffer
 		if err := tpl.Execute(&buf, data); err != nil {
 			return nil, fmt.Errorf("%w: execute custom template: %v", ErrInvalidSecretConfig, err)

@@ -750,8 +750,8 @@ func TestAgentWS_AgentEvents(t *testing.T) {
 		resolved bool
 		severity string
 	}{
-		{protocol.KernelSingBox, "1.12.0", protocol.EventStatusSuccess, true, webhook.SeverityInfo},
-		{protocol.KernelShadowTLS, "0.2.26", "update_success", true, webhook.SeverityInfo},
+		{protocol.KernelSingBox, "1.12.0", protocol.EventStatusSuccess, false, webhook.SeverityInfo},
+		{protocol.KernelShadowTLS, "0.2.26", "update_success", false, webhook.SeverityInfo},
 		{protocol.KernelSnellServer, "5.0.1", protocol.EventStatusFailed, false, webhook.SeverityCritical},
 		{protocol.KernelSnellServer, "5.0.2", "update_failed", false, webhook.SeverityCritical},
 	}
@@ -765,8 +765,11 @@ func TestAgentWS_AgentEvents(t *testing.T) {
 			Message: "kernel update " + tc.status,
 		})
 		ev := notifier.WaitEvent(t, 2*time.Second)
-		if ev.Type != webhook.EventKernelUpdate || ev.Resolved != tc.resolved || ev.Severity != tc.severity {
+		if ev.Type != webhook.EventKernelUpdate || ev.Resolved != tc.resolved || ev.Severity != tc.severity || ev.Dimension != tc.kernel {
 			t.Fatalf("case %d (%s): unexpected alert %+v", i, tc.status, ev)
+		}
+		if tc.severity == webhook.SeverityInfo && !strings.Contains(ev.Message, tc.version) {
+			t.Fatalf("case %d (%s): expected version %q in message %q", i, tc.status, tc.version, ev.Message)
 		}
 	}
 

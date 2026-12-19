@@ -137,7 +137,7 @@ func normalizeEvent(evt AlertEvent, now func() time.Time) AlertEvent {
 	evt.Severity = strings.ToLower(strings.TrimSpace(evt.Severity))
 	if !IsValidSeverity(evt.Severity) {
 		switch {
-		case evt.Resolved || evt.Type == EventNodeDDNSUpdated:
+		case evt.Resolved || evt.Type == EventNodeDDNSUpdated || evt.Type == EventDNSLBSwitched:
 			evt.Severity = SeverityInfo
 		case evt.Type == EventNodeOffline || evt.Type == EventProcessCrashed || evt.Type == EventTrafficPaused || evt.Type == EventDNSLBExhausted:
 			evt.Severity = SeverityCritical
