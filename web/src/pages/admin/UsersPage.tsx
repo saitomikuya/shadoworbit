@@ -372,6 +372,8 @@ export function UsersPage() {
 
   // Reset Keys Modal
   const [keysUser, setKeysUser] = useState<UserDTO | null>(null);
+  const [resetUpsk, setResetUpsk] = useState(true);
+  const [resetStlsPwd, setResetStlsPwd] = useState(true);
   const [resetSubToken, setResetSubToken] = useState(false);
   const [keysBusy, setKeysBusy] = useState(false);
 
@@ -646,15 +648,15 @@ export function UsersPage() {
   };
 
   const handleResetKeys = async () => {
-    if (!keysUser) return;
+    if (!keysUser || (!resetUpsk && !resetStlsPwd && !resetSubToken)) return;
     setKeysBusy(true);
     try {
       await api.resetUserKeys(keysUser.id, {
         reset_sub_token: resetSubToken,
-        reset_upsk: true,
-        reset_stls_password: true,
+        reset_upsk: resetUpsk,
+        reset_stls_password: resetStlsPwd,
       });
-      toast.success(`已重置 "${keysUser.username}" 的密钥凭证`);
+      toast.success(`已重置 "${keysUser.username}" 的所选密钥凭证`);
       setKeysUser(null);
       await load();
     } catch (err) {
@@ -916,6 +918,8 @@ export function UsersPage() {
                         icon: <KeyRound size={14} aria-hidden />,
                         onClick: () => {
                           void showUser(u.id, setKeysUser);
+                          setResetUpsk(true);
+                          setResetStlsPwd(true);
                           setResetSubToken(false);
                         },
                       },
@@ -1137,6 +1141,8 @@ export function UsersPage() {
                                 sectionLabel: '低频管理',
                                 onClick: () => {
                                   void showUser(u.id, setKeysUser);
+                                  setResetUpsk(true);
+                                  setResetStlsPwd(true);
                                   setResetSubToken(false);
                                 },
                               },
@@ -1660,7 +1666,12 @@ export function UsersPage() {
             <button type="button" data-modal-dismiss className="btn-secondary">
               关闭
             </button>
-            <button type="button" onClick={() => void handleResetKeys()} disabled={keysBusy} className="btn-danger">
+            <button
+              type="button"
+              onClick={() => void handleResetKeys()}
+              disabled={keysBusy || (!resetUpsk && !resetStlsPwd && !resetSubToken)}
+              className="btn-danger"
+            >
               {keysBusy ? '重置中...' : '确认重置密钥'}
             </button>
           </>
@@ -1688,18 +1699,38 @@ export function UsersPage() {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              将重新生成 SS2022 与 ShadowTLS 密钥并热更新节点。
+              勾选需要重新生成的凭证；仅重置订阅 Token 不会断开现有节点连接。
             </p>
 
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={resetSubToken}
-                onChange={(e) => setResetSubToken(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-rose-600"
-              />
-              同时重置订阅链接 Token（旧订阅链接将立即失效）
-            </label>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={resetUpsk}
+                  onChange={(e) => setResetUpsk(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-rose-600"
+                />
+                重置 SS2022 密钥 (16B / 32B uPSK)
+              </label>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={resetStlsPwd}
+                  onChange={(e) => setResetStlsPwd(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-rose-600"
+                />
+                重置 ShadowTLS 密码
+              </label>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={resetSubToken}
+                  onChange={(e) => setResetSubToken(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-rose-600"
+                />
+                重置订阅链接 Token（旧订阅链接将立即失效）
+              </label>
+            </div>
           </div>
         )}
       </Modal>

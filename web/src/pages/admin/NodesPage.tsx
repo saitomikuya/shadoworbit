@@ -938,130 +938,134 @@ export function NodesPage() {
           启用 Snell + ShadowTLS v3 管理员通道
         </label>
       </div>
-      <div>
-        <label htmlFor="nodes-version" className="mb-1 block text-xs font-medium">Snell 协议版本</label>
-        <select id="nodes-version"
-          className="input-field"
-          value={cfg.version || 'v5'}
-          onChange={(e) => onChange({ ...cfg, version: e.target.value as SnellVersion })}
-        >
-          <option value="v5">v5</option>
-          <option value="v4">v4</option>
-        </select>
-      </div>
-      <div>
-        <label htmlFor="nodes-obfs" className="mb-1 block text-xs font-medium">混淆模式 (Obfs)</label>
-        <select id="nodes-obfs"
-          className="input-field"
-          value={cfg.obfs || 'off'}
-          onChange={(e) => onChange({ ...cfg, obfs: e.target.value as SnellObfs })}
-        >
-          <option value="off">off（关闭）</option>
-          <option value="http">http</option>
-          <option value="tls">tls</option>
-        </select>
-      </div>
-      <div>
-        <label htmlFor="nodes-public_port" className="mb-1 block text-xs font-medium">公网监听端口（ShadowTLS 入口）</label>
-        <NumericInput id="nodes-public_port"
-          min={0}
-          max={65535}
-          className="input-field"
-          value={cfg.public_port}
-          onChange={(v) => onChange({ ...cfg, public_port: v })}
-        />
-      </div>
-      {opts.showInnerPort && (
-        <div>
-          <label htmlFor="nodes-inner_port" className="mb-1 flex items-center gap-1.5 text-xs font-medium">
-            <span>内部监听端口（Snell 回环端口）</span>
-            {opts.showClusterScopeHint && (
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                仅本节点
-              </span>
-            )}
-          </label>
-          <NumericInput id="nodes-inner_port"
-            min={0}
-            max={65535}
-            className="input-field"
-            value={cfg.inner_port}
-            onChange={(v) => onChange({ ...cfg, inner_port: v })}
-          />
-        </div>
+      {cfg.enabled && (
+        <>
+          <div>
+            <label htmlFor="nodes-version" className="mb-1 block text-xs font-medium">Snell 协议版本</label>
+            <select id="nodes-version"
+              className="input-field"
+              value={cfg.version || 'v5'}
+              onChange={(e) => onChange({ ...cfg, version: e.target.value as SnellVersion })}
+            >
+              <option value="v5">v5</option>
+              <option value="v4">v4</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="nodes-obfs" className="mb-1 block text-xs font-medium">混淆模式 (Obfs)</label>
+            <select id="nodes-obfs"
+              className="input-field"
+              value={cfg.obfs || 'off'}
+              onChange={(e) => onChange({ ...cfg, obfs: e.target.value as SnellObfs })}
+            >
+              <option value="off">off（关闭）</option>
+              <option value="http">http</option>
+              <option value="tls">tls</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="nodes-public_port" className="mb-1 block text-xs font-medium">公网监听端口（ShadowTLS 入口）</label>
+            <NumericInput id="nodes-public_port"
+              min={0}
+              max={65535}
+              className="input-field"
+              value={cfg.public_port}
+              onChange={(v) => onChange({ ...cfg, public_port: v })}
+            />
+          </div>
+          {opts.showInnerPort && (
+            <div>
+              <label htmlFor="nodes-inner_port" className="mb-1 flex items-center gap-1.5 text-xs font-medium">
+                <span>内部监听端口（Snell 回环端口）</span>
+                {opts.showClusterScopeHint && (
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    仅本节点
+                  </span>
+                )}
+              </label>
+              <NumericInput id="nodes-inner_port"
+                min={0}
+                max={65535}
+                className="input-field"
+                value={cfg.inner_port}
+                onChange={(v) => onChange({ ...cfg, inner_port: v })}
+              />
+            </div>
+          )}
+          <div>
+            <label htmlFor="nodes-psk" className="mb-1 block text-xs font-medium">Snell PSK 密钥</label>
+            <div className="flex gap-2">
+              <input id="nodes-psk"
+                type="text"
+                className="input-field font-mono text-xs"
+                value={cfg.psk}
+                onChange={(e) => onChange({ ...cfg, psk: e.target.value })}
+              />
+              <button
+                type="button"
+                onClick={() => onChange({ ...cfg, psk: randomAlnum(24) })}
+                className="btn-secondary shrink-0 px-2.5"
+                title="随机生成 PSK"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="nodes-stls_password" className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
+            <div className="flex gap-2">
+              <input id="nodes-stls_password"
+                type="text"
+                className="input-field font-mono text-xs"
+                value={cfg.stls_password}
+                onChange={(e) => onChange({ ...cfg, stls_password: e.target.value })}
+              />
+              <button
+                type="button"
+                onClick={() => onChange({ ...cfg, stls_password: randomAlnum(20) })}
+                className="btn-secondary shrink-0 px-2.5"
+                title="随机生成密码"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="nodes-stls_sni" className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
+            <input id="nodes-stls_sni"
+              type="text"
+              className="input-field"
+              value={cfg.stls_sni}
+              onChange={(e) => onChange({ ...cfg, stls_sni: e.target.value })}
+              placeholder="gateway.icloud.com"
+            />
+          </div>
+          <div>
+            <label htmlFor="nodes-dns_ip_preference" className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
+            <select id="nodes-dns_ip_preference"
+              className="input-field"
+              value={cfg.dns_ip_preference || 'prefer-ipv4'}
+              onChange={(e) => onChange({ ...cfg, dns_ip_preference: e.target.value as DNSIPPreference })}
+            >
+              <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
+              <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
+              <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
+              <option value="auto">auto（自动）</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={cfg.tfo}
+                onChange={(e) => onChange({ ...cfg, tfo: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+              />
+              启用 TCP Fast Open (TFO)
+            </label>
+          </div>
+        </>
       )}
-      <div>
-        <label htmlFor="nodes-psk" className="mb-1 block text-xs font-medium">Snell PSK 密钥</label>
-        <div className="flex gap-2">
-          <input id="nodes-psk"
-            type="text"
-            className="input-field font-mono text-xs"
-            value={cfg.psk}
-            onChange={(e) => onChange({ ...cfg, psk: e.target.value })}
-          />
-          <button
-            type="button"
-            onClick={() => onChange({ ...cfg, psk: randomAlnum(24) })}
-            className="btn-secondary shrink-0 px-2.5"
-            title="随机生成 PSK"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-      <div>
-        <label htmlFor="nodes-stls_password" className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
-        <div className="flex gap-2">
-          <input id="nodes-stls_password"
-            type="text"
-            className="input-field font-mono text-xs"
-            value={cfg.stls_password}
-            onChange={(e) => onChange({ ...cfg, stls_password: e.target.value })}
-          />
-          <button
-            type="button"
-            onClick={() => onChange({ ...cfg, stls_password: randomAlnum(20) })}
-            className="btn-secondary shrink-0 px-2.5"
-            title="随机生成密码"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-      <div>
-        <label htmlFor="nodes-stls_sni" className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
-        <input id="nodes-stls_sni"
-          type="text"
-          className="input-field"
-          value={cfg.stls_sni}
-          onChange={(e) => onChange({ ...cfg, stls_sni: e.target.value })}
-          placeholder="gateway.icloud.com"
-        />
-      </div>
-      <div>
-        <label htmlFor="nodes-dns_ip_preference" className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
-        <select id="nodes-dns_ip_preference"
-          className="input-field"
-          value={cfg.dns_ip_preference || 'prefer-ipv4'}
-          onChange={(e) => onChange({ ...cfg, dns_ip_preference: e.target.value as DNSIPPreference })}
-        >
-          <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
-          <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
-          <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
-          <option value="auto">auto（自动）</option>
-        </select>
-      </div>
-      <div className="sm:col-span-2">
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={cfg.tfo}
-            onChange={(e) => onChange({ ...cfg, tfo: e.target.checked })}
-            className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-          />
-          启用 TCP Fast Open (TFO)
-        </label>
-      </div>
     </div>
   );
 
@@ -1078,84 +1082,88 @@ export function NodesPage() {
           启用 sing-box SS2022 EIH + ShadowTLS v3 用户通道
         </label>
       </div>
-      <div>
-        <label htmlFor="nodes-tcp_port" className="mb-1 block text-xs font-medium">TCP 端口（ShadowTLS v3 监听）</label>
-        <NumericInput id="nodes-tcp_port"
-          min={0}
-          max={65535}
-          className="input-field"
-          value={cfg.tcp_port}
-          onChange={(v) => onChange({ ...cfg, tcp_port: v })}
-        />
-      </div>
-      <div>
-        <label htmlFor="nodes-udp_port" className="mb-1 block text-xs font-medium">UDP 端口（原生 SS2022 UDP）</label>
-        <NumericInput id="nodes-udp_port"
-          min={0}
-          max={65535}
-          className="input-field"
-          value={cfg.udp_port}
-          onChange={(v) => onChange({ ...cfg, udp_port: v })}
-        />
-      </div>
-      <div>
-        <label htmlFor="nodes-cipher" className="mb-1 block text-xs font-medium">加密方式</label>
-        <select id="nodes-cipher"
-          className="input-field"
-          value={cfg.cipher || '2022-blake3-aes-128-gcm'}
-          onChange={(e) => {
-            const cipher = e.target.value as SSCipher;
-            const byteLen = cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
-            onChange({ ...cfg, cipher, ipsk: randomBase64(byteLen) });
-          }}
-        >
-          <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (16B iPSK)</option>
-          <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm (32B iPSK)</option>
-        </select>
-      </div>
-      <div>
-        <label htmlFor="nodes-stls_sni-2" className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
-        <input id="nodes-stls_sni-2"
-          type="text"
-          className="input-field"
-          value={cfg.stls_sni}
-          onChange={(e) => onChange({ ...cfg, stls_sni: e.target.value })}
-          placeholder="swdist.apple.com"
-        />
-      </div>
-      <div className="sm:col-span-2">
-        <label htmlFor="nodes-ipsk" className="mb-1 block text-xs font-medium">服务端 iPSK (Base64)</label>
-        <div className="flex gap-2">
-          <input id="nodes-ipsk"
-            type="text"
-            className="input-field font-mono text-xs"
-            value={cfg.ipsk}
-            onChange={(e) => onChange({ ...cfg, ipsk: e.target.value })}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              const byteLen = cfg.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
-              onChange({ ...cfg, ipsk: randomBase64(byteLen) });
-            }}
-            className="btn-secondary shrink-0 px-3"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            重新生成
-          </button>
-        </div>
-      </div>
-      <div className="sm:col-span-2">
-        <label className="flex items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={Boolean(cfg.tfo)}
-            onChange={(e) => onChange({ ...cfg, tfo: e.target.checked })}
-            className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-          />
-          启用 TCP Fast Open (TFO)
-        </label>
-      </div>
+      {cfg.enabled && (
+        <>
+          <div>
+            <label htmlFor="nodes-tcp_port" className="mb-1 block text-xs font-medium">TCP 端口（ShadowTLS v3 监听）</label>
+            <NumericInput id="nodes-tcp_port"
+              min={0}
+              max={65535}
+              className="input-field"
+              value={cfg.tcp_port}
+              onChange={(v) => onChange({ ...cfg, tcp_port: v })}
+            />
+          </div>
+          <div>
+            <label htmlFor="nodes-udp_port" className="mb-1 block text-xs font-medium">UDP 端口（原生 SS2022，0 = 复用 TCP 端口）</label>
+            <NumericInput id="nodes-udp_port"
+              min={0}
+              max={65535}
+              className="input-field"
+              value={cfg.udp_port}
+              onChange={(v) => onChange({ ...cfg, udp_port: v })}
+            />
+          </div>
+          <div>
+            <label htmlFor="nodes-cipher" className="mb-1 block text-xs font-medium">加密方式</label>
+            <select id="nodes-cipher"
+              className="input-field"
+              value={cfg.cipher || '2022-blake3-aes-128-gcm'}
+              onChange={(e) => {
+                const cipher = e.target.value as SSCipher;
+                const byteLen = cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
+                onChange({ ...cfg, cipher, ipsk: randomBase64(byteLen) });
+              }}
+            >
+              <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (16B iPSK)</option>
+              <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm (32B iPSK)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="nodes-stls_sni-2" className="mb-1 block text-xs font-medium">ShadowTLS 伪装域名 (SNI)</label>
+            <input id="nodes-stls_sni-2"
+              type="text"
+              className="input-field"
+              value={cfg.stls_sni}
+              onChange={(e) => onChange({ ...cfg, stls_sni: e.target.value })}
+              placeholder="swdist.apple.com"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="nodes-ipsk" className="mb-1 block text-xs font-medium">服务端 iPSK (Base64)</label>
+            <div className="flex gap-2">
+              <input id="nodes-ipsk"
+                type="text"
+                className="input-field font-mono text-xs"
+                value={cfg.ipsk}
+                onChange={(e) => onChange({ ...cfg, ipsk: e.target.value })}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const byteLen = cfg.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
+                  onChange({ ...cfg, ipsk: randomBase64(byteLen) });
+                }}
+                className="btn-secondary shrink-0 px-3"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                重新生成
+              </button>
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.tfo)}
+                onChange={(e) => onChange({ ...cfg, tfo: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+              />
+              启用 TCP Fast Open (TFO)
+            </label>
+          </div>
+        </>
+      )}
     </div>
   );
 
@@ -1465,16 +1473,6 @@ export function NodesPage() {
                           <SlidersHorizontal aria-hidden />
                           服务控制
                         </button>
-                        {(!node.last_seen_at || node.status === 'offline') && (
-                          <button
-                            type="button"
-                            onClick={() => void openInstallCmd(node.id)}
-                            className="btn-secondary"
-                          >
-                            <Terminal aria-hidden />
-                            安装命令
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={() => setMaintNode(node)}
@@ -2190,26 +2188,6 @@ export function NodesPage() {
                     </div>
                   )}
                 </div>
-                {editingId === null && (
-                  <>
-                    <ByteSizeInput
-                      label="月度展示流量上限"
-                      value={form.traffic_limit_bytes}
-                      onChange={(v) => setForm({ ...form, traffic_limit_bytes: v })}
-                    />
-                    <div>
-                      <label htmlFor="nodes-billing_reset_day" className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
-                      <NumericInput id="nodes-billing_reset_day"
-                        min={1}
-                        max={31}
-                        className="input-field"
-                        value={form.billing_reset_day}
-                        onChange={(v) => setForm({ ...form, billing_reset_day: v })}
-                        required
-                      />
-                    </div>
-                  </>
-                )}
                 <div>
                   <label htmlFor="nodes-sort_order" className="mb-1 block text-xs font-medium">排序权重</label>
                   <NumericInput id="nodes-sort_order"
@@ -2303,8 +2281,8 @@ export function NodesPage() {
                 </select>
               </div>
               <div>
-                <label htmlFor="nodes-billing_reset_day-2" className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
-                <NumericInput id="nodes-billing_reset_day-2"
+                <label htmlFor="nodes-billing_reset_day" className="mb-1 block text-xs font-medium">每月流量重置日（1–31）</label>
+                <NumericInput id="nodes-billing_reset_day"
                   min={1}
                   max={31}
                   className="input-field"

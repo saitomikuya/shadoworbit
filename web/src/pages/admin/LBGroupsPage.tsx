@@ -1144,162 +1144,166 @@ export function LBGroupsPage() {
                 启用 Snell + ShadowTLS v3
               </label>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="lbgroups-version" className="mb-1 block text-xs font-medium">Snell 版本</label>
-                  <select id="lbgroups-version"
-                    className="input-field"
-                    value={form.snell_config.version}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, version: e.target.value as SnellVersion },
-                      })
-                    }
-                  >
-                    <option value="v5">v5</option>
-                    <option value="v4">v4</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-public_port" className="mb-1 block text-xs font-medium">公网 ShadowTLS 监听端口</label>
-                  <NumericInput id="lbgroups-public_port"
-                    min={1}
-                    max={65535}
-                    className="input-field"
-                    value={form.snell_config.public_port}
-                    onChange={(v) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, public_port: v },
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-psk" className="mb-1 block text-xs font-medium">Snell PSK</label>
-                  <div className="flex gap-2">
-                    <input id="lbgroups-psk"
-                      type="text"
-                      className="input-field font-mono text-xs"
-                      value={form.snell_config.psk}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          snell_config: { ...form.snell_config, psk: e.target.value },
-                        })
-                      }
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm({
-                          ...form,
-                          snell_config: { ...form.snell_config, psk: randomAlnum(24) },
-                        })
-                      }
-                      className="btn-secondary shrink-0 px-2.5"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                    </button>
+              {form.snell_config.enabled && (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="lbgroups-version" className="mb-1 block text-xs font-medium">Snell 版本</label>
+                      <select id="lbgroups-version"
+                        className="input-field"
+                        value={form.snell_config.version}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            snell_config: { ...form.snell_config, version: e.target.value as SnellVersion },
+                          })
+                        }
+                      >
+                        <option value="v5">v5</option>
+                        <option value="v4">v4</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-public_port" className="mb-1 block text-xs font-medium">公网 ShadowTLS 监听端口</label>
+                      <NumericInput id="lbgroups-public_port"
+                        min={1}
+                        max={65535}
+                        className="input-field"
+                        value={form.snell_config.public_port}
+                        onChange={(v) =>
+                          setForm({
+                            ...form,
+                            snell_config: { ...form.snell_config, public_port: v },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-psk" className="mb-1 block text-xs font-medium">Snell PSK</label>
+                      <div className="flex gap-2">
+                        <input id="lbgroups-psk"
+                          type="text"
+                          className="input-field font-mono text-xs"
+                          value={form.snell_config.psk}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              snell_config: { ...form.snell_config, psk: e.target.value },
+                            })
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              snell_config: { ...form.snell_config, psk: randomAlnum(24) },
+                            })
+                          }
+                          className="btn-secondary shrink-0 px-2.5"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-stls_password" className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
+                      <div className="flex gap-2">
+                        <input id="lbgroups-stls_password"
+                          type="text"
+                          className="input-field font-mono text-xs"
+                          value={form.snell_config.stls_password}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              snell_config: { ...form.snell_config, stls_password: e.target.value },
+                            })
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              snell_config: { ...form.snell_config, stls_password: randomAlnum(20) },
+                            })
+                          }
+                          className="btn-secondary shrink-0 px-2.5"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-stls_sni" className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
+                      <input id="lbgroups-stls_sni"
+                        type="text"
+                        className="input-field font-mono text-xs"
+                        value={form.snell_config.stls_sni}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            snell_config: { ...form.snell_config, stls_sni: e.target.value },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-obfs" className="mb-1 block text-xs font-medium">Snell Obfs</label>
+                      <select id="lbgroups-obfs"
+                        className="input-field"
+                        value={form.snell_config.obfs}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            snell_config: { ...form.snell_config, obfs: e.target.value as SnellObfs },
+                          })
+                        }
+                      >
+                        <option value="off">off</option>
+                        <option value="http">http</option>
+                        <option value="tls">tls</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-dns_ip_preference" className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
+                      <select id="lbgroups-dns_ip_preference"
+                        className="input-field"
+                        value={form.snell_config.dns_ip_preference || 'prefer-ipv4'}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            snell_config: {
+                              ...form.snell_config,
+                              dns_ip_preference: e.target.value as DNSIPPreference,
+                            },
+                          })
+                        }
+                      >
+                        <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
+                        <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
+                        <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
+                        <option value="auto">auto（自动）</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-stls_password" className="mb-1 block text-xs font-medium">ShadowTLS 密码</label>
-                  <div className="flex gap-2">
-                    <input id="lbgroups-stls_password"
-                      type="text"
-                      className="input-field font-mono text-xs"
-                      value={form.snell_config.stls_password}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          snell_config: { ...form.snell_config, stls_password: e.target.value },
-                        })
-                      }
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm({
-                          ...form,
-                          snell_config: { ...form.snell_config, stls_password: randomAlnum(20) },
-                        })
-                      }
-                      className="btn-secondary shrink-0 px-2.5"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-stls_sni" className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
-                  <input id="lbgroups-stls_sni"
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.snell_config.stls_sni}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, stls_sni: e.target.value },
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-obfs" className="mb-1 block text-xs font-medium">Snell Obfs</label>
-                  <select id="lbgroups-obfs"
-                    className="input-field"
-                    value={form.snell_config.obfs}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: { ...form.snell_config, obfs: e.target.value as SnellObfs },
-                      })
-                    }
-                  >
-                    <option value="off">off</option>
-                    <option value="http">http</option>
-                    <option value="tls">tls</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-dns_ip_preference" className="mb-1 block text-xs font-medium">DNS IP 优先级</label>
-                  <select id="lbgroups-dns_ip_preference"
-                    className="input-field"
-                    value={form.snell_config.dns_ip_preference || 'prefer-ipv4'}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        snell_config: {
-                          ...form.snell_config,
-                          dns_ip_preference: e.target.value as DNSIPPreference,
-                        },
-                      })
-                    }
-                  >
-                    <option value="prefer-ipv4">prefer-ipv4（优先 IPv4）</option>
-                    <option value="prefer-ipv6">prefer-ipv6（优先 IPv6）</option>
-                    <option value="ipv4-only">ipv4-only（仅 IPv4）</option>
-                    <option value="auto">auto（自动）</option>
-                  </select>
-                </div>
-              </div>
 
-              <label className="flex items-center gap-2 text-xs font-medium">
-                <input
-                  type="checkbox"
-                  checked={form.snell_config.tfo}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      snell_config: { ...form.snell_config, tfo: e.target.checked },
-                    })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                />
-                开启 TCP Fast Open (TFO)
-              </label>
+                  <label className="flex items-center gap-2 text-xs font-medium">
+                    <input
+                      type="checkbox"
+                      checked={form.snell_config.tfo}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          snell_config: { ...form.snell_config, tfo: e.target.checked },
+                        })
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    开启 TCP Fast Open (TFO)
+                  </label>
+                </>
+              )}
             </div>
           )}
 
@@ -1320,117 +1324,123 @@ export function LBGroupsPage() {
                 启用多用户 SS2022 + ShadowTLS v3 统一配置（自动同步至组内所有成员）
               </label>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="lbgroups-tcp_port" className="mb-1 block text-xs font-medium">TCP 公网端口 (ShadowTLS)</label>
-                  <NumericInput id="lbgroups-tcp_port"
-                    min={1}
-                    max={65535}
-                    className="input-field"
-                    value={form.ss_config.tcp_port}
-                    onChange={(v) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, tcp_port: v },
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-udp_port" className="mb-1 block text-xs font-medium">UDP 端口（0 则复用 TCP 端口）</label>
-                  <NumericInput id="lbgroups-udp_port"
-                    min={0}
-                    max={65535}
-                    className="input-field"
-                    value={form.ss_config.udp_port}
-                    onChange={(v) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, udp_port: v },
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-cipher" className="mb-1 block text-xs font-medium">SS2022 加密套件</label>
-                  <select id="lbgroups-cipher"
-                    className="input-field"
-                    value={form.ss_config.cipher}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, cipher: e.target.value as SSCipher },
-                      })
-                    }
-                  >
-                    <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (16B)</option>
-                    <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm (32B)</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="lbgroups-stls_sni-2" className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
-                  <input id="lbgroups-stls_sni-2"
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.ss_config.stls_sni}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        ss_config: { ...form.ss_config, stls_sni: e.target.value },
-                      })
-                    }
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="lbgroups-ipsk" className="mb-1 block text-xs font-medium">Server iPSK (Base64)</label>
-                  <div className="flex gap-2">
-                    <input id="lbgroups-ipsk"
-                      type="text"
-                      className="input-field font-mono text-xs"
-                      value={form.ss_config.ipsk}
+              {form.ss_config.enabled && (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="lbgroups-tcp_port" className="mb-1 block text-xs font-medium">TCP 公网端口 (ShadowTLS)</label>
+                      <NumericInput id="lbgroups-tcp_port"
+                        min={1}
+                        max={65535}
+                        className="input-field"
+                        value={form.ss_config.tcp_port}
+                        onChange={(v) =>
+                          setForm({
+                            ...form,
+                            ss_config: { ...form.ss_config, tcp_port: v },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-udp_port" className="mb-1 block text-xs font-medium">UDP 端口（0 = 复用 TCP 端口）</label>
+                      <NumericInput id="lbgroups-udp_port"
+                        min={0}
+                        max={65535}
+                        className="input-field"
+                        value={form.ss_config.udp_port}
+                        onChange={(v) =>
+                          setForm({
+                            ...form,
+                            ss_config: { ...form.ss_config, udp_port: v },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-cipher" className="mb-1 block text-xs font-medium">SS2022 加密套件</label>
+                      <select id="lbgroups-cipher"
+                        className="input-field"
+                        value={form.ss_config.cipher}
+                        onChange={(e) => {
+                          const cipher = e.target.value as SSCipher;
+                          const byteLen = cipher === '2022-blake3-aes-256-gcm' ? 32 : 16;
+                          setForm({
+                            ...form,
+                            ss_config: { ...form.ss_config, cipher, ipsk: randomBase64(byteLen) },
+                          });
+                        }}
+                      >
+                        <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (16B)</option>
+                        <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm (32B)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="lbgroups-stls_sni-2" className="mb-1 block text-xs font-medium">ShadowTLS 伪装 SNI</label>
+                      <input id="lbgroups-stls_sni-2"
+                        type="text"
+                        className="input-field font-mono text-xs"
+                        value={form.ss_config.stls_sni}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            ss_config: { ...form.ss_config, stls_sni: e.target.value },
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="lbgroups-ipsk" className="mb-1 block text-xs font-medium">Server iPSK (Base64)</label>
+                      <div className="flex gap-2">
+                        <input id="lbgroups-ipsk"
+                          type="text"
+                          className="input-field font-mono text-xs"
+                          value={form.ss_config.ipsk}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              ss_config: { ...form.ss_config, ipsk: e.target.value },
+                            })
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              ss_config: {
+                                ...form.ss_config,
+                                ipsk: randomBase64(
+                                  form.ss_config.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16
+                                ),
+                              },
+                            })
+                          }
+                          className="btn-secondary shrink-0 px-3 text-xs"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          随机生成
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-medium">
+                    <input
+                      type="checkbox"
+                      checked={form.ss_config.tfo}
                       onChange={(e) =>
                         setForm({
                           ...form,
-                          ss_config: { ...form.ss_config, ipsk: e.target.value },
+                          ss_config: { ...form.ss_config, tfo: e.target.checked },
                         })
                       }
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                     />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setForm({
-                          ...form,
-                          ss_config: {
-                            ...form.ss_config,
-                            ipsk: randomBase64(
-                              form.ss_config.cipher === '2022-blake3-aes-256-gcm' ? 32 : 16
-                            ),
-                          },
-                        })
-                      }
-                      className="btn-secondary shrink-0 px-3 text-xs"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      随机生成
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 text-xs font-medium">
-                <input
-                  type="checkbox"
-                  checked={form.ss_config.tfo}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      ss_config: { ...form.ss_config, tfo: e.target.checked },
-                    })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
-                />
-                开启 sing-box TCP Fast Open (TFO)
-              </label>
+                    开启 sing-box TCP Fast Open (TFO)
+                  </label>
+                </>
+              )}
             </div>
           )}
 

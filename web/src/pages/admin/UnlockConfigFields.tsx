@@ -60,47 +60,47 @@ export function UnlockConfigFields({
           : '启用流媒体解锁分流'}
       </label>
 
-      <div>
-        <label htmlFor={`${idPrefix}-dns_rule_group_id`} className="mb-1 block text-xs font-medium">
-          绑定解锁规则组
-        </label>
-        <select
-          id={`${idPrefix}-dns_rule_group_id`}
-          className="input-field"
-          value={ruleGroupId === null ? '' : String(ruleGroupId)}
-          onChange={(e) =>
-            onRuleGroupChange(e.target.value === '' ? null : Number(e.target.value))
-          }
-        >
-          <option value="">（不绑定规则组）</option>
-          {dnsGroups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}（{g.rules.length} 条规则）
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label htmlFor={`${idPrefix}-extra_rules`} className="mb-1 block text-xs font-medium">
-          {isCluster ? '集群共享额外解锁规则（每行一条）' : '节点专属额外解锁规则（每行一条）'}
-        </label>
-        <textarea
-          aria-describedby={`${idPrefix}-extra_rules-hint`}
-          id={`${idPrefix}-extra_rules`}
-          rows={5}
-          className="input-field font-mono text-xs"
-          value={extraRulesText}
-          onChange={(e) => onExtraRulesChange(e.target.value)}
-          placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
-        />
-        <p id={`${idPrefix}-extra_rules-hint`} className="mt-1 text-[11px] text-slate-500">
-          <code>abc.com</code> 主域及子域 · <code>^abc.com</code> 仅主域 · <code>*.abc.com</code> 仅子域
-        </p>
-      </div>
-
       {enabled && (
         <div className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div>
+            <label htmlFor={`${idPrefix}-dns_rule_group_id`} className="mb-1 block text-xs font-medium">
+              绑定解锁规则组
+            </label>
+            <select
+              id={`${idPrefix}-dns_rule_group_id`}
+              className="input-field"
+              value={ruleGroupId === null ? '' : String(ruleGroupId)}
+              onChange={(e) =>
+                onRuleGroupChange(e.target.value === '' ? null : Number(e.target.value))
+              }
+            >
+              <option value="">（不绑定规则组）</option>
+              {dnsGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}（{g.rules.length} 条规则）
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor={`${idPrefix}-extra_rules`} className="mb-1 block text-xs font-medium">
+              {isCluster ? '集群共享额外解锁规则（每行一条）' : '节点专属额外解锁规则（每行一条）'}
+            </label>
+            <textarea
+              aria-describedby={`${idPrefix}-extra_rules-hint`}
+              id={`${idPrefix}-extra_rules`}
+              rows={5}
+              className="input-field font-mono text-xs"
+              value={extraRulesText}
+              onChange={(e) => onExtraRulesChange(e.target.value)}
+              placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
+            />
+            <p id={`${idPrefix}-extra_rules-hint`} className="mt-1 text-[11px] text-slate-500">
+              <code>abc.com</code> 主域及子域 · <code>^abc.com</code> 仅主域 · <code>*.abc.com</code> 仅子域
+            </p>
+          </div>
+
           <div>
             <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
               分流模式

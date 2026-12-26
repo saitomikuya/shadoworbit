@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bell, Cloud, Globe2, RefreshCw, Save, Sliders, Sparkles } from 'lucide-react';
+import { Bell, Cloud, Globe2, RefreshCw, Save, Sliders } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import type { HuaweiCloudZone, SystemSettings, UpdateSettingsRequest } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { NumericInput } from '../../components/NumericInput';
-import { randomHex } from '../../utils/format';
 import { DnsRulesSection } from './DnsRulesPage';
 import { WebhooksSection } from './WebhooksPage';
 
@@ -51,7 +50,7 @@ export function SettingsPage() {
   const [hwSaving, setHwSaving] = useState(false);
   const [hwTesting, setHwTesting] = useState(false);
   const [hwZones, setHwZones] = useState<HuaweiCloudZone[] | null>(null);
-  const [confirmState, setConfirmState] = useState<'clear_sk' | 'regen_admin_token' | null>(null);
+  const [confirmState, setConfirmState] = useState<'clear_sk' | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -132,7 +131,6 @@ export function SettingsPage() {
         site_title: form.site_title,
         announcement: form.announcement,
         percentage_only: form.percentage_only,
-        admin_sub_token: form.admin_sub_token?.trim() || undefined,
         alert_cooldown_minutes: form.alert_cooldown_minutes,
         warning_threshold_percent: form.warning_threshold_percent,
         cpu_alert_percent: form.cpu_alert_percent,
@@ -412,37 +410,14 @@ export function SettingsPage() {
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               公开状态页配置
             </h2>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="settings-site_title" className="mb-1 block text-xs font-medium">站点标题</label>
-                <input id="settings-site_title"
-                  type="text"
-                  className="input-field"
-                  value={form.site_title}
-                  onChange={(e) => setForm({ ...form, site_title: e.target.value })}
-                />
-              </div>
-              <div>
-                <label htmlFor="settings-admin_sub_token" className="mb-1 block text-xs font-medium">更换管理员订阅令牌</label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input id="settings-admin_sub_token"
-                    type="text"
-                    className="input-field font-mono text-xs"
-                    value={form.admin_sub_token ?? ''}
-                    placeholder={`${form.admin_sub_token_masked || '已配置'} · 留空保留原令牌`}
-                    onChange={(e) => setForm({ ...form, admin_sub_token: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setConfirmState('regen_admin_token')}
-                    className="btn-secondary shrink-0 px-3 text-xs"
-                    title="随机生成新 Token"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    随机生成
-                  </button>
-                </div>
-              </div>
+            <div>
+              <label htmlFor="settings-site_title" className="mb-1 block text-xs font-medium">站点标题</label>
+              <input id="settings-site_title"
+                type="text"
+                className="input-field"
+                value={form.site_title}
+                onChange={(e) => setForm({ ...form, site_title: e.target.value })}
+              />
             </div>
 
             <div>
@@ -667,38 +642,24 @@ export function SettingsPage() {
         open={Boolean(confirmState)}
         onClose={() => setConfirmState(null)}
         onConfirm={async () => {
-          if (confirmState === 'clear_sk') {
-            setConfirmBusy(true);
-            try {
-              const updated = await api.updateSettings({ clear_huaweicloud_dns_sk: true });
-              setForm(updated);
-              setHwSK('');
-              toast.success('已清除 Secret Key');
-              setConfirmState(null);
-            } catch (err) {
-              toast.error(err instanceof ApiError ? err.message : '清除失败');
-            } finally {
-              setConfirmBusy(false);
-            }
-          } else if (confirmState === 'regen_admin_token' && form) {
-            setForm({ ...form, admin_sub_token: `adm_${randomHex(16)}` });
-            toast.info('已生成新的管理员订阅 Token，点击页面底部“保存设置”后生效');
+          setConfirmBusy(true);
+          try {
+            const updated = await api.updateSettings({ clear_huaweicloud_dns_sk: true });
+            setForm(updated);
+            setHwSK('');
+            toast.success('已清除 Secret Key');
             setConfirmState(null);
+          } catch (err) {
+            toast.error(err instanceof ApiError ? err.message : '清除失败');
+          } finally {
+            setConfirmBusy(false);
           }
         }}
         busy={confirmBusy}
-        danger={confirmState === 'clear_sk'}
-        title={
-          confirmState === 'clear_sk'
-            ? '确认清除华为云 Secret Key'
-            : '确认重新生成管理员订阅 Token'
-        }
-        description={
-          confirmState === 'clear_sk'
-            ? '清除后，负载均衡分组将无法继续自动修改华为云 DNS 解析记录，直到重新配置 SK。'
-            : '生成新 Token 并保存后，原管理员 Surge 订阅链接将立即失效，需在客户端重新导入新订阅地址。'
-        }
-        confirmText={confirmState === 'clear_sk' ? '确认清除' : '确认生成'}
+        danger
+        title="确认清除华为云 Secret Key"
+        description="清除后，负载均衡分组将无法继续自动修改华为云 DNS 解析记录，直到重新配置 SK。"
+        confirmText="确认清除"
       />
     </div>
   );
