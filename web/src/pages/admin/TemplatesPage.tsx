@@ -5,7 +5,6 @@ import type { SubTemplate, TemplateClientType } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { ActionMenu } from '../../components/ActionMenu';
 import { formatDateTime } from '../../utils/format';
 
 const PLACEHOLDERS_BY_TYPE: Record<TemplateClientType, { token: string; desc: string }[]> = {
@@ -226,7 +225,7 @@ export function TemplatesPage() {
                       )}
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {TYPE_LABELS[t.client_type]} · <code>{t.client_type}</code> · ID #{t.id}
+                      {TYPE_LABELS[t.client_type]} · #{t.id}
                     </p>
                   </div>
                 </div>
@@ -237,25 +236,38 @@ export function TemplatesPage() {
               <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                 <span className="text-[11px] text-slate-400">更新于 {formatDateTime(t.updated_at)}</span>
                 <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={() => openEdit(t)} className="btn-secondary px-2.5 py-1 text-xs">
+                  {!t.is_default && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await api.updateTemplate(t.id, {
+                            name: t.name,
+                            client_type: t.client_type,
+                            content: t.content,
+                            is_default: true,
+                          });
+                          toast.success(`已将「${t.name}」设为默认模板`);
+                          await load();
+                        } catch (err) {
+                          toast.error(err instanceof ApiError ? err.message : '设置默认模板失败');
+                        }
+                      }}
+                      className="btn-secondary"
+                    >
+                      <Star className="h-3.5 w-3.5" /> 设为默认
+                    </button>
+                  )}
+                  <button type="button" onClick={() => openEdit(t)} className="btn-secondary">
                     <Edit3 className="h-3.5 w-3.5" /> 编辑
                   </button>
-                  <ActionMenu
-                    size="sm"
-                    label="更多"
-                    ariaLabel={`更多操作 · ${t.name}`}
-                    items={[
-                      {
-                        key: 'delete-template',
-                        label: '删除模板',
-                        description: '永久移除该订阅模板配置',
-                        icon: <Trash2 size={14} aria-hidden />,
-                        tone: 'danger',
-                        sectionLabel: '危险操作',
-                        onClick: () => setDeleteTarget(t),
-                      },
-                    ]}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(t)}
+                    className="btn-secondary text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> 删除
+                  </button>
                 </div>
               </div>
             </div>
@@ -297,7 +309,16 @@ export function TemplatesPage() {
               <select id="templates-clienttype"
                 className="input-field"
                 value={clientType}
-                onChange={(e) => setClientType(e.target.value as TemplateClientType)}
+                onChange={(e) => {
+                  const next = e.target.value as TemplateClientType;
+                  if (editingId === null) {
+                    const prevDefault = clientType === 'mihomo_user' ? 'proxies:\n{{PROXIES}}\n' : '{{MANAGED_CONFIG_HEADER}}\n[Proxy]\n{{PROXIES}}\n';
+                    if (!content.trim() || content === prevDefault) {
+                      setContent(next === 'mihomo_user' ? 'proxies:\n{{PROXIES}}\n' : '{{MANAGED_CONFIG_HEADER}}\n[Proxy]\n{{PROXIES}}\n');
+                    }
+                  }
+                  setClientType(next);
+                }}
               >
                 <option value="surge_admin">surge_admin（管理员 Surge）</option>
                 <option value="mihomo_user">mihomo_user（用户 Clash / Mihomo）</option>
@@ -320,7 +341,7 @@ export function TemplatesPage() {
             <div className="mb-1.5 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor="template-body" className="text-xs font-medium">模板正文</label>
-                <span className="text-[11px] text-slate-400">点击下方变量快速插入到光标位置</span>
+                <span className="text-[11px] text-slate-400">点击插入变量</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {PLACEHOLDERS_BY_TYPE[clientType].map((ph) => (
@@ -329,9 +350,9 @@ export function TemplatesPage() {
                     type="button"
                     onClick={() => insertPlaceholder(ph.token)}
                     title={ph.desc}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-50 px-2 py-1 text-[11px] text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900"
+                    className="flex flex-col items-start rounded-md bg-indigo-50 px-2 py-1 text-left text-[11px] text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900"
                   >
-                    <code className="font-mono font-semibold">{ph.token}</code>
+                    <code className="whitespace-nowrap font-mono font-semibold">{ph.token}</code>
                     <span className="font-sans text-[10px] opacity-80">{ph.desc}</span>
                   </button>
                 ))}
@@ -355,7 +376,7 @@ export function TemplatesPage() {
         busy={deleteBusy}
         danger
         title={`确认删除订阅模板「${deleteTarget?.name ?? ''}」`}
-        description="删除后无法恢复；若已有订阅链接指定了该模板 ID，将回退为系统默认模板。"
+        description="删除后指定此模板的订阅将回退为默认模板。"
         confirmText="确认删除"
       />
     </div>

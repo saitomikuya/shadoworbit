@@ -57,7 +57,7 @@ export function ConfirmDialog({
         >
           <AlertTriangle className="h-5 w-5" />
         </div>
-        <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">{description}</p>
+        <p className="min-w-0 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{description}</p>
       </div>
     </Modal>
   );

@@ -45,6 +45,7 @@ type agentSession struct {
 	superseded           atomic.Bool
 	verifiedUpdates      atomic.Bool
 	connectedFromOffline atomic.Bool
+	prevLastSeenAt       *time.Time
 	// Legacy senders generate a fresh ID for every sample. Retain a small
 	// recent set scoped to the single reader; negotiated agents use SQLite.
 	recent [32][32]byte
@@ -245,6 +246,10 @@ func (h *Hub) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 		if prevNode.Status == protocol.NodeStatusOffline && prevNode.LastSeenAt != nil && (!wasOfflinePending || wasOfflineAlerted) {
 			sess.connectedFromOffline.Store(true)
 		}
+		if prevNode.LastSeenAt != nil {
+			saved := *prevNode.LastSeenAt
+			sess.prevLastSeenAt = &saved
+		}
 
 		statusNow := h.now().UTC()
 		if err := h.store.SetNodeConnectionStatus(sessCtx, node.ID, true, statusNow); err != nil {
@@ -308,22 +313,7 @@ func (h *Hub) authenticateAgentRequest(ctx context.Context, r *http.Request) (*s
 	hash := auth.HashToken(rawToken)
 	node, err := h.store.GetNodeByTokenHash(ctx, hash)
 	if errors.Is(err, store.ErrNotFound) {
-		nodes, listErr := h.store.ListNodes(ctx)
-		if listErr != nil {
-			return nil, http.StatusInternalServerError, errors.New("internal error")
-		}
-		var matched *store.Node
-		for i := range nodes {
-			if auth.VerifyTokenHash(rawToken, nodes[i].TokenHash) {
-				cp := nodes[i]
-				matched = &cp
-			}
-		}
-		if matched == nil {
-			return nil, http.StatusUnauthorized, errors.New("unauthorized")
-		}
-		node = matched
-		err = nil
+		return nil, http.StatusUnauthorized, errors.New("unauthorized")
 	}
 	if err != nil {
 		return nil, http.StatusInternalServerError, errors.New("internal error")
@@ -570,8 +560,12 @@ func (h *Hub) handleAgentHello(s *agentSession, env protocol.Envelope) {
 
 	if recoveredFromOffline {
 		var detail string
-		if prevNode.LastSeenAt != nil && now.After(*prevNode.LastSeenAt) {
-			detail = fmt.Sprintf("上次在线：%s（离线约 %s）", webhook.FormatLocalTime(*prevNode.LastSeenAt), webhook.FormatDuration(now.Sub(*prevNode.LastSeenAt)))
+		lastSeen := s.prevLastSeenAt
+		if lastSeen == nil {
+			lastSeen = prevNode.LastSeenAt
+		}
+		if lastSeen != nil && now.After(*lastSeen) {
+			detail = fmt.Sprintf("上次在线：%s（离线约 %s）", webhook.FormatLocalTime(*lastSeen), webhook.FormatDuration(now.Sub(*lastSeen)))
 		}
 		h.notify(s.ctx, webhook.AlertEvent{
 			Type:       webhook.EventNodeOnline,
@@ -786,11 +780,13 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 				h.logger.Warn("hub: update reported revision failed", "node_id", s.nodeID, "err", err)
 			}
 			h.mu.Lock()
-			tel := h.telemetry[s.nodeID]
-			tel.NodeID = s.nodeID
-			tel.ReportedConfigRevision = ev.ConfigRevision
-			tel.FailedConfigRevision = 0
-			h.telemetry[s.nodeID] = tel
+			if !h.closed && h.sessions[s.nodeID] == s {
+				tel := h.telemetry[s.nodeID]
+				tel.NodeID = s.nodeID
+				tel.ReportedConfigRevision = ev.ConfigRevision
+				tel.FailedConfigRevision = 0
+				h.telemetry[s.nodeID] = tel
+			}
 			h.mu.Unlock()
 		}
 
@@ -878,27 +874,31 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 
 	case protocol.EventKernelUpdateProgress:
 		h.mu.Lock()
-		h.kernelUpdates[s.nodeID] = KernelUpdateStatus{
-			NodeID:    s.nodeID,
-			Kernel:    ev.Kernel,
-			Version:   ev.Version,
-			Status:    ev.Status,
-			Message:   ev.Message,
-			Detail:    ev.Detail,
-			UpdatedAt: now,
+		if !h.closed && h.sessions[s.nodeID] == s {
+			h.kernelUpdates[s.nodeID] = KernelUpdateStatus{
+				NodeID:    s.nodeID,
+				Kernel:    ev.Kernel,
+				Version:   ev.Version,
+				Status:    ev.Status,
+				Message:   ev.Message,
+				Detail:    ev.Detail,
+				UpdatedAt: now,
+			}
 		}
 		h.mu.Unlock()
 
 	case protocol.EventKernelUpdateResult:
 		h.mu.Lock()
-		h.kernelUpdates[s.nodeID] = KernelUpdateStatus{
-			NodeID:    s.nodeID,
-			Kernel:    ev.Kernel,
-			Version:   ev.Version,
-			Status:    ev.Status,
-			Message:   ev.Message,
-			Detail:    ev.Detail,
-			UpdatedAt: now,
+		if !h.closed && h.sessions[s.nodeID] == s {
+			h.kernelUpdates[s.nodeID] = KernelUpdateStatus{
+				NodeID:    s.nodeID,
+				Kernel:    ev.Kernel,
+				Version:   ev.Version,
+				Status:    ev.Status,
+				Message:   ev.Message,
+				Detail:    ev.Detail,
+				UpdatedAt: now,
+			}
 		}
 		h.mu.Unlock()
 
@@ -926,10 +926,12 @@ func (h *Hub) handleAgentEvent(s *agentSession, env protocol.Envelope) {
 					h.logger.Warn("hub: update node versions after kernel update failed", "node_id", s.nodeID, "err", err)
 				}
 				h.mu.Lock()
-				tel := h.telemetry[s.nodeID]
-				tel.NodeID = s.nodeID
-				tel.Versions = versions
-				h.telemetry[s.nodeID] = tel
+				if !h.closed && h.sessions[s.nodeID] == s {
+					tel := h.telemetry[s.nodeID]
+					tel.NodeID = s.nodeID
+					tel.Versions = versions
+					h.telemetry[s.nodeID] = tel
+				}
 				h.mu.Unlock()
 			}
 			kernel := strings.TrimSpace(ev.Kernel)

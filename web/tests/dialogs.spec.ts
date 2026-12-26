@@ -99,7 +99,7 @@ test('深色后台可读，DNS 规则可聚焦，窄屏用户操作保持一行'
   await accessible(page);
   await page.goto('/admin/users');
   const buttons = page.locator('.user-actions').first().getByRole('button');
-  await expect(buttons).toHaveCount(5);
+  await expect(buttons).toHaveCount(3);
   const bounds = await buttons.evaluateAll(items => items.map(button => {
     const {x,y,width,height,right} = button.getBoundingClientRect();
     return {x,y,width,height,right};

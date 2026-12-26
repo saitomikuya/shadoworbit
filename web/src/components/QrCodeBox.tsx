@@ -43,7 +43,14 @@ export function QrCodeBox({
     };
   }, [value, size]);
 
-  if (!value || failed) return null;
+  if (!value) return null;
+  if (failed) {
+    return (
+      <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 dark:border-slate-700">
+        二维码生成失败，请直接复制链接
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2.5 text-center shadow-sm dark:border-slate-700 dark:bg-white">
@@ -62,7 +69,7 @@ export function QrCodeBox({
           style={{ width: size, height: size }}
         />
       )}
-      <span className="text-[11px] font-medium text-slate-500">{label}</span>
+      <span className="text-[11px] font-medium !text-slate-600">{label}</span>
     </div>
   );
 }

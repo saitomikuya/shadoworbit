@@ -53,14 +53,25 @@ export function AdminLayout() {
     location.pathname === item.to || location.pathname.startsWith(item.to + '/')
   );
 
-  // Preload core daily-operations chunks in idle time so tab switching has zero JS wait.
+  // Preload core daily-operations chunks in idle time (respecting Save-Data).
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+    const preload = () => {
       void import('./OverviewPage');
       void import('./NodesPage');
       void import('./UsersPage');
       void import('./TrafficPage');
-    }, 80);
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(preload, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preload, 300);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -104,6 +115,10 @@ export function AdminLayout() {
     e.preventDefault();
     if (!oldPw || !newPw) {
       toast.error('请填写当前密码和新密码');
+      return;
+    }
+    if (newPw === oldPw) {
+      toast.error('新密码不能与当前密码相同');
       return;
     }
     if (newPw !== confirmPw) {
@@ -345,7 +360,7 @@ export function AdminLayout() {
               className="input-field"
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
-              placeholder="请输入新密码（建议不少于 8 位）"
+              placeholder="新密码（建议 ≥ 8 位）"
               required
             />
           </div>

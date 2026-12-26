@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 type Theme = 'light' | 'dark';
 
@@ -11,10 +11,18 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 const THEME_KEY = 'snell_theme';
 
-function getInitialTheme(): Theme {
+function readSavedTheme(): Theme | null {
   try {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function getSystemTheme(): Theme {
+  try {
     if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
       return 'dark';
     }
@@ -25,7 +33,7 @@ function getInitialTheme(): Theme {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(getInitialTheme);
+  const [theme, setThemeState] = useState<Theme>(() => readSavedTheme() ?? getSystemTheme());
 
   useEffect(() => {
     const root = document.documentElement;
@@ -34,21 +42,49 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } else {
       root.classList.remove('dark');
     }
+  }, [theme]);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const onScheme = (e: MediaQueryListEvent) => {
+      if (!readSavedTheme()) setThemeState(e.matches ? 'dark' : 'light');
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== THEME_KEY) return;
+      setThemeState(e.newValue === 'dark' || e.newValue === 'light' ? e.newValue : getSystemTheme());
+    };
+    mq?.addEventListener('change', onScheme);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      mq?.removeEventListener('change', onScheme);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next);
     try {
-      localStorage.setItem(THEME_KEY, theme);
+      localStorage.setItem(THEME_KEY, next);
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, []);
 
-  const toggleTheme = () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  const setTheme = (next: Theme) => setThemeState(next);
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const next: Theme = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
-  return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  );
+  const value = useMemo(() => ({ theme, toggleTheme, setTheme }), [theme, toggleTheme, setTheme]);
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme(): ThemeContextValue {

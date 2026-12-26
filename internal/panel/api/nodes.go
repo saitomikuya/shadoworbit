@@ -916,9 +916,6 @@ func (s *server) handleResetNodeTraffic(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if wasPaused {
-		if _, err := s.store.IncrementNodeConfigRevision(r.Context(), id); err != nil {
-			s.logger.Warn("increment config_revision after traffic reset failed", "node_id", id, "err", err)
-		}
 		if err := s.hub.SyncNode(r.Context(), id); err != nil && !errors.Is(err, hub.ErrNodeOffline) && !errors.Is(err, hub.ErrHubClosed) {
 			s.logger.Warn("sync node after traffic reset failed", "node_id", id, "err", err)
 		}
@@ -1185,6 +1182,12 @@ func (s *server) handleNodeInstallCmd(w http.ResponseWriter, r *http.Request, _ 
 	panelURL := deriveWSBaseURL(r)
 	if panelURL == "" {
 		panelURL = "ws://127.0.0.1:8080"
+	} else if strings.ContainsAny(panelURL, " \t\r\n$`\"'\\;|&<>") {
+		writeError(w, http.StatusBadRequest, "invalid Host header for panel_url")
+		return
+	}
+	shellQuote := func(v string) string {
+		return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'"
 	}
 
 	agentImage, _ := s.store.GetSettingOrDefault(r.Context(), "agent_docker_image", store.DefaultAgentImage)
@@ -1193,8 +1196,8 @@ func (s *server) handleNodeInstallCmd(w http.ResponseWriter, r *http.Request, _ 
 		agentImage = store.DefaultAgentImage
 	}
 	dockerRun := fmt.Sprintf(
-		"docker run -d --name node-agent --restart always --network host --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 -v %s:/var/lib/node-agent -e PANEL_URL=%q -e NODE_TOKEN=%q -e TZ=Asia/Shanghai %s",
-		installDir, panelURL, rawToken, agentImage,
+		"docker run -d --name node-agent --restart always --network host --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 -v %s:/var/lib/node-agent -e PANEL_URL=%s -e NODE_TOKEN=%s -e TZ=Asia/Shanghai %s",
+		shellQuote(installDir), shellQuote(panelURL), shellQuote(rawToken), shellQuote(agentImage),
 	)
 	dockerCompose := fmt.Sprintf(`services:
   node-agent:

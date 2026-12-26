@@ -147,25 +147,57 @@ func (c *Collector) resolveInterface(entries []procNetDevEntry, byName map[strin
 }
 
 func pickOSInterface(ifaces []net.Interface, byName map[string]procNetDevEntry) (string, bool) {
+	var privateGlobal string
 	var fallback string
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
 		}
+		if isVirtualNoiseIface(ifc.Name) {
+			continue
+		}
 		if _, ok := byName[ifc.Name]; !ok {
 			continue
 		}
-		if hasGlobalUnicastIP(ifc) && ifc.Flags&net.FlagPointToPoint == 0 {
-			return ifc.Name, true
+		if ifc.Flags&net.FlagPointToPoint == 0 {
+			if hasPublicGlobalUnicastIP(ifc) {
+				return ifc.Name, true
+			}
+			if privateGlobal == "" && hasGlobalUnicastIP(ifc) {
+				privateGlobal = ifc.Name
+			}
 		}
 		if fallback == "" {
 			fallback = ifc.Name
 		}
 	}
+	if privateGlobal != "" {
+		return privateGlobal, true
+	}
 	if fallback != "" {
 		return fallback, true
 	}
 	return "", false
+}
+
+func hasPublicGlobalUnicastIP(ifc net.Interface) bool {
+	addrs, err := ifc.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip != nil && ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() && !ip.IsPrivate() {
+			return true
+		}
+	}
+	return false
 }
 
 func hasGlobalUnicastIP(ifc net.Interface) bool {

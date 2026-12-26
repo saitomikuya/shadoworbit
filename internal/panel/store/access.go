@@ -139,7 +139,7 @@ SELECT id, ?, ? FROM users`,
 
 // GetUserNodeIDs returns the authorized node IDs for userID ordered by node_id ASC.
 func (s *Store) GetUserNodeIDs(ctx context.Context, userID int64) ([]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT node_id FROM user_node_access WHERE user_id = ? ORDER BY node_id ASC`, userID)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT node_id FROM user_node_access WHERE user_id = ? ORDER BY node_id ASC`, userID)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
@@ -161,7 +161,7 @@ func (s *Store) GetUserNodeIDs(ctx context.Context, userID int64) ([]int64, erro
 
 // ListAllUserNodeAccess returns a map from user_id to sorted authorized node IDs.
 func (s *Store) ListAllUserNodeAccess(ctx context.Context) (map[int64][]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, node_id FROM user_node_access ORDER BY user_id ASC, node_id ASC`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT user_id, node_id FROM user_node_access ORDER BY user_id ASC, node_id ASC`)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
@@ -186,7 +186,7 @@ func (s *Store) ListAuthorizedUsersForNode(ctx context.Context, nodeID int64, no
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT u.id, u.username, u.enabled, u.sub_token, u.ss_upsk_16, u.ss_upsk_32, u.stls_password,
        u.traffic_quota_bytes, u.billing_reset_day, u.used_up_bytes, u.used_down_bytes,
        u.last_reset_at, u.expire_at, u.created_at, u.updated_at
@@ -218,7 +218,7 @@ ORDER BY u.id ASC`, nodeID)
 // ListAuthorizedNodesForUser returns enabled, non-paused nodes authorized for userID,
 // ordered by sort_order ASC, id ASC.
 func (s *Store) ListAuthorizedNodesForUser(ctx context.Context, userID int64) ([]Node, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT n.id, n.name, n.region_tag, n.token_hash, n.public_ip, n.public_ipv6,
        n.custom_entry_host, n.custom_entry_port,
        n.ddns_enabled, n.ddns_zone_id, n.ddns_zone_name, n.ddns_domain, n.ddns_record_type, n.ddns_ttl,

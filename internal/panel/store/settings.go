@@ -15,7 +15,7 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 		return "", fmt.Errorf("%w: setting key cannot be empty", ErrInvalidArgument)
 	}
 	var val string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = ?`, key).Scan(&val)
+	err := s.readDB().QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = ?`, key).Scan(&val)
 	if err != nil {
 		return "", mapSQLiteErr(err)
 	}
@@ -99,7 +99,7 @@ func (s *Store) SetSettingIfAbsent(ctx context.Context, key, value string) (actu
 
 // GetAllSettings returns all key/value pairs in system_settings.
 func (s *Store) GetAllSettings(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key ASC`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key ASC`)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}

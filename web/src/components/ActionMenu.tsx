@@ -29,19 +29,20 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   label = '更多',
   ariaLabel,
   align = 'right',
-  size: _size = 'md',
   iconOnly = false,
   className = '',
 }) => {
   const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number; minWidth: number }>({
+  const [coords, setCoords] = useState<{ top: number; left: number; minWidth: number; maxHeight: number }>({
     top: 0,
     left: 0,
     minWidth: 216,
+    maxHeight: 380,
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number>();
   const uid = useId();
   const triggerId = `action-menu-btn-${uid}`;
   const menuId = `action-menu-list-${uid}`;
@@ -50,9 +51,13 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     const btn = triggerRef.current;
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) {
+      setOpen(false);
+      return;
+    }
     const menuEl = menuRef.current;
     const menuWidth = menuEl?.offsetWidth || 224;
-    const menuHeight = menuEl?.offsetHeight || Math.min(340, items.length * 44 + 24);
+    const naturalHeight = menuEl?.scrollHeight || Math.min(340, items.length * 46 + 24);
     const margin = 8;
 
     let left = align === 'right' ? rect.right - menuWidth : rect.left;
@@ -63,16 +68,21 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       left = margin;
     }
 
-    const spaceBelow = window.innerHeight - rect.bottom;
-    let top = rect.bottom + 6;
-    if (spaceBelow < menuHeight + margin && rect.top > menuHeight + margin) {
-      top = rect.top - menuHeight - 6;
-    }
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - margin - 6);
+    const spaceAbove = Math.max(0, rect.top - margin - 6);
+    const openAbove = spaceBelow < naturalHeight && spaceAbove > spaceBelow;
+    const avail = Math.min(Math.round(window.innerHeight * 0.72), 400, openAbove ? spaceAbove : spaceBelow);
+    const maxHeight = Math.max(120, avail);
+    const effectiveHeight = Math.min(naturalHeight, maxHeight);
+    const top = openAbove
+      ? Math.max(margin, rect.top - effectiveHeight - 6)
+      : Math.min(window.innerHeight - margin - effectiveHeight, rect.bottom + 6);
 
     setCoords({
       top: Math.max(margin, top),
       left,
       minWidth: Math.min(224, window.innerWidth - margin * 2),
+      maxHeight,
     });
   }, [align, items.length]);
 
@@ -102,13 +112,23 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
         triggerRef.current?.focus();
       }
     };
-    const handleViewportChange = () => updatePosition();
+    const handleViewportChange = () => {
+      if (rafRef.current !== undefined) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = undefined;
+        updatePosition();
+      });
+    };
     document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('scroll', handleViewportChange, true);
     return () => {
+      if (rafRef.current !== undefined) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = undefined;
+      }
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('touchstart', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
@@ -145,16 +165,14 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     } else if (e.key === 'End') {
       e.preventDefault();
       focusMenuItem(buttons.length - 1);
+    } else if (e.key === 'Tab') {
+      setOpen(false);
     }
   };
 
   const sizeClasses = iconOnly ? 'w-8 px-0' : 'px-2.5 gap-1';
 
-  const computedAriaLabel = iconOnly
-    ? ariaLabel || label
-    : ariaLabel && ariaLabel.includes(label)
-      ? ariaLabel
-      : undefined;
+  const computedAriaLabel = ariaLabel || (iconOnly ? label : undefined);
 
   return (
     <div
@@ -173,9 +191,9 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
         title={ariaLabel || label}
         onClick={() => setOpen((prev) => !prev)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' && !open) {
+          if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setOpen(true);
+            if (!open) setOpen(true);
             requestAnimationFrame(() => focusMenuItem(0));
           }
         }}
@@ -213,8 +231,9 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
               left: `${coords.left}px`,
               minWidth: `${coords.minWidth}px`,
               maxWidth: 'calc(100vw - 16px)',
+              maxHeight: `${coords.maxHeight}px`,
             }}
-            className="z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/15 dark:border-slate-700/90 dark:bg-slate-900 dark:shadow-black/50"
+            className="z-50 w-56 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/15 dark:border-slate-700/90 dark:bg-slate-900 dark:shadow-black/50"
           >
             {items.map((item, index) => {
               const isDanger = item.tone === 'danger';
@@ -243,7 +262,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
                       setOpen(false);
                       item.onClick();
                     }}
-                    className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 focus:outline-none ${
+                    className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 max-sm:min-h-[44px] max-sm:items-center text-left text-xs transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                       isDanger
                         ? 'text-rose-700 hover:bg-rose-50 focus:bg-rose-50 dark:text-rose-200 dark:hover:bg-rose-950/50 dark:focus:bg-rose-950/50'
                         : 'text-slate-700 hover:bg-slate-100/90 focus:bg-slate-100/90 dark:text-slate-200 dark:hover:bg-slate-800 dark:focus:bg-slate-800'

@@ -1,7 +1,7 @@
 import { memo, useId, useState } from 'react';
 import { Clock, AlertCircle, CheckCircle2, ChevronDown, CirclePause, PlugZap, Wrench } from 'lucide-react';
 import type { PublicNodeView } from '../../types/api';
-import { formatBytes, formatDateTimeMinute, formatSpeed, formatUptime } from '../../utils/format';
+import { formatBytes, formatDateTimeMinute, formatSpeed } from '../../utils/format';
 import { channelHealth, healthLabels, type Health } from '../../utils/health';
 
 const icons = {pending: Clock, online: CheckCircle2, degraded: AlertCircle, offline: PlugZap, maintenance: Wrench, paused: CirclePause, disabled: CirclePause};
@@ -59,7 +59,6 @@ function nodeDetails({node: n, privateMode, health}: Props) {
     ['Snell + ShadowTLS', channelHealth(n.core_a_enabled, n.core_a_healthy, online)],
     ['SS2022 (sing-box)', channelHealth(n.core_b_enabled, n.core_b_healthy, online)],
     ['内存详情', online && n.mem_total_bytes > 0 && !privateMode ? formatBytes(n.mem_used_bytes) + ' / ' + formatBytes(n.mem_total_bytes) : (online && n.mem_total_bytes > 0 ? Math.round((n.mem_used_bytes / n.mem_total_bytes) * 100) + '%' : '—')],
-    ['运行时长', online && n.uptime_seconds > 0 ? formatUptime(n.uptime_seconds) : '—'],
     ['周期重置', n.billing_reset_day ? '每月 ' + n.billing_reset_day + ' 日' : '不自动重置'],
   ];
   if (!privateMode) metrics.push(['累计下行', formatBytes(n.total_rx_bytes)], ['累计上行', formatBytes(n.total_tx_bytes)]);

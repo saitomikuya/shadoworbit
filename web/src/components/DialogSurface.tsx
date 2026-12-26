@@ -45,8 +45,8 @@ export function DialogSurface({children, onDismiss, label, labelledBy, described
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const active = document.activeElement;
-    const restore = trigger?.isConnected ? trigger : active instanceof HTMLElement ? active : null;
-    trigger = null;
+    const savedTrigger = trigger?.isConnected ? trigger : active instanceof HTMLElement ? active : null;
+    const restore = savedTrigger;
     if (!stack.length) {
       previousOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
@@ -70,9 +70,13 @@ export function DialogSurface({children, onDismiss, label, labelledBy, described
     return () => {
       window.visualViewport?.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('scroll', resize);
-      stack.splice(stack.indexOf(dialog), 1);
+      const idx = stack.indexOf(dialog);
+      if (idx !== -1) stack.splice(idx, 1);
       dialog.close();
-      if (!stack.length) document.body.style.overflow = previousOverflow;
+      if (!stack.length) {
+        trigger = null;
+        document.body.style.overflow = previousOverflow;
+      }
       document.dispatchEvent(new Event('dialogstackchange'));
       // Nested discard can unmount both dialogs in one React commit. Wait until
       // the surviving top layer is known before restoring a connected control.

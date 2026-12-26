@@ -107,6 +107,12 @@ func (s *server) listUserSummaries(ctx context.Context, nodes []store.Node, now 
 	for _, node := range nodes {
 		byID[node.ID] = node
 	}
+	var nextResetCache [32]string
+	for day := 1; day <= 31; day++ {
+		if next := scheduler.NextBoundary(now, day); !next.IsZero() {
+			nextResetCache[day] = next.Format(time.DateOnly)
+		}
+	}
 	out := make([]userSummary, 0, len(users))
 	for _, u := range users {
 		ids := access[u.ID]
@@ -118,8 +124,8 @@ func (s *server) listUserSummaries(ctx context.Context, nodes []store.Node, now 
 		if summary.Reasons == nil {
 			summary.Reasons = []string{}
 		}
-		if next := scheduler.NextBoundary(now, u.BillingResetDay); !next.IsZero() {
-			summary.NextReset = next.Format(time.DateOnly)
+		if u.BillingResetDay >= 1 && u.BillingResetDay <= 31 {
+			summary.NextReset = nextResetCache[u.BillingResetDay]
 		}
 		u.SubToken, u.SSUPSK16, u.SSUPSK32, u.STLSPassword = "", "", "", ""
 		summary.userDTO = toUserDTO(u, ids)

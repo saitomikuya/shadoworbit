@@ -47,6 +47,9 @@ import type {
   WebhookChannelRequest,
 } from '../types/api';
 
+import { buildPublicWsUrl, getPublicStatus } from './public';
+export { buildPublicWsUrl };
+
 // Discard sessions stored by pre-cookie builds, even on the public page.
 try { localStorage.removeItem('snell_admin_jwt'); } catch { /* Storage disabled. */ }
 
@@ -89,23 +92,48 @@ interface RequestOptions {
 
 // Only redacted list responses may be reused between admin routes. Never
 // cache credentials, installation commands, subscription content or errors.
-const summaries = new Map<string, {value: unknown; until: number}>();
+const summaries = new Map<string, {value: unknown[]; until: number}>();
+const inFlightSummaries = new Map<string, Promise<unknown[]>>();
 let generation = 0;
 export function invalidateSummaries() {
   generation++;
   summaries.clear();
+  inFlightSummaries.clear();
 }
 async function summaryList<T>(path: string, signal?: AbortSignal): Promise<T[]> {
   signal?.throwIfAborted();
   const hit = summaries.get(path);
-  if (hit && performance.now() < hit.until) return hit.value as T[];
+  if (hit && performance.now() < hit.until) return (hit.value as T[]).slice();
   const epoch = generation;
-  const value = await request<T[]>(path, {signal});
-  if (generation === epoch && !signal?.aborted) {
-    summaries.set(path, {value, until: performance.now() + 2000});
+  let task = inFlightSummaries.get(path);
+  if (!task) {
+    task = request<T[]>(path).then((value) => {
+      if (generation === epoch) {
+        summaries.set(path, {value, until: performance.now() + 2000});
+      }
+      return value;
+    }).finally(() => {
+      if (inFlightSummaries.get(path) === task) {
+        inFlightSummaries.delete(path);
+      }
+    });
+    inFlightSummaries.set(path, task);
   }
-  return value;
+  const value = await (signal
+    ? new Promise<unknown[]>((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+        if (signal.aborted) { onAbort(); return; }
+        signal.addEventListener('abort', onAbort, { once: true });
+        task!.then(
+          (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+          (e) => { signal.removeEventListener('abort', onAbort); reject(e); }
+        );
+      })
+    : task);
+  return (value as T[]).slice();
 }
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, auth = true, allowKernelBatch400 = false, signal } = opts;
@@ -116,12 +144,29 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   }
   if (auth || path.startsWith('/api/v1/auth/')) headers['X-ShadowOrbit-Request'] = '1';
 
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  });
+  const timeoutCtrl = new AbortController();
+  const timeoutId = window.setTimeout(() => timeoutCtrl.abort('timeout'), DEFAULT_REQUEST_TIMEOUT_MS);
+  const onOuterAbort = () => timeoutCtrl.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    }
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: timeoutCtrl.signal,
+    });
+  } finally {
+    window.clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onOuterAbort);
+  }
 
   const data = await parseResponseBody(res);
 
@@ -154,50 +199,9 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   return data as T;
 }
 
-export function buildPublicWsUrl(): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/api/v1/public/ws`;
-}
-
-export function buildAdminSubUrl(
-  adminSubToken: string,
-  mode: SubMode = 'full',
-  tplId?: number | null
-): string {
-  const params = new URLSearchParams();
-  params.set('mode', mode);
-  if (tplId && tplId > 0) {
-    params.set('tpl', String(tplId));
-  }
-  return `${window.location.origin}/s/admin/${encodeURIComponent(adminSubToken)}/ShadowOrbit.conf?${params.toString()}`;
-}
-
-export function buildUserSubUrl(
-  subToken: string,
-  target: SubTarget = 'mihomo',
-  mode: SubMode = 'full',
-  tplId?: number | null
-): string {
-  const params = new URLSearchParams();
-  params.set('target', target);
-  if (target !== 'shadowrocket') {
-    params.set('mode', mode);
-    if (tplId && tplId > 0) {
-      params.set('tpl', String(tplId));
-    }
-  }
-  const filename =
-    target === 'surge'
-      ? 'ShadowOrbit.conf'
-      : target === 'mihomo'
-        ? 'ShadowOrbit.yaml'
-        : 'ShadowOrbit.txt';
-  return `${window.location.origin}/s/u/${encodeURIComponent(subToken)}/${filename}?${params.toString()}`;
-}
-
 export const api = {
   // Public
-  getPublicStatus: (signal?: AbortSignal) => request<PublicStatusSnapshot>('/api/v1/public/status', { auth: false, signal }),
+  getPublicStatus,
 
   // Auth
   login: (payload: LoginRequest) =>

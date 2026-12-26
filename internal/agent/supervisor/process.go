@@ -629,14 +629,12 @@ func (s *Supervisor) detectSingBoxCapabilities(ctx context.Context) (useTypedDNS
 	s.versionCacheMu.Unlock()
 
 	fullOut, err := s.probeSingBoxVersionOutput(ctx, resolved)
-	useTyped := false
-	hasV2Ray := true
-	ver := ""
-	if err == nil {
-		ver = firstNonEmptyLine(fullOut)
-		useTyped = parseSingBoxVersionGTE112(ver)
-		hasV2Ray = parseSingBoxHasV2RayAPI(fullOut)
+	if err != nil {
+		return false, true
 	}
+	ver := firstNonEmptyLine(fullOut)
+	useTyped := parseSingBoxVersionGTE112(ver)
+	hasV2Ray := parseSingBoxHasV2RayAPI(fullOut)
 
 	s.versionCacheMu.Lock()
 	s.versionCache = &versionCacheEntry{

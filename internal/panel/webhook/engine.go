@@ -152,7 +152,12 @@ func NewEngine(st *store.Store, httpClient *http.Client, opts ...Option) *Engine
 	if httpClient != nil {
 		e.httpClient = httpClient
 	} else {
-		client := &http.Client{Timeout: e.deliveryTimeout}
+		client := &http.Client{
+			Timeout: e.deliveryTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 		if e.blockPrivateIPs {
 			dialer := &net.Dialer{
 				Timeout:   5 * time.Second,

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -330,7 +331,7 @@ func (g *gzipResponseWriter) decide(status int) {
 		return
 	}
 	g.decided = true
-	if status == http.StatusNoContent || status == http.StatusNotModified || (status >= 100 && status < 200) {
+	if status == http.StatusNoContent || status == http.StatusNotModified || status == http.StatusPartialContent || (status >= 100 && status < 200) {
 		return
 	}
 	if g.Header().Get("Content-Encoding") != "" {
@@ -383,6 +384,9 @@ func (s *server) gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead ||
 			r.Header.Get("Upgrade") != "" ||
+			r.Header.Get("Range") != "" ||
+			r.URL.Path == "/healthz" ||
+			r.URL.Path == "/readyz" ||
 			r.URL.Path == "/api/v1/public/ws" ||
 			r.URL.Path == "/api/v1/agent/ws" ||
 			!strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
@@ -591,10 +595,10 @@ func decodeOptionalJSON(r *http.Request, dst any) error {
 	if err != nil {
 		return err
 	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}

@@ -18,7 +18,7 @@ export function DNSStatus({item: {dns_progress: progress, previous_dns: previous
       </div>}
       {!!previous?.length && <details>
         <summary className="cursor-pointer py-2 text-indigo-700 dark:text-indigo-300">旧解析记录（{previous.length}）</summary>
-        <p>以下是变更前的绑定，仅供核对。请确认当前使用情况后在云端处理。</p>
+        <p>变更前记录，确认无用后可在云端清理。</p>
         <ul className="space-y-2 pt-2">
           {previous.map((v,i) => <li key={i}>
             <div className="break-all font-mono">{v.domain} · {v.kind === 'dual' ? 'A + AAAA' : v.kind.toUpperCase()} {v.addresses}</div>

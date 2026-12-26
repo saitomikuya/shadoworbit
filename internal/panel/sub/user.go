@@ -374,16 +374,31 @@ func renderMihomoFull(tplContent string, proxies []mihomoProxy, proxyNames []str
 
 		if strings.Contains(line, "{{PROXIES}}") {
 			if len(proxies) == 0 {
-				indent := leadingWhitespace(line)
-				if indent == "" {
-					indent = "  "
+				if trimmed == "{{PROXIES}}" {
+					indent := leadingWhitespace(line)
+					if indent == "" {
+						indent = "  "
+					}
+					outLines = append(outLines, indent+"[]")
+				} else {
+					outLines = append(outLines, strings.ReplaceAll(line, "{{PROXIES}}", "[]"))
 				}
-				outLines = append(outLines, indent+"[]")
 			} else if trimmed == "{{PROXIES}}" {
 				indent := leadingWhitespace(line)
 				if indent == "" {
 					indent = "  "
 				}
+				for _, pl := range strings.Split(proxiesBlock, "\n") {
+					if pl == "" {
+						outLines = append(outLines, "")
+					} else {
+						outLines = append(outLines, indent+pl)
+					}
+				}
+			} else if idx := strings.Index(line, "{{PROXIES}}"); idx >= 0 && strings.HasSuffix(strings.TrimSpace(line[:idx]), ":") {
+				prefix := strings.TrimRight(line[:idx], " \t")
+				outLines = append(outLines, prefix)
+				indent := leadingWhitespace(line) + "  "
 				for _, pl := range strings.Split(proxiesBlock, "\n") {
 					if pl == "" {
 						outLines = append(outLines, "")

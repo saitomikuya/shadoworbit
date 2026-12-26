@@ -12,7 +12,7 @@ const UNIT_FACTORS: Record<Unit, number> = {
 
 function bestUnit(bytes: number): Unit {
   if (bytes === 0) return 'GiB';
-  if (bytes % UNIT_FACTORS.TiB === 0) return 'TiB';
+  if (bytes % UNIT_FACTORS.TiB === 0 || bytes >= UNIT_FACTORS.TiB) return 'TiB';
   if (bytes % UNIT_FACTORS.GiB === 0 || bytes >= UNIT_FACTORS.GiB) return 'GiB';
   if (bytes % UNIT_FACTORS.MiB === 0 || bytes >= UNIT_FACTORS.MiB) return 'MiB';
   return 'B';
@@ -62,7 +62,7 @@ export function ByteSizeInput({
       onChange(0);
       return;
     }
-    const nextBytes = Math.round(num * UNIT_FACTORS[unit]);
+    const nextBytes = Math.min(Number.MAX_SAFE_INTEGER, Math.round(num * UNIT_FACTORS[unit]));
     lastEmittedRef.current = nextBytes;
     onChange(nextBytes);
   };
@@ -81,13 +81,14 @@ export function ByteSizeInput({
       onChange(0);
       return;
     }
-    const nextBytes = Math.round(num * UNIT_FACTORS[nextUnit]);
+    const nextBytes = Math.min(Number.MAX_SAFE_INTEGER, Math.round(num * UNIT_FACTORS[nextUnit]));
     lastEmittedRef.current = nextBytes;
     onChange(nextBytes);
   };
 
   const handleBlur = () => {
-    if (draft.trim() === '') {
+    const num = Number(draft);
+    if (draft.trim() === '' || !Number.isFinite(num) || num < 0) {
       setDraft('0');
     }
   };

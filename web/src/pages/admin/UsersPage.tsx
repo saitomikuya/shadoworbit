@@ -387,6 +387,10 @@ export function UsersPage() {
   const [breakdownUser, setBreakdownUser] = useState<UserDTO | null>(null);
   const [breakdownData, setBreakdownData] = useState<UserTrafficBreakdownResponse | null>(null);
   const [breakdownLoading, setBreakdownLoading] = useState(false);
+  const breakdownCtrlRef = useRef<AbortController>();
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<'all' | 'usable' | 'disabled' | 'expired' | 'quota'>('all');
+  const [confirmAdminTokenReset, setConfirmAdminTokenReset] = useState(false);
 
   // Confirm Dialog
   const [confirmState, setConfirmState] = useState<
@@ -396,6 +400,16 @@ export function UsersPage() {
     | null
   >(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (q && !u.username.toLowerCase().includes(q) && !('#' + u.id).includes(q)) return false;
+      if (userFilter === 'usable') return Boolean(u.usable);
+      if (userFilter !== 'all') return Boolean(u.reasons?.includes(userFilter));
+      return true;
+    });
+  }, [users, userSearch, userFilter]);
 
   const activeLoad = useRef<AbortController>();
   const load = useCallback(async () => {
@@ -514,19 +528,27 @@ export function UsersPage() {
   };
 
   const openTrafficBreakdown = async (u: UserDTO) => {
+    breakdownCtrlRef.current?.abort();
+    const controller = new AbortController();
+    breakdownCtrlRef.current = controller;
     setBreakdownUser(u);
     setBreakdownData(null);
     setBreakdownLoading(true);
     try {
       const data = await api.getUserTrafficBreakdown(u.id);
+      if (controller.signal.aborted || breakdownCtrlRef.current !== controller) return;
       setBreakdownData(data);
     } catch (err) {
+      if (controller.signal.aborted || breakdownCtrlRef.current !== controller) return;
       toast.error(err instanceof ApiError ? err.message : '加载节点流量明细失败');
       setBreakdownUser(null);
     } finally {
-      setBreakdownLoading(false);
+      if (breakdownCtrlRef.current === controller) {
+        setBreakdownLoading(false);
+      }
     }
   };
+  useEffect(() => () => breakdownCtrlRef.current?.abort(), []);
 
   const openCreate = () => {
     setEditingUser(null);
@@ -686,17 +708,41 @@ export function UsersPage() {
 
   return (
     <div className="space-y-4">
-      <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">用户管理</h1>
+      <div className="admin-sticky-header space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">用户管理</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => void load()} className="btn-secondary max-sm:w-11 max-sm:px-0" disabled={loading}>
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <span className="max-sm:sr-only">刷新</span>
+            </button>
+            <button type="button" onClick={openCreate} className="btn-primary max-sm:px-2.5">
+              <Plus className="h-4 w-4" />
+              添加用户
+            </button>
+          </div>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => void load()} className="btn-secondary max-sm:w-11 max-sm:px-0" disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            <span className="max-sm:sr-only">刷新</span>
-          </button>
-          <button type="button" onClick={openCreate} className="btn-primary max-sm:px-2.5">
-            <Plus className="h-4 w-4" />
-            添加用户
-          </button>
+          <input
+            type="search"
+            aria-label="搜索用户"
+            className="input-field min-w-0 flex-1"
+            placeholder="搜索用户名或 #ID"
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+          />
+          <select
+            aria-label="筛选用户状态"
+            className="input-field w-28 shrink-0 sm:w-32"
+            value={userFilter}
+            onChange={(e) => setUserFilter(e.target.value as typeof userFilter)}
+          >
+            <option value="all">全部状态</option>
+            <option value="usable">可用</option>
+            <option value="disabled">已停用</option>
+            <option value="expired">已过期</option>
+            <option value="quota">配额耗尽</option>
+          </select>
         </div>
       </div>
 
@@ -728,15 +774,14 @@ export function UsersPage() {
               className="inline-flex items-center gap-1.5 font-mono text-indigo-600 underline decoration-dotted underline-offset-4 dark:text-indigo-400"
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              <span>{adminTraffic ? formatBytes(adminUsedBytes) : '暂未获取'} / 不限</span>
+              <span>{adminTraffic ? formatBytes(adminUsedBytes) : loading ? '—' : '暂不可用'} / 不限</span>
             </button>
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
               Snell 节点 {snellNodesCount} / {nodes.length}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-xs dark:border-slate-800">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">永不过期 · 不自动重置</span>
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70 pt-2.5 text-xs dark:border-slate-800">
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -744,7 +789,7 @@ export function UsersPage() {
                   setAdminPreview(null);
                   void showAdminSubscription();
                 }}
-                className="btn-secondary px-2.5 py-1 text-xs"
+                className="btn-secondary"
               >
                 <Link2 className="h-3.5 w-3.5" />
                 订阅
@@ -752,7 +797,7 @@ export function UsersPage() {
               <button
                 type="button"
                 onClick={() => setConfirmState({ type: 'reset_admin_traffic' })}
-                className="btn-secondary px-2.5 py-1 text-xs"
+                className="btn-secondary"
                 title="清零管理员流量统计"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -762,15 +807,19 @@ export function UsersPage() {
           </div>
         </div>
 
-        {users.length === 0 && !loading ? (
+        {filteredUsers.length === 0 && !loading ? (
           <div className="card flex flex-col items-center justify-center py-10 text-center">
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">暂无普通用户</p>
-            <button type="button" onClick={openCreate} className="btn-primary mt-3 text-xs">
-              <Plus className="h-4 w-4" /> 添加第一个用户
-            </button>
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              {users.length === 0 ? '暂无普通用户' : '没有符合筛选条件的用户'}
+            </p>
+            {users.length === 0 && (
+              <button type="button" onClick={openCreate} className="btn-primary mt-3 text-xs">
+                <Plus className="h-4 w-4" /> 添加第一个用户
+              </button>
+            )}
           </div>
         ) : (
-          users.map((u) => {
+          filteredUsers.map((u) => {
             const used = u.used_up_bytes + u.used_down_bytes;
             const pct =
               u.traffic_quota_bytes > 0
@@ -830,7 +879,7 @@ export function UsersPage() {
                   )}
                 </div>
 
-                <div className="user-actions flex flex-wrap justify-end gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                <div className="user-actions flex justify-end gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => {
@@ -840,46 +889,55 @@ export function UsersPage() {
                       setSubTplId('');
                       setSubPreview(null);
                     }}
-                    className="btn-secondary px-2.5 py-1 text-xs"
+                    className="btn-secondary flex-1"
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     订阅
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      void showUser(u.id, setKeysUser);
-                      setResetSubToken(false);
-                    }}
-                    className="btn-secondary px-2.5 py-1 text-xs"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    密钥
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmState({ type: 'reset_user_traffic', user: u })}
-                    className="btn-secondary px-2 py-1 text-xs"
-                    title="清零已用流量"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => openEdit(u)}
-                    className="btn-secondary px-2 py-1 text-xs"
+                    className="btn-secondary flex-1"
                     title="编辑用户"
+                    aria-label="编辑用户"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
+                    编辑
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmState({ type: 'delete_user', user: u })}
-                    className="btn-danger px-2 py-1 text-xs"
-                    title="删除用户"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <ActionMenu
+                    size="sm"
+                    label="更多"
+                    ariaLabel={`更多操作 · ${u.username}`}
+                    items={[
+                      {
+                        key: 'keys',
+                        label: '密钥与订阅令牌',
+                        description: '查看或轮换 SS2022 密钥与订阅地址',
+                        icon: <KeyRound size={14} aria-hidden />,
+                        onClick: () => {
+                          void showUser(u.id, setKeysUser);
+                          setResetSubToken(false);
+                        },
+                      },
+                      {
+                        key: 'reset-traffic',
+                        label: '清零已用流量',
+                        description: '重置该用户当前累计上下行统计',
+                        icon: <RotateCcw size={14} aria-hidden />,
+                        tone: 'danger',
+                        dividerBefore: true,
+                        onClick: () => setConfirmState({ type: 'reset_user_traffic', user: u }),
+                      },
+                      {
+                        key: 'delete-user',
+                        label: '删除用户',
+                        description: '永久移除账号并吊销节点授权',
+                        icon: <Trash2 size={14} aria-hidden />,
+                        tone: 'danger',
+                        onClick: () => setConfirmState({ type: 'delete_user', user: u }),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
             );
@@ -928,7 +986,7 @@ export function UsersPage() {
                   >
                     <div className="inline-flex items-center gap-1.5 underline decoration-dotted underline-offset-4">
                       <BarChart3 className="h-3.5 w-3.5 text-indigo-500 opacity-75 group-hover:opacity-100" />
-                      <span>{adminTraffic ? formatBytes(adminUsedBytes) : '暂未获取'} / 不限</span>
+                      <span>{adminTraffic ? formatBytes(adminUsedBytes) : loading ? '—' : '暂不可用'} / 不限</span>
                     </div>
                   </button>
                 </td>
@@ -953,34 +1011,27 @@ export function UsersPage() {
                       <Link2 className="h-3.5 w-3.5" />
                       订阅
                     </button>
-                    <ActionMenu
-                      size="sm"
-                      label="更多"
-                      ariaLabel="更多操作 · 管理员"
-                      items={[
-                        {
-                          key: 'reset-admin-traffic',
-                          label: '清零管理员流量统计',
-                          description: '重置管理员 Snell 累计估算流量',
-                          icon: <RotateCcw size={14} aria-hidden />,
-                          tone: 'danger',
-                          sectionLabel: '低频与危险操作',
-                          onClick: () => setConfirmState({ type: 'reset_admin_traffic' }),
-                        },
-                      ]}
-                    />
+                    <button
+                      type="button"
+                      onClick={() => setConfirmState({ type: 'reset_admin_traffic' })}
+                      className="btn-secondary text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                      title="清零管理员流量统计"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      清零
+                    </button>
                   </div>
                 </td>
               </tr>
 
-              {users.length === 0 && !loading ? (
+              {filteredUsers.length === 0 && !loading ? (
                 <tr>
                   <td colSpan={7} className="px-3 py-10 text-center text-xs text-slate-500">
-                    暂无普通用户，点击右上角“添加用户”创建多用户 SS2022 订阅账号。
+                    {users.length === 0 ? '暂无普通用户，点击右上角“添加用户”创建账号。' : '没有符合筛选条件的用户。'}
                   </td>
                 </tr>
               ) : (
-                users.map((u) => {
+                filteredUsers.map((u) => {
                   const used = u.used_up_bytes + u.used_down_bytes;
                   const pct =
                     u.traffic_quota_bytes > 0
@@ -1125,7 +1176,7 @@ export function UsersPage() {
         open={adminSubModalOpen}
         onClose={closeAdminSubscription}
         title="管理员专属 Surge 订阅设置"
-        subtitle="仅包含已启用 Snell + ShadowTLS v3 协议节点，不会下发给普通用户。"
+        subtitle="仅含 Snell 节点（管理员专属）"
         maxWidthClass="max-w-2xl"
         footer={
           <button type="button" onClick={closeAdminSubscription} className="btn-primary">
@@ -1185,11 +1236,7 @@ export function UsersPage() {
                 <button
                   type="button"
                   disabled={adminSubTokenSaving}
-                  onClick={() => {
-                    const next = `adm_${randomHex(16)}`;
-                    setAdminSubToken(next);
-                    void handleSaveAdminToken(next);
-                  }}
+                  onClick={() => setConfirmAdminTokenReset(true)}
                   className="btn-secondary flex-1 sm:flex-none px-3 text-xs"
                   title="随机生成并保存新 Token"
                 >
@@ -1259,7 +1306,7 @@ export function UsersPage() {
         open={adminBreakdownOpen}
         onClose={() => setAdminBreakdownOpen(false)}
         title="管理员节点流量明细"
-        subtitle="基于各节点 snell-server 进程实际转发统计（按累计消耗由高到低排序）。"
+        subtitle="按节点累计用量降序"
         maxWidthClass="max-w-2xl"
         footer={
           <button type="button" onClick={() => setAdminBreakdownOpen(false)} className="btn-primary">
@@ -1285,7 +1332,7 @@ export function UsersPage() {
 
           {!adminTraffic || adminTraffic.items.length === 0 ? (
             <div className="rounded-xl border border-slate-200 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
-              暂无管理员 Snell 节点使用记录（清零后或尚未使用 Snell 节点时为空）。
+              暂无使用记录
             </div>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
@@ -1342,7 +1389,7 @@ export function UsersPage() {
         open={Boolean(breakdownUser)}
         onClose={() => setBreakdownUser(null)}
         title={`节点流量使用明细 — ${breakdownUser?.username ?? ''}`}
-        subtitle="按当前统计周期内各节点累计消耗流量由高到低排序。"
+        subtitle="当前周期按节点降序"
         maxWidthClass="max-w-2xl"
         footer={
           <button type="button" onClick={() => setBreakdownUser(null)} className="btn-primary">
@@ -1377,62 +1424,84 @@ export function UsersPage() {
 
             {breakdownData.items.length === 0 ? (
               <div className="rounded-xl border border-slate-200 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
-                暂无按节点区分的使用记录（清零流量后或尚未产生代理流量时为空）。
+                暂无节点流量记录
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="min-w-full divide-y divide-slate-200 text-xs dark:divide-slate-800">
-                  <thead className="bg-slate-50 text-left font-semibold text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
-                    <tr>
-                      <th className="px-3.5 py-2.5">节点</th>
-                      <th className="px-3.5 py-2.5">下载</th>
-                      <th className="px-3.5 py-2.5">上传</th>
-                      <th className="px-3.5 py-2.5">总计</th>
-                      <th className="px-3.5 py-2.5">占比</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {breakdownData.items.map((item) => {
-                      const denom = breakdownData.total_bytes > 0 ? breakdownData.total_bytes : item.total_bytes;
-                      const sharePct = denom > 0 ? Math.min(100, (item.total_bytes / denom) * 100) : 0;
-                      return (
-                        <tr key={item.node_id}>
-                          <td className="px-3.5 py-2.5 font-medium text-slate-900 dark:text-white">
-                            {item.node_name}
-                            {item.region_tag && (
-                              <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                {item.region_tag}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono text-emerald-600 dark:text-emerald-400">
-                            {formatBytes(item.down_bytes)}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono text-indigo-600 dark:text-indigo-400">
-                            {formatBytes(item.up_bytes)}
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
-                            {formatBytes(item.total_bytes)}
-                          </td>
-                          <td className="w-36 px-3.5 py-2.5">
-                            <div className="flex items-center gap-2">
-                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                                <div
-                                  className="h-full rounded-full bg-indigo-500"
-                                  style={{ width: `${Math.max(3, sharePct)}%` }}
-                                />
+              <>
+                <div className="space-y-2 sm:hidden">
+                  {breakdownData.items.map((item) => {
+                    const denom = breakdownData.total_bytes > 0 ? breakdownData.total_bytes : item.total_bytes;
+                    const sharePct = denom > 0 ? Math.min(100, (item.total_bytes / denom) * 100) : 0;
+                    return (
+                      <div key={item.node_id} className="rounded-lg border border-slate-200 p-2.5 text-xs dark:border-slate-800">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium text-slate-900 dark:text-white">{item.node_name}</span>
+                          <span className="shrink-0 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                            {formatBytes(item.total_bytes)} · {sharePct.toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[11px]">
+                          <span className="text-emerald-600 dark:text-emerald-400">↓ {formatBytes(item.down_bytes)}</span>
+                          <span className="text-indigo-600 dark:text-indigo-400">↑ {formatBytes(item.up_bytes)}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block dark:border-slate-800">
+                  <table className="min-w-full divide-y divide-slate-200 text-xs dark:divide-slate-800">
+                    <thead className="bg-slate-50 text-left font-semibold text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                      <tr>
+                        <th className="px-3.5 py-2.5">节点</th>
+                        <th className="px-3.5 py-2.5">下载</th>
+                        <th className="px-3.5 py-2.5">上传</th>
+                        <th className="px-3.5 py-2.5">总计</th>
+                        <th className="px-3.5 py-2.5">占比</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {breakdownData.items.map((item) => {
+                        const denom = breakdownData.total_bytes > 0 ? breakdownData.total_bytes : item.total_bytes;
+                        const sharePct = denom > 0 ? Math.min(100, (item.total_bytes / denom) * 100) : 0;
+                        return (
+                          <tr key={item.node_id}>
+                            <td className="px-3.5 py-2.5 font-medium text-slate-900 dark:text-white">
+                              {item.node_name}
+                              {item.region_tag && (
+                                <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  {item.region_tag}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono text-emerald-600 dark:text-emerald-400">
+                              {formatBytes(item.down_bytes)}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono text-indigo-600 dark:text-indigo-400">
+                              {formatBytes(item.up_bytes)}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                              {formatBytes(item.total_bytes)}
+                            </td>
+                            <td className="w-36 px-3.5 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                  <div
+                                    className="h-full rounded-full bg-indigo-500"
+                                    style={{ width: `${Math.max(3, sharePct)}%` }}
+                                  />
+                                </div>
+                                <span className="w-11 text-right font-mono text-[11px] text-slate-500">
+                                  {sharePct.toFixed(1)}%
+                                </span>
                               </div>
-                              <span className="w-11 text-right font-mono text-[11px] text-slate-500">
-                                {sharePct.toFixed(1)}%
-                              </span>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         ) : null}
@@ -1503,7 +1572,7 @@ export function UsersPage() {
                     key={lbl}
                     type="button"
                     onClick={() => setExpireInput(toLocalDateTimeOffset(days * 86400 * 1000))}
-                    className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    className="rounded bg-slate-100 px-2 py-1 max-sm:min-h-[36px] max-sm:px-2.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                   >
                     {lbl}
                   </button>
@@ -1556,7 +1625,7 @@ export function UsersPage() {
         open={Boolean(matrixUser)}
         onClose={() => setMatrixUser(null)}
         title={`节点访问权限 — ${matrixUser?.username ?? ''}`}
-        subtitle="保存后将立即向授权节点的 sing-box 同步最新用户列表。"
+        subtitle="保存后立即同步至授权节点"
         maxWidthClass="max-w-2xl"
         footer={
           <>
@@ -1583,7 +1652,7 @@ export function UsersPage() {
       <Modal
         busy={keysBusy}
         open={Boolean(keysUser)}
-        onClose={() => setKeysUser(null)}
+        onClose={() => { cancelDetail(); setKeysUser(null); }}
         title={`密钥凭证与重置 — ${keysUser?.username ?? ''}`}
         maxWidthClass="max-w-lg"
         footer={
@@ -1619,7 +1688,7 @@ export function UsersPage() {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              重置密钥将重新生成 16B / 32B SS2022 用户密钥与 ShadowTLS 密码，并热更新至所有已授权节点。
+              将重新生成 SS2022 与 ShadowTLS 密钥并热更新节点。
             </p>
 
             <label className="flex items-center gap-2 text-sm font-medium">
@@ -1640,7 +1709,7 @@ export function UsersPage() {
         open={Boolean(subUser)}
         onClose={closeSubscription}
         title={`用户订阅链接 — ${subUser?.username ?? ''}`}
-        subtitle="用户订阅仅包含 SS2022 + ShadowTLS v3 节点，不会包含 Snell 管理员通道。"
+        subtitle="仅含已授权的 SS2022 节点"
         maxWidthClass="max-w-2xl"
         footer={
           <button type="button" onClick={closeSubscription} className="btn-primary">
@@ -1788,6 +1857,22 @@ export function UsersPage() {
               : '将清零该用户当前周期的已用流量和节点流量分布明细。'
         }
         confirmText={confirmState?.type === 'delete_user' ? '确认删除' : '确认清零'}
+      />
+
+      <ConfirmDialog
+        open={confirmAdminTokenReset}
+        onClose={() => setConfirmAdminTokenReset(false)}
+        onConfirm={async () => {
+          const next = `adm_${randomHex(16)}`;
+          setConfirmAdminTokenReset(false);
+          setAdminSubToken(next);
+          await handleSaveAdminToken(next);
+        }}
+        busy={adminSubTokenSaving}
+        danger
+        title="确认重置管理员订阅 Token"
+        description="重置后原管理员 Surge 订阅链接将立即失效，需重新导入。"
+        confirmText="确认重置"
       />
     </div>
   );

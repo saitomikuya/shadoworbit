@@ -22,6 +22,8 @@ const (
 	DefaultHTTPSAddr   = "127.0.0.1:443"
 	DefaultDialTimeout = 10 * time.Second
 	DefaultPeekTimeout = 5 * time.Second
+	maxConcurrentConns = 512
+	relayDrainTimeout  = 10 * time.Second
 )
 
 // Options configures the loopback SNI/HTTP-to-SOCKS5 forwarder.
@@ -60,6 +62,7 @@ type Server struct {
 	httpsLn   net.Listener
 	runCtx    context.Context
 	runCancel context.CancelFunc
+	sem       chan struct{}
 	wg        sync.WaitGroup
 }
 
@@ -80,7 +83,10 @@ func New(opts Options) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Server{opts: opts}
+	return &Server{
+		opts: opts,
+		sem:  make(chan struct{}, maxConcurrentConns),
+	}
 }
 
 // Active reports whether both loopback HTTP and HTTPS listeners are currently running.
@@ -163,6 +169,9 @@ func (s *Server) ApplyConfig(cfg Config) (bool, error) {
 	}
 
 	runCtx, runCancel := context.WithCancel(context.Background())
+	if s.sem == nil {
+		s.sem = make(chan struct{}, maxConcurrentConns)
+	}
 	s.state.Store(next)
 	s.httpLn = httpLn
 	s.httpsLn = httpsLn
@@ -232,21 +241,45 @@ func (s *Server) stopLocked() {
 
 func (s *Server) serveListener(ctx context.Context, ln net.Listener, mode protoMode, targetPort int) {
 	defer s.wg.Done()
+	var tempDelay time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.opts.Logger.Warn("sniproxy accept error", "addr", ln.Addr().String(), "error", err)
-			return
+			if tempDelay == 0 {
+				tempDelay = 5 * time.Millisecond
+			} else {
+				tempDelay *= 2
+			}
+			if tempDelay > time.Second {
+				tempDelay = time.Second
+			}
+			s.opts.Logger.Warn("sniproxy accept error; retrying", "addr", ln.Addr().String(), "backoff", tempDelay, "error", err)
+			timer := time.NewTimer(tempDelay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			}
+			continue
 		}
+		tempDelay = 0
 
-		s.wg.Add(1)
-		go func(c net.Conn) {
-			defer s.wg.Done()
-			s.handleConn(ctx, c, mode, targetPort)
-		}(conn)
+		select {
+		case s.sem <- struct{}{}:
+			s.wg.Add(1)
+			go func(c net.Conn) {
+				defer s.wg.Done()
+				defer func() { <-s.sem }()
+				s.handleConn(ctx, c, mode, targetPort)
+			}(conn)
+		default:
+			s.opts.Logger.Warn("sniproxy concurrency limit reached; dropping connection", "port", targetPort, "limit", cap(s.sem))
+			_ = conn.Close()
+		}
 	}
 }
 
@@ -289,9 +322,13 @@ func (s *Server) handleConn(ctx context.Context, client net.Conn, mode protoMode
 	})
 	defer stopUpstreamWatch()
 
+	if s.opts.DialTimeout > 0 {
+		_ = upstream.SetWriteDeadline(time.Now().Add(s.opts.DialTimeout))
+	}
 	if err := writeAll(upstream, peeked); err != nil {
 		return
 	}
+	_ = upstream.SetWriteDeadline(time.Time{})
 
 	relayBidirectional(client, upstream)
 }
@@ -324,6 +361,7 @@ func relayBidirectional(a, b net.Conn) {
 		if cw, ok := dst.(closeWriter); ok {
 			_ = cw.CloseWrite()
 		}
+		_ = dst.SetReadDeadline(time.Now().Add(relayDrainTimeout))
 	}
 
 	go copySide(b, a)

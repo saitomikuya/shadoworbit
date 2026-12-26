@@ -74,7 +74,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 
 // GetWebhookChannelByID fetches a webhook channel by ID.
 func (s *Store) GetWebhookChannelByID(ctx context.Context, id int64) (*WebhookChannel, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.readDB().QueryRowContext(ctx,
 		`SELECT id, name, provider, url, secret, subscribed_events, enabled, created_at, updated_at FROM webhook_channels WHERE id = ?`,
 		id,
 	)
@@ -83,7 +83,7 @@ func (s *Store) GetWebhookChannelByID(ctx context.Context, id int64) (*WebhookCh
 
 // ListWebhookChannels lists all webhook channels ordered by id ASC.
 func (s *Store) ListWebhookChannels(ctx context.Context) ([]WebhookChannel, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		`SELECT id, name, provider, url, secret, subscribed_events, enabled, created_at, updated_at FROM webhook_channels ORDER BY id ASC`,
 	)
 	if err != nil {
@@ -107,7 +107,7 @@ func (s *Store) ListWebhookChannels(ctx context.Context) ([]WebhookChannel, erro
 
 // ListEnabledWebhooksByEvent returns enabled webhook channels subscribed to eventType or "*".
 func (s *Store) ListEnabledWebhooksByEvent(ctx context.Context, eventType string) ([]WebhookChannel, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		`SELECT id, name, provider, url, secret, subscribed_events, enabled, created_at, updated_at FROM webhook_channels WHERE enabled = 1 ORDER BY id ASC`,
 	)
 	if err != nil {

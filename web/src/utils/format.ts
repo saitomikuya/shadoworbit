@@ -1,9 +1,17 @@
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
-  const idx = Math.min(Math.max(0, Math.floor(Math.log2(bytes) / 10)), units.length - 1);
-  const val = bytes / Math.pow(1024, idx);
-  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[idx]}`;
+  let idx = Math.min(Math.max(0, Math.floor(Math.log2(bytes) / 10)), units.length - 1);
+  let val = bytes / Math.pow(1024, idx);
+  const fmt = (v: number, i: number) =>
+    v >= 100 || i === 0 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  let text = fmt(val, idx);
+  if (Number(text) >= 1024 && idx < units.length - 1) {
+    idx++;
+    val = bytes / Math.pow(1024, idx);
+    text = fmt(val, idx);
+  }
+  return `${text} ${units[idx]}`;
 }
 
 export function formatSpeed(bps: number): string {
@@ -50,7 +58,7 @@ export function formatDateTimeMinute(iso: string | null | undefined): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   });
 }
 
@@ -94,16 +102,22 @@ export function randomBase64(byteLen: number): string {
 
 export function randomAlnum(len: number): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const arr = new Uint8Array(len);
-  crypto.getRandomValues(arr);
+  const limit = 256 - (256 % chars.length);
+  const buf = new Uint8Array(Math.max(len * 2, 16));
   let out = '';
-  for (let i = 0; i < len; i++) {
-    out += chars[arr[i] % chars.length];
+  while (out.length < len) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < len; i++) {
+      if (buf[i] < limit) {
+        out += chars[buf[i] % chars.length];
+      }
+    }
   }
   return out;
 }
 
 export function todayDateStr(offsetDays = 0): string {
   const d = new Date(Date.now() + offsetDays * 86400 * 1000);
-  return d.toISOString().slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

@@ -54,24 +54,30 @@ export function SettingsPage() {
   const [confirmState, setConfirmState] = useState<'clear_sk' | 'regen_admin_token' | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const data = await api.getSettings();
+      if (signal?.aborted) return;
       setForm(data);
       setHwEndpoint(data.huaweicloud_dns_endpoint || 'https://dns.ap-southeast-1.myhuaweicloud.com');
       setHwAK('');
       setHwSK('');
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '加载系统设置失败');
+      if (!signal?.aborted) {
+        toast.error(err instanceof ApiError ? err.message : '加载系统设置失败');
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (activeTab !== 'general' && activeTab !== 'cloud-dns') return;
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [activeTab, load]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,14 +159,9 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="admin-sticky-header space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">系统设置</h1>
-            <p className="hidden text-sm text-slate-500 dark:text-slate-400 sm:block">
-              统一管理面板基础信息、监控告警阈值、DNS 解锁规则组与告警推送通道
-            </p>
-          </div>
+      <div className="admin-sticky-header space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">系统设置</h1>
           {activeTab === 'general' && (
             <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -169,40 +170,40 @@ export function SettingsPage() {
           )}
         </div>
 
-        {/* Integrated Settings Tabs */}
-        <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => switchTab('general')}
-          className={activeTab === 'general' ? 'btn-primary' : 'btn-secondary'}
-        >
-          <Sliders />
-          基础与告警设置
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTab('cloud-dns')}
-          className={activeTab === 'cloud-dns' ? 'btn-primary' : 'btn-secondary'}
-        >
-          <Cloud />
-          云解析 DNS
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTab('dns-rules')}
-          className={activeTab === 'dns-rules' ? 'btn-primary' : 'btn-secondary'}
-        >
-          <Globe2 />
-          DNS 解锁规则
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTab('webhooks')}
-          className={activeTab === 'webhooks' ? 'btn-primary' : 'btn-secondary'}
-        >
-          <Bell />
-          告警通知
-        </button>
+        {/* Single-row horizontally scrollable tabs on mobile */}
+        <div className="flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+          <button
+            type="button"
+            onClick={() => switchTab('general')}
+            className={`shrink-0 ${activeTab === 'general' ? 'btn-primary' : 'btn-secondary'}`}
+          >
+            <Sliders />
+            基础与告警
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab('cloud-dns')}
+            className={`shrink-0 ${activeTab === 'cloud-dns' ? 'btn-primary' : 'btn-secondary'}`}
+          >
+            <Cloud />
+            云解析 DNS
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab('dns-rules')}
+            className={`shrink-0 ${activeTab === 'dns-rules' ? 'btn-primary' : 'btn-secondary'}`}
+          >
+            <Globe2 />
+            解锁规则
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab('webhooks')}
+            className={`shrink-0 ${activeTab === 'webhooks' ? 'btn-primary' : 'btn-secondary'}`}
+          >
+            <Bell />
+            告警通知
+          </button>
         </div>
       </div>
 
@@ -243,7 +244,7 @@ export function SettingsPage() {
                 华为云国际版 DNS（Cloud DNS）凭据
               </h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                用于「负载均衡分组」自动调度与更新域名 A 记录。SK 将在服务端持久化，页面仅展示脱敏标识。
+                用于负载均衡与节点 DDNS 自动更新解析；SK 仅脱敏展示。
               </p>
             </div>
 
@@ -507,7 +508,7 @@ export function SettingsPage() {
                   required
                 />
                 <p id="settings-offline_timeout_seconds-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  心跳超时后标记离线；持续离线超过 10 分钟后推送告警
+                  超时标记离线，持续 10 分钟触发告警
                 </p>
               </div>
             </div>
@@ -529,7 +530,7 @@ export function SettingsPage() {
                 ))}
               </div>
               <p id="resource-help" className="text-xs text-slate-500 dark:text-slate-400">
-                阈值 0 表示关闭；连续超阈值达设定秒数触发告警，回落 5% 后自动恢复。
+                0 = 关闭；持续超限触发，回落 5% 恢复
               </p>
             </fieldset>
 
@@ -563,7 +564,7 @@ export function SettingsPage() {
               默认节点 DNS 分流器配置
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              修改以下默认值后，将自动触发所有在线节点同步最新配置。
+              修改后自动同步至在线节点
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -590,8 +591,7 @@ export function SettingsPage() {
                   required
                 />
                 <p id="settings-default_local_dns_port-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  默认 15353。SS2022 可使用任意端口；若需 Snell 也走本地解锁分流器，需设为{' '}
-                  <code>53</code>（并确保宿主机 53 端口未被占用）。
+                  默认 15353；Snell 走解锁需设为 <code>53</code>（须确保未占用）
                 </p>
               </div>
             </div>
@@ -603,7 +603,7 @@ export function SettingsPage() {
               Docker 镜像、内核下载加速与日志存储
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              设置节点安装命令、内核下载代理和流量明细保留条数。修改镜像只影响新生成的命令，已有节点保持当前版本。
+              镜像变更仅作用于新生成的安装命令。
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -613,11 +613,11 @@ export function SettingsPage() {
                   className="input-field font-mono text-xs"
                   value={form.agent_docker_image}
                   onChange={(e) => setForm({ ...form, agent_docker_image: e.target.value })}
-                  placeholder="saitomikuya/shadoworbit-agent:v1.3.4"
+                  placeholder="saitomikuya/shadoworbit-agent:v1.4.0"
                   required
                 />
                 <p id="settings-agent_docker_image-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  请使用与面板相同的发行版，例如 <code className="break-all">saitomikuya/shadoworbit-agent:v1.3.4</code>。
+                  请与面板版本保持一致
                 </p>
               </div>
               <div>
@@ -633,7 +633,7 @@ export function SettingsPage() {
                   required
                 />
                 <p id="settings-traffic_log_max_entries-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  按分钟粒度记录节点用户流量消耗，超出上限时自动删除最早记录（默认 10000 条）。
+                  超出上限自动清理最早记录
                 </p>
               </div>
               <div className="sm:col-span-2">
@@ -648,14 +648,14 @@ export function SettingsPage() {
                   placeholder="例如：https://ghfast.top/ （留空则直接连接 GitHub）"
                 />
                 <p id="settings-github_proxy-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  节点进行内核 OTA 更新时优先使用该前缀加速下载 GitHub Release，若加速下载或校验失败将自动回退直连并重试。
+                  内核更新优先加速，失败自动回退直连
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="flex justify-end">
-            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto px-6">
+          <div className="sticky bottom-3 z-10 flex justify-end">
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto px-6 shadow-md">
               <Save className="h-4 w-4" />
               {saving ? '保存中...' : '保存设置'}
             </button>

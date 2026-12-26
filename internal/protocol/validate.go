@@ -200,8 +200,8 @@ func ValidateServices(snell SnellConfig, ss SSConfig) error {
 		if snell.PublicPort == snell.InnerPort {
 			return newValidationError(KernelSnellServer, "snell.inner_port conflicts with snell.public_port")
 		}
-		if ss.Enabled && (ss.TCPPort == snell.PublicPort || ss.TCPPort == snell.InnerPort) {
-			return newValidationError(KernelSingBox, "ss.tcp_port conflicts with snell port")
+		if ss.Enabled && (ss.TCPPort == snell.PublicPort || ss.TCPPort == snell.InnerPort || (snell.InnerPort > 0 && ss.UDPPort == snell.InnerPort)) {
+			return newValidationError(KernelSingBox, "ss port conflicts with snell port")
 		}
 	}
 	return nil

@@ -462,6 +462,22 @@ ALTER TABLE lb_groups ADD COLUMN dns_unlock_mode TEXT NOT NULL DEFAULT 'dns' CHE
 ALTER TABLE lb_groups ADD COLUMN socks5_unlock_config TEXT NOT NULL DEFAULT '{}';
 `,
 	},
+	{
+		version: 13,
+		name:    "013_traffic_covering_indexes",
+		ddl: `
+DROP INDEX IF EXISTS idx_traffic_usage_logs_minute;
+DROP INDEX IF EXISTS idx_traffic_usage_logs_minute_cover;
+CREATE INDEX IF NOT EXISTS idx_traffic_usage_logs_minute_id_cover
+  ON traffic_usage_logs(log_minute DESC, id DESC, node_id, user_id, rx_bytes, tx_bytes);
+DROP INDEX IF EXISTS idx_traffic_hourly_rollups_node;
+DROP INDEX IF EXISTS idx_traffic_hourly_rollups_user;
+CREATE INDEX IF NOT EXISTS idx_traffic_hourly_rollups_node_cover
+  ON traffic_hourly_rollups(node_id, log_hour DESC, user_id, rx_bytes, tx_bytes);
+CREATE INDEX IF NOT EXISTS idx_traffic_hourly_rollups_user_cover
+  ON traffic_hourly_rollups(user_id, log_hour DESC, node_id, rx_bytes, tx_bytes);
+`,
+	},
 }
 
 func LatestSchema() int { return migrations[len(migrations)-1].version }

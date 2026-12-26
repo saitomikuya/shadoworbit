@@ -31,7 +31,7 @@ export function NodeStatusBadge({ status }: { status: NodeStatus }) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 dark:ring-1 dark:ring-amber-800/70">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-        流量暂停
+        流量保护
       </span>
     );
   }

@@ -19,7 +19,7 @@ type CycleCandidate struct {
 }
 
 func (s *Store) CycleCandidates(ctx context.Context) ([]CycleCandidate, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
  SELECT n.id,n.billing_reset_day,0,n.last_reset_at,coalesce(s.value,'') FROM nodes n
  LEFT JOIN system_settings s ON s.key='last_node_reset_month:'||n.id
  UNION ALL

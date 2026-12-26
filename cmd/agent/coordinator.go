@@ -99,6 +99,7 @@ type configCoordinator struct {
 
 	hasPrev          bool
 	prevEffectiveDNS protocol.DNSConfig
+	prevSNICfg       sniproxy.Config
 	currentRevision  atomic.Int64
 }
 
@@ -293,8 +294,20 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 	supCfg := cloneServerConfigSync(nextCfg)
 	supCfg.DNS.LocalPort = boundPort
 
+	wantSNI := wantSNIForPort(boundPort)
+	stoppedSNIForApply := false
+	if c.sni != nil && c.sni.Active() && !wantSNI {
+		_, _ = c.sni.ApplyConfig(sniproxy.Config{Enabled: false})
+		stoppedSNIForApply = true
+	}
+
 	if err := c.sup.ApplyConfig(ctx, supCfg); err != nil {
 		// supervisor.ApplyConfig already rolled back kernels and emitted config_error.
+		if stoppedSNIForApply && c.prevSNICfg.Enabled {
+			if _, rbErr := c.sni.ApplyConfig(c.prevSNICfg); rbErr != nil {
+				c.logger.Error("failed to rollback sniproxy to previous config", "error", rbErr)
+			}
+		}
 		if c.hasPrev {
 			if rbErr := c.dns.ApplyProtocolConfig(c.prevEffectiveDNS); rbErr != nil {
 				c.logger.Error("failed to rollback dnsproxy to previous config", "error", rbErr)
@@ -307,13 +320,14 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 		return err
 	}
 
+	nextSNICfg := sniproxy.Config{Enabled: false}
 	if c.sni != nil {
-		wantSNI := wantSNIForPort(boundPort)
-		sniActive, sniErr := c.sni.ApplyConfig(sniproxy.Config{
+		candidateSNI := sniproxy.Config{
 			Enabled: wantSNI,
 			Socks5:  nextCfg.DNS.Socks5,
 			Rules:   slices.Clone(nextCfg.DNS.Rules),
-		})
+		}
+		sniActive, sniErr := c.sni.ApplyConfig(candidateSNI)
 		if sniErr != nil {
 			c.logger.Warn("snell socks5 sni forwarder unavailable; sing-box socks5 routing remains active", "error", sniErr)
 			sniActive = false
@@ -324,6 +338,9 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 				"rule_count", dnsproxy.ParseRules(nextCfg.DNS.Rules).Len(),
 			)
 		}
+		if sniActive {
+			nextSNICfg = candidateSNI
+		}
 		desiredSynthetic := ""
 		if sniActive {
 			desiredSynthetic = "127.0.0.1"
@@ -333,11 +350,13 @@ func (c *configCoordinator) Apply(ctx context.Context, nextCfg protocol.ServerCo
 			if err := c.dns.ApplyProtocolConfig(effectiveDNS); err != nil {
 				c.logger.Error("failed to update dnsproxy synthetic ipv4 state", "error", err)
 				_, _ = c.sni.ApplyConfig(sniproxy.Config{Enabled: false})
+				nextSNICfg = sniproxy.Config{Enabled: false}
 				effectiveDNS.SyntheticIPv4 = ""
 				_ = c.dns.ApplyProtocolConfig(effectiveDNS)
 			}
 		}
 	}
+	c.prevSNICfg = nextSNICfg
 
 	c.col.SetActiveUsers(nextCfg.SS.Users)
 	statsEnabled := nextCfg.SS.Enabled

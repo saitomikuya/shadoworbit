@@ -8,5 +8,5 @@ if [ "${#sum}" -ne 64 ]; then
   printf 'No SHA-256 pin for %s\n' "$url" >&2
   exit 1
 fi
-curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url" -o "$out"
+curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 --retry 3 "$url" -o "$out"
 printf '%s  %s\n' "$sum" "$out" | sha256sum --check -

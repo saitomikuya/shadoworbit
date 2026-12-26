@@ -1423,15 +1423,21 @@ export function NodesPage() {
                               : `DNS 解锁${node.dns_unlock_server ? `: ${node.dns_unlock_server}` : ''}`}
                           </span>
                         )}
-                        <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-100/90 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
-                          <Cpu className="h-3 w-3 shrink-0 text-slate-400" aria-hidden />
-                          <span className="min-w-0 truncate" title={`Agent: ${node.reported_versions?.agent || '旧版'} · Snell: ${formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS: ${formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box: ${formatKernelVersion(node.reported_versions?.sing_box)}`}>
-                            Agent {node.reported_versions?.agent || '旧版'} · Snell{' '}
-                            {formatKernelVersion(node.reported_versions?.snell_server)} · ShadowTLS{' '}
-                            {formatKernelVersion(node.reported_versions?.shadow_tls)} · sing-box{' '}
-                            {formatKernelVersion(node.reported_versions?.sing_box)}
+                        <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
+                            <Cpu className="h-3 w-3 text-slate-400" aria-hidden />
+                            Agent {node.reported_versions?.agent || '旧版'}
                           </span>
-                        </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
+                            Snell {formatKernelVersion(node.reported_versions?.snell_server)}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
+                            STLS {formatKernelVersion(node.reported_versions?.shadow_tls)}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
+                            sing-box {formatKernelVersion(node.reported_versions?.sing_box)}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1459,6 +1465,16 @@ export function NodesPage() {
                           <SlidersHorizontal aria-hidden />
                           服务控制
                         </button>
+                        {(!node.last_seen_at || node.status === 'offline') && (
+                          <button
+                            type="button"
+                            onClick={() => void openInstallCmd(node.id)}
+                            className="btn-secondary"
+                          >
+                            <Terminal aria-hidden />
+                            安装命令
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setMaintNode(node)}
@@ -1500,8 +1516,7 @@ export function NodesPage() {
                         ))}
                         {!!node.meter_interrupted_at && (
                           <span className="text-amber-800 dark:text-amber-300">
-                            {formatDateTime(new Date(node.meter_interrupted_at * 1000).toISOString())}{' '}
-                            检测到上次计量中断，已存用量将自动补报。
+                            {formatDateTime(new Date(node.meter_interrupted_at * 1000).toISOString())} 计量中断，补报中
                           </span>
                         )}
                         {(node.meter_delayed || node.pending_batches > 1) && (
@@ -1584,7 +1599,7 @@ export function NodesPage() {
                                 type="button"
                                 disabled={ddnsSyncingId === node.id}
                                 onClick={() => void handleSyncDDNS(node)}
-                                className="ml-auto inline-flex h-6 items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] font-medium leading-none text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                className="btn-secondary ml-auto h-7 px-2 text-[11px]"
                               >
                                 <RefreshCw
                                   className={`h-3 w-3 ${ddnsSyncingId === node.id ? 'animate-spin' : ''}`}
@@ -1776,7 +1791,7 @@ export function NodesPage() {
 
               const { group, members } = entry;
               const totalCount = group.member_node_ids?.length ?? members.length;
-              const onlineCount = group.members.filter((m) => m.status === 'online').length;
+              const onlineCount = members.filter((m) => m.status === 'online').length;
               const expanded = list.view.groups.has(group.id);
               const visible = expanded || !canReorder ? members :
                 members.filter(n => isIssue(nodeHealth(n)) || n.id === syncNodeIdParam || list.view.rows.has(n.id));
@@ -1795,55 +1810,27 @@ export function NodesPage() {
                       <GitFork size={17}/>
                     </span>
                     <span className="min-w-0 flex-1 break-words">
-                      <strong className="text-sm">{group.name}</strong>
-                      <span className="ml-2 text-xs text-indigo-700 dark:text-indigo-300">{group.enabled ? STRATEGY_SHORT_LABELS[group.strategy] : '分组停用'}</span>
-                      <span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">
-                        在线 {onlineCount}/{totalCount} · 异常 {members.filter(n => isIssue(nodeHealth(n))).length}
-                        {!canReorder && ' · 符合筛选 ' + members.length}
-                        {activeNames && ' · 解析至 ' + activeNames}
-                      </span>
-                    </span>
-                    <span className="text-xs text-indigo-700 dark:text-indigo-300">{expanded ? '收起' : '展开'}</span>
-                    <ChevronDown size={16} aria-hidden className={expanded ? 'rotate-180' : ''}/>
-                  </button>
-                  <div hidden={!expanded} id={'group-' + group.id}>
-                  <div className="flex flex-col gap-3 border-b border-indigo-200/70 bg-white/80 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between dark:border-indigo-900/60 dark:bg-slate-900/80">
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-600 text-white dark:bg-indigo-500">
-                          <GitFork className="h-3.5 w-3.5" />
-                        </span>
-                        <span className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
-                          负载均衡集群
-                        </span>
-                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                          {group.name}
-                        </h3>
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-sm">{group.name}</strong>
                         {group.region_tag && (
-                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             {group.region_tag}
                           </span>
                         )}
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            group.enabled
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                          }`}
-                        >
-                          {group.enabled ? '集群已启用' : '集群已禁用'}
-                        </span>
-                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                          {STRATEGY_SHORT_LABELS[group.strategy]}
-                        </span>
-                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {members.length < totalCount
-                            ? `筛选命中 ${members.length} / ${totalCount} 台`
-                            : `共 ${totalCount} 台 · 在线 ${onlineCount}`}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                        <span className="text-xs text-indigo-700 dark:text-indigo-300">{group.enabled ? STRATEGY_SHORT_LABELS[group.strategy] : '分组停用'}</span>
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-300">
+                        在线 {onlineCount}/{members.length} · 异常 {members.filter(n => isIssue(nodeHealth(n))).length}
+                        {!canReorder && members.length < totalCount && ' · 筛选命中 ' + members.length + '/' + totalCount}
+                        {activeNames && ' · 解析至 ' + activeNames}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs text-indigo-700 dark:text-indigo-300">{expanded ? '收起' : '展开'}</span>
+                    <ChevronDown size={16} aria-hidden className={expanded ? 'rotate-180' : ''}/>
+                  </button>
+                  <div hidden={!expanded} id={'group-' + group.id}>
+                    <div className="flex flex-col gap-2.5 border-t border-indigo-200/70 bg-white/80 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4 dark:border-indigo-900/60 dark:bg-slate-900/80">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300">
                         <span className="flex items-center gap-1.5">
                           <span className="text-slate-400">统一出口:</span>
                           <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-100">
@@ -1851,11 +1838,6 @@ export function NodesPage() {
                           </code>
                           <CopyButton text={group.dns_domain} label="复制" size="sm" />
                         </span>
-                        {activeNames && (
-                          <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                            当前解析: <strong>{activeNames}</strong>
-                          </span>
-                        )}
                         {group.snell_config.enabled && (
                           <span className="font-mono text-[11px] text-slate-500">
                             Snell :{group.snell_config.public_port}
@@ -1868,31 +1850,28 @@ export function NodesPage() {
                         )}
                         {group.dns_unlock_enabled && (
                           <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                            {group.dns_unlock_mode === 'socks5' ? 'SOCKS5 解锁已启用' : 'DNS 解锁已启用'}
+                            {group.dns_unlock_mode === 'socks5' ? 'SOCKS5 解锁' : 'DNS 解锁'}
                           </span>
                         )}
                       </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openClusterEdit(group)}
+                          className="btn-primary"
+                        >
+                          <Edit3 />
+                          编辑集群配置
+                        </button>
+                        <Link
+                          to="/admin/lb-groups"
+                          className="btn-secondary"
+                        >
+                          <GitFork />
+                          均衡详情
+                        </Link>
+                      </div>
                     </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openClusterEdit(group)}
-                        className="btn-primary"
-                      >
-                        <Edit3 />
-                        编辑集群共享配置
-                      </button>
-                      <Link
-                        to="/admin/lb-groups"
-                        className="btn-secondary"
-                      >
-                        <GitFork />
-                        负载均衡详情
-                      </Link>
-                    </div>
-                  </div>
-
                   </div>
                   {visible.length > 0 && <div className="space-y-2 p-2">
                     {visible.map(member => renderNodeCard(member, { group, priorityIndex: priority.get(member.id) ?? -1 }))}
@@ -1912,8 +1891,8 @@ export function NodesPage() {
         title={editingId === null ? '添加节点' : `编辑节点 #${editingId}`}
         subtitle={
           editingLBGroup
-            ? `该节点属于集群「${editingLBGroup.name}」，修改集群共享配置将自动同步至全组 ${editingLBGroup.member_node_ids.length} 台成员。`
-            : '保存后将递增配置版本号，并自动向在线节点下发同步。'
+            ? `属于集群「${editingLBGroup.name}」，共享项将同步至全组 ${editingLBGroup.member_node_ids.length} 台成员（内部端口、IP 与流量独立）。`
+            : '保存后将自动下发至在线节点。'
         }
         maxWidthClass="max-w-3xl"
         footer={
@@ -1933,24 +1912,7 @@ export function NodesPage() {
           </>
         }
       >
-        {editingLBGroup && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs text-indigo-950 dark:border-indigo-900/70 dark:bg-indigo-950/40 dark:text-indigo-100">
-            <GitFork className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-            <div className="space-y-0.5">
-              <div className="font-semibold">
-                集群联动模式：属于负载均衡集群「{editingLBGroup.name}」（共{' '}
-                {editingLBGroup.member_node_ids.length} 台，统一出口{' '}
-                <code className="font-mono">{editingLBGroup.dns_domain}</code>）
-              </div>
-              <div className="text-[11px] text-indigo-800/90 dark:text-indigo-200/90">
-                标注 <strong>「集群共享」</strong> 的配置修改后将自动同步至同集群所有成员（Snell 内部回环端口除外）；标注{' '}
-                <strong>「仅本节点」</strong> 的信息仅作用于当前节点。
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="mb-5 flex flex-wrap gap-1.5 border-b border-slate-200 pb-3 dark:border-slate-800">
+        <div className="mb-5 flex flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 sm:flex-wrap dark:border-slate-800">
           {(
             [
               ['basic', '基础与入口', '仅本节点'],
@@ -1964,7 +1926,7 @@ export function NodesPage() {
               key={key}
               type="button"
               onClick={() => setActiveTab(key)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 max-sm:min-h-[38px] text-xs font-medium transition-colors ${
                 activeTab === key
                   ? 'bg-indigo-600 text-white dark:bg-indigo-500'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -1993,7 +1955,7 @@ export function NodesPage() {
             <div className="space-y-4">
               {editingId === null && (
                 <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-900 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200">
-                  已预设端口和随机密钥。节点名称和地区标签对访客公开。请在创建前确认用户授权。
+                  端口与密钥已预填；名称和地区将在公开状态页可见。
                 </div>
               )}
               {editingId === null && form.ss_config.enabled && (
@@ -2112,8 +2074,7 @@ export function NodesPage() {
                     )}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    节点公网 IP 变更时自动更新解析；未配置自定义入口时，订阅地址优先顺序为：
-                    <code className="font-mono">自定义入口 &gt; DDNS 域名 &gt; 公网 IP</code>。
+                    IP 变更自动更新；出口优先级：<code className="font-mono">自定义入口 &gt; DDNS &gt; 公网 IP</code>
                   </p>
 
                   {form.ddns_enabled && (
@@ -2121,10 +2082,10 @@ export function NodesPage() {
                       {zonesError && (
                         <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
                           {zonesError} — 请先在{' '}
-                          <Link to="/admin/settings" className="font-semibold underline">
-                            系统设置
+                          <Link to="/admin/settings?tab=cloud-dns" className="font-semibold underline">
+                            云解析设置
                           </Link>{' '}
-                          中配置华为云国际版 DNS AK/SK。
+                          中配置华为云 AK/SK。
                         </div>
                       )}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2363,7 +2324,7 @@ export function NodesPage() {
         open={Boolean(clusterEditGroup)}
         onClose={() => setClusterEditGroup(null)}
         title={`编辑集群共享配置 — ${clusterEditGroup?.name ?? ''}`}
-        subtitle={`保存后将统一更新集群配置并同步至全部 ${clusterEditGroup?.member_node_ids?.length ?? 0} 台成员节点（各节点内部回环端口、IP、名称和流量套餐保持独立）。`}
+        subtitle={`同步至组内 ${clusterEditGroup?.member_node_ids?.length ?? 0} 台成员（内部端口、IP 与流量配额保持独立）。`}
         maxWidthClass="max-w-3xl"
         footer={
           <>
@@ -2483,8 +2444,7 @@ export function NodesPage() {
                 )}
               </div>
               <p id="nodes-installdirinput-hint" className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                该目录用于保存 <code>docker-compose.yml</code> 与节点运行状态文件（容器内挂载为{' '}
-                <code>/var/lib/node-agent</code>）。
+                存放 compose 配置与运行数据（挂载至 <code>/var/lib/node-agent</code>）
               </p>
             </form>
 
@@ -2516,7 +2476,7 @@ export function NodesPage() {
               <div>
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-slate-500 dark:text-slate-400">
-                    在目标 VPS 的 SSH 终端中直接粘贴并回车，即可自动创建目录、写入配置并后台启动：
+                    在目标服务器 SSH 中粘贴执行：
                   </span>
                   <CopyButton
                     text={installData.one_click_cmd || ''}
@@ -2576,7 +2536,7 @@ export function NodesPage() {
         open={Boolean(calNode)}
         onClose={() => setCalNode(null)}
         title={`校准周期流量 — ${calNode?.name ?? ''}`}
-        subtitle="手动设置当前计费周期的入站 (RX) 与出站 (TX) 字节计数器。"
+        subtitle="手动校准当前周期已用流量"
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -2590,32 +2550,18 @@ export function NodesPage() {
         }
       >
         <form id="calibrate-form" onSubmit={handleCalibrateSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="nodes-calrx" className="mb-1 block text-xs font-medium">周期下载 / 入站字节数 (RX)</label>
-            <input aria-describedby="nodes-calrx-hint" id="nodes-calrx"
-              type="number"
-              min={0}
-              step={1}
-              className="input-field font-mono"
-              value={calRx}
-              onChange={(e) => setCalRx(e.target.value)}
-              required
-            />
-            <p id="nodes-calrx-hint" className="mt-1 text-[11px] text-slate-500">{formatBytes(Number(calRx) || 0)}</p>
-          </div>
-          <div>
-            <label htmlFor="nodes-caltx" className="mb-1 block text-xs font-medium">周期上传 / 出站字节数 (TX)</label>
-            <input aria-describedby="nodes-caltx-hint" id="nodes-caltx"
-              type="number"
-              min={0}
-              step={1}
-              className="input-field font-mono"
-              value={calTx}
-              onChange={(e) => setCalTx(e.target.value)}
-              required
-            />
-            <p id="nodes-caltx-hint" className="mt-1 text-[11px] text-slate-500">{formatBytes(Number(calTx) || 0)}</p>
-          </div>
+          <ByteSizeInput
+            label="周期下载 / 入站 (RX)"
+            value={Math.max(0, Math.round(Number(calRx) || 0))}
+            onChange={(bytes) => setCalRx(String(bytes))}
+            zeroText="0 B"
+          />
+          <ByteSizeInput
+            label="周期上传 / 出站 (TX)"
+            value={Math.max(0, Math.round(Number(calTx) || 0))}
+            onChange={(bytes) => setCalTx(String(bytes))}
+            zeroText="0 B"
+          />
         </form>
       </Modal>
 
@@ -2624,7 +2570,6 @@ export function NodesPage() {
         open={Boolean(ctlNode)}
         onClose={() => setCtlNode(null)}
         title={`服务控制 — ${ctlNode?.name ?? ''}`}
-        subtitle="向在线的节点端远程下发核心进程重启指令。"
         maxWidthClass="max-w-md"
       >
         {ctlNode && (

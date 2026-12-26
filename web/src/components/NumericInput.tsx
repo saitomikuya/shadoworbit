@@ -29,5 +29,17 @@ export function NumericInput({ value, onChange, ...rest }: NumericInputProps) {
     onChange(parsed);
   };
 
-  return <input type="number" {...rest} value={draft} onChange={handleChange} />;
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      {...rest}
+      value={draft}
+      onChange={handleChange}
+      onWheel={(e) => {
+        if (document.activeElement === e.currentTarget) e.currentTarget.blur();
+        rest.onWheel?.(e);
+      }}
+    />
+  );
 }

@@ -157,12 +157,25 @@ func (s *Scheduler) queueTrafficDNS(n *store.Node) {
 	_, _, used, budget := NodeRemainingTraffic(n)
 	next := dnsObservation{address: n.PublicIP, eligible: n.Enabled && !n.IsTrafficPaused && (budget == 0 || used < budget), coreA: n.CoreAHealthy, coreB: n.CoreBHealthy, used: used}
 	last, ok := q.observations[n.ID]
-	if ok && last == next {
-		return
+	stateChanged := !ok || last.eligible != next.eligible || last.coreA != next.coreA || last.coreB != next.coreB || last.address != next.address
+	if !stateChanged {
+		diff := next.used - last.used
+		if diff < 0 {
+			diff = -diff
+		}
+		minDelta := int64(64 << 20) // 64 MiB minimum delta to avoid re-evaluating LB on every 10s sample
+		if budget > 0 {
+			if onePct := budget / 100; onePct > 0 && onePct < minDelta {
+				minDelta = onePct
+			}
+		}
+		if diff < minDelta {
+			return
+		}
 	}
 	q.observations[n.ID] = next
 	reason := "traffic"
-	if !ok || last.eligible != next.eligible || last.coreA != next.coreA || last.coreB != next.coreB || last.address != next.address {
+	if stateChanged {
 		reason = "node_state"
 	}
 	q.scheduleLocked(dnsTarget{route.GroupID, true}, reason, time.Now())

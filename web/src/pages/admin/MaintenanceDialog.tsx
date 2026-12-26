@@ -36,7 +36,7 @@ export function MaintenanceDialog({node, close, refresh}: Props) {
   };
   return (
     <Modal open title={'维护设置 · ' + node.name} busy={busy} onClose={close} maxWidthClass="max-w-md"
-      subtitle="仅标记维护时段，服务、订阅授权和流量保护仍按现有配置运行。"
+      subtitle="仅用于状态标记，不影响代理服务与计费运行。"
       footer={<>
         {active && <button type="button" className="btn-secondary mr-auto" disabled={busy} onClick={() => void save(true)}>结束维护</button>}
         <button type="button" data-modal-dismiss className="btn-secondary" disabled={busy}>取消</button>
@@ -50,7 +50,7 @@ export function MaintenanceDialog({node, close, refresh}: Props) {
           <input type="text" className="input-field mt-1" maxLength={80} aria-describedby="reason-hint"
             value={reason} onChange={e => setReason(e.target.value)}/>
         </label>
-        <p id="reason-hint" className="text-xs text-amber-800 dark:text-amber-300">原因会显示在公开页，请勿填写 IP、密码等私密信息。</p>
+        <p id="reason-hint" className="text-xs text-amber-800 dark:text-amber-300">将公开展示，请勿含敏感信息。</p>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={mute} onChange={e => setMute(e.target.checked)}/>
           维护期间暂停上下线、进程崩溃和高负载告警

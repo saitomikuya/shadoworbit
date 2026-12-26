@@ -38,7 +38,6 @@ import { useToast } from '../../contexts/ToastContext';
 import { DNSStatus } from './DNSStatus';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { ActionMenu } from '../../components/ActionMenu';
 import { CopyButton } from '../../components/CopyButton';
 import { HealthPill, NodeStatusBadge } from '../../components/Badge';
 import { ByteSizeInput } from '../../components/ByteSizeInput';
@@ -654,21 +653,14 @@ export function LBGroupsPage() {
                     <Edit3 />
                     编辑
                   </button>
-                  <ActionMenu
-                    label="更多"
-                    ariaLabel={`更多操作 · ${g.name}`}
-                    items={[
-                      {
-                        key: 'delete-group',
-                        label: '删除负载均衡分组',
-                        description: '移除分组域名调度，不影响成员节点本身',
-                        icon: <Trash2 size={14} aria-hidden />,
-                        tone: 'danger',
-                        sectionLabel: '危险操作',
-                        onClick: () => setDeleteTarget(g),
-                      },
-                    ]}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(g)}
+                    className="btn-secondary text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                  >
+                    <Trash2 />
+                    删除
+                  </button>
                 </div>
               </div>
 
@@ -761,16 +753,16 @@ export function LBGroupsPage() {
                                 ? '恢复自动按剩余流量/优先级调度'
                                 : '暂停自动负载均衡，强制将 DNS 解析固定到此节点'
                             }
-                            className="inline-flex h-6 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 text-[11px] font-medium leading-none text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            className="inline-flex h-7 max-sm:min-h-[36px] items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 text-[11px] font-medium leading-none text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                           >
                             {isPinned ? (
                               <>
-                                <LockOpen className="h-3 w-3" /> 解除固定
+                                <LockOpen className="h-3 w-3" /> 解除锁定
                               </>
                             ) : (
                               <>
                                 <Lock className="h-3 w-3" />{' '}
-                                {isActive ? '固定当前（暂停均衡）' : '固定此节点'}
+                                {isActive ? '锁定当前' : '锁定节点'}
                               </>
                             )}
                           </button>
@@ -819,7 +811,6 @@ export function LBGroupsPage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title={editingId === null ? '新建负载均衡分组' : `编辑负载均衡分组 #${editingId}`}
-        subtitle="保存后会自动统一覆写组内所有节点的协议参数，并同步已授权用户。"
         maxWidthClass="max-w-3xl"
         footer={
           <>
@@ -834,27 +825,27 @@ export function LBGroupsPage() {
       >
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span>
-            保存后将同步各成员的 Snell、SS2022 和 DNS 解锁配置，各节点内部端口保持独立。
-          </span>
-          {editOpen && <GroupGrants members={form.member_node_ids} />}
+          <div className="min-w-0 flex-1 space-y-1">
+            <p>保存后将同步各成员的 Snell、SS2022 与解锁配置（内部端口保持独立）。</p>
+            {editOpen && <GroupGrants members={form.member_node_ids} />}
+          </div>
         </div>
 
-        <div className="mb-5 flex flex-wrap gap-1 border-b border-slate-200 pb-3 dark:border-slate-800">
+        <div className="mb-5 flex flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 sm:flex-wrap dark:border-slate-800">
           {(
             [
               ['basic', '基础与域名'],
-              ['members', '成员与均衡策略'],
+              ['members', '成员与策略'],
               ['snell', 'Snell + ShadowTLS'],
               ['ss', 'sing-box (SS2022)'],
-              ['dns', 'DNS / SOCKS5 解锁'],
+              ['dns', '解锁分流'],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setActiveTab(key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`shrink-0 rounded-lg px-3 py-1.5 max-sm:min-h-[38px] text-xs font-medium transition-colors ${
                 activeTab === key
                   ? 'bg-indigo-600 text-white dark:bg-indigo-500'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -1017,7 +1008,8 @@ export function LBGroupsPage() {
 
               {form.strategy === 'remaining_balance' && (
                 <ByteSizeInput
-                  label="防抖差值（候选节点剩余流量需领先当前节点至少该值才自动切换；离线/超限立即切换）"
+                  label="防抖差值"
+                  hint="候选节点剩余流量领先此值才切换（离线/超限立即切换）"
                   value={form.switch_diff_bytes}
                   onChange={(v) => setForm({ ...form, switch_diff_bytes: v })}
                   zeroText="0 = 只要领先即切换（受冷却时间限制）"
@@ -1026,7 +1018,7 @@ export function LBGroupsPage() {
 
               {form.strategy === 'weighted_multi' && (
                 <div className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200">
-                  华为云 DNS 将同时保留组内健康节点的 A 记录，并按各节点剩余可用流量比例自动计算 1–100 权重；离线或超限节点自动剔除。
+                  保留全部健康节点 A 记录，按剩余流量分配 1–100 权重。
                 </div>
               )}
 
@@ -1109,16 +1101,18 @@ export function LBGroupsPage() {
                               <button
                                 type="button"
                                 disabled={idx === 0}
+                                aria-label={`上移 ${n?.name || `节点 #${nid}`}`}
                                 onClick={() => moveMember(idx, -1)}
-                                className="rounded p-0.5 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-700"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-700"
                               >
                                 <ArrowUp className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
                                 disabled={idx === form.member_node_ids.length - 1}
+                                aria-label={`下移 ${n?.name || `节点 #${nid}`}`}
                                 onClick={() => moveMember(idx, 1)}
-                                className="rounded p-0.5 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-700"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-slate-700"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
@@ -1147,7 +1141,7 @@ export function LBGroupsPage() {
                   }
                   className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                 />
-                启用管理员 Snell + ShadowTLS v3 统一配置（自动同步至组内所有成员）
+                启用 Snell + ShadowTLS v3
               </label>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1480,7 +1474,7 @@ export function LBGroupsPage() {
         ) : logs.length === 0 ? (
           <p className="py-8 text-center text-sm text-slate-400">暂无 DNS 切换记录</p>
         ) : (
-          <div className="max-h-96 overflow-y-auto">
+          <div className="max-h-96 overflow-auto">
             <table className="min-w-full divide-y divide-slate-200 text-left text-xs dark:divide-slate-800">
               <thead className="sticky top-0 bg-white text-slate-500 dark:bg-slate-900">
                 <tr>

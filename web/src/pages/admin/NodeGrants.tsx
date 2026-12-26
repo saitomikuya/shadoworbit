@@ -34,18 +34,26 @@ export function NodeGrants({ mode, ids, onMode, onIds }: {
         ))}
       </div>
       {mode === 'selected' && (
-        <div className="grid max-h-40 grid-cols-2 gap-x-2 overflow-y-auto">
-          {users?.map(user => (
-            <label key={user.id} className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
-              <input type="checkbox" checked={ids.includes(user.id)}
-                onChange={e => onIds(e.target.checked ? [...ids, user.id] : ids.filter(id => id !== user.id))} />
-              <span className="truncate">{user.username}{user.enabled ? '' : ' · 已停用'}</span>
-            </label>
-          ))}
+        <div className="grid max-h-40 grid-cols-1 gap-x-2 overflow-y-auto sm:grid-cols-2">
+          {users === undefined ? (
+            <p className="col-span-full py-2 text-xs text-slate-500 dark:text-slate-400">正在加载用户列表…</p>
+          ) : users === null ? (
+            <p className="col-span-full py-2 text-xs text-rose-600 dark:text-rose-300">用户列表加载失败</p>
+          ) : users.length === 0 ? (
+            <p className="col-span-full py-2 text-xs text-slate-500 dark:text-slate-400">暂无可选用户</p>
+          ) : (
+            users.map(user => (
+              <label key={user.id} className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" checked={ids.includes(user.id)}
+                  onChange={e => onIds(e.target.checked ? [...ids, user.id] : ids.filter(id => id !== user.id))} />
+                <span className="truncate">{user.username}{user.enabled ? '' : ' · 已停用'}</span>
+              </label>
+            ))
+          )}
         </div>
       )}
       <p aria-live="polite" className="text-xs text-slate-600 dark:text-slate-300">
-        {users ? `将授权 \${mode === 'none' ? 0 : mode === 'all' ? users.length : ids.length} / \${users.length} 人`
+        {users ? `将授权 ${mode === 'none' ? 0 : mode === 'all' ? users.length : ids.length} / ${users.length} 人`
           : users === null ? '无法读取人数，请核对授权选项' : '正在统计用户'}
         。停用、过期或配额已用尽的用户仍受限制。
       </p>
@@ -58,9 +66,9 @@ export function GroupGrants({ members }: { members: number[] }) {
   const affected = users?.filter(u => u.node_ids.some(id => members.includes(id)));
   const expanded = affected?.filter(u => members.some(id => !u.node_ids.includes(id)));
   return (
-    <p className="mt-1 text-xs" role="status">
+    <p className="text-xs" role="status">
       {affected && expanded
-        ? `各成员将共享 \${affected.length} 人的授权，其中 \${expanded.length} 人的访问范围会扩大。已停用账号保持停用。`
+        ? `各成员将共享 ${affected.length} 人的授权，其中 ${expanded.length} 人的访问范围会扩大。已停用账号保持停用。`
         : users === null ? '授权预览不可用，保存会合并所有成员授权。' : '正在核对成员授权…'}
     </p>
   );

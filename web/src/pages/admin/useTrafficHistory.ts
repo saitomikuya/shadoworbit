@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import type { TrafficUsageLogQuery, TrafficUsageLogsResponse } from '../../types/api';
@@ -46,7 +46,7 @@ export function useTrafficHistory(query: TrafficUsageLogQuery) {
       setRefreshing(true);
       const cached = readCachedSnapshot(query);
       if (cached) {
-        setPage((prev) => prev ?? cached);
+        setPage(cached);
       }
     }
     setFailed(false);
@@ -90,7 +90,7 @@ export function useTrafficHistory(query: TrafficUsageLogQuery) {
     }
   }, [query, toast]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     void request();
     return () => current.current?.abort();
   }, [request]);

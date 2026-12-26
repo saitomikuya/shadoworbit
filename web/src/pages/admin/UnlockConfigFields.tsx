@@ -95,8 +95,7 @@ export function UnlockConfigFields({
           placeholder={'netflix.com\n^nflxvideo.net\n*.disneyplus.com'}
         />
         <p id={`${idPrefix}-extra_rules-hint`} className="mt-1 text-[11px] text-slate-500">
-          支持 <code>abc.com</code>（含主域与子域）、<code>^abc.com</code>（仅精确主域）、{' '}
-          <code>*.abc.com</code>（仅子域）。
+          <code>abc.com</code> 主域及子域 · <code>^abc.com</code> 仅主域 · <code>*.abc.com</code> 仅子域
         </p>
       </div>
 
@@ -104,7 +103,7 @@ export function UnlockConfigFields({
         <div className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
           <div>
             <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
-              解锁分流模式（二选一，共用上方规则组与额外规则）
+              分流模式
             </span>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
@@ -141,11 +140,7 @@ export function UnlockConfigFields({
           {mode === 'dns' ? (
             <>
               <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
-                提示：SS2022（sing-box）支持任意本地监听端口；Snell 内核仅支持标准{' '}
-                <code className="font-mono">53</code> 端口（写入{' '}
-                <code className="font-mono">dns = 127.0.0.1</code>）。如需 Snell 也走解锁分流，请确认宿主机{' '}
-                53 端口未被占用，并在系统设置中将“默认本地 DNS 回环监听端口”设为{' '}
-                <code className="font-mono">53</code>。
+                Snell 走解锁需将系统设置的本地 DNS 端口设为 <code className="font-mono">53</code>（SS2022 不限端口）。
               </div>
 
               <div>
@@ -165,9 +160,7 @@ export function UnlockConfigFields({
           ) : (
             <>
               <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
-                提示：SS2022（sing-box）原生通过 <code className="font-mono">socks</code> 出站将命中域名（含 TCP/UDP）自动分流至 SOCKS5 代理；
-                Snell 通道在宿主机 <code className="font-mono">127.0.0.1:53</code> 与{' '}
-                <code className="font-mono">127.0.0.1:80/443</code> 空闲时，Agent 会自动按需绑定本地 53 端口并启用内置 SNI/HTTP 转发器分流 HTTP/HTTPS 流量（无需修改全局本地 DNS 端口）。
+                SS2022 原生分流 TCP/UDP；Snell 需宿主机 <code className="font-mono">53/80/443</code> 空闲，由 Agent 自动启用 SNI 转发。
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -39,7 +39,7 @@ export function OverviewPage() {
       setLastUpdated(new Date());
     } catch (err) {
       if (!controller.signal.aborted) {
-        setError(err instanceof ApiError ? err.message : '加载失败，请检查连接。上次成功的数据会保留。');
+        setError(err instanceof ApiError ? err.message : '加载失败，已保留上次数据');
       }
     } finally {
       if (controller === current.current) {
@@ -54,37 +54,51 @@ export function OverviewPage() {
     return () => current.current?.abort();
   }, [load]);
 
-  const onlineCount = nodes.filter((n) => n.status === 'online').length;
-  const pausedCount = nodes.filter((n) => n.status === 'traffic_paused').length;
-  const offlineCount = nodes.filter((n) => n.status === 'offline').length;
+  const { onlineCount, pausedCount, offlineCount, rxTotal, txTotal } = useMemo(() => {
+    let online = 0, paused = 0, offline = 0, rx = 0, tx = 0;
+    for (const n of nodes) {
+      if (n.status === 'online') online++;
+      else if (n.status === 'traffic_paused') paused++;
+      else if (n.status === 'offline') offline++;
+      rx += n.rx_bps || 0;
+      tx += n.tx_bps || 0;
+    }
+    return { onlineCount: online, pausedCount: paused, offlineCount: offline, rxTotal: rx, txTotal: tx };
+  }, [nodes]);
   const activeUsers = overview?.users?.usable ?? '—';
-  const rxTotal = nodes.reduce((s, n) => s + (n.rx_bps || 0), 0);
-  const txTotal = nodes.reduce((s, n) => s + (n.tx_bps || 0), 0);
   const enabledHooks = overview?.webhooks?.enabled ?? '—';
+  const isPartialWarning = Boolean(error && overview && (!overview.users || !overview.webhooks));
   const hasSchedulerIssue = Boolean(
     health && (health.failed || health.lag_ms > 5000 || (overview?.pending_batches ?? 0) > 1)
   );
 
   return (
     <div className="space-y-4">
-      <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-3">
+      <div className="admin-sticky-header flex flex-wrap items-center justify-between gap-2.5">
         <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">系统概览</h1>
         <AutoRefreshControl
           onRefresh={load}
           loading={loading}
           defaultSeconds={5}
           lastUpdated={lastUpdated}
+          compact
         />
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            isPartialWarning
+              ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
+              : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300'
+          }`}
+        >
           {error}
         </div>
       )}
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 xl:grid-cols-4">
-        <div className="card p-3 sm:p-4">
+        <Link to="/admin/nodes" className="card p-3 sm:p-4 transition-colors hover:border-indigo-300 dark:hover:border-indigo-700">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">节点在线数</span>
             <Server className="h-4 w-4 shrink-0 text-indigo-500" />
@@ -95,9 +109,9 @@ export function OverviewPage() {
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {pausedCount} 暂停 · {offlineCount} 离线
           </p>
-        </div>
+        </Link>
 
-        <div className="card p-3 sm:p-4">
+        <Link to="/admin/users" className="card p-3 sm:p-4 transition-colors hover:border-emerald-300 dark:hover:border-emerald-700">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">用户数</span>
             <Users className="h-4 w-4 shrink-0 text-emerald-500" />
@@ -106,9 +120,9 @@ export function OverviewPage() {
             {activeUsers} <span className="text-xs font-normal text-slate-500">/ {overview?.users?.total ?? '—'} 可用</span>
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            累计已用：{overview?.users ? formatBytes(overview.users.used_bytes) : '暂未获取'}
+            累计已用：{overview?.users ? formatBytes(overview.users.used_bytes) : loading ? '—' : '暂不可用'}
           </p>
-        </div>
+        </Link>
 
         <div className="card p-3 sm:p-4">
           <div className="flex items-center justify-between">
@@ -165,11 +179,10 @@ export function OverviewPage() {
         <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            当前有 {pausedCount} 个节点因达到流量阈值而自动暂停，请前往{' '}
+            {pausedCount} 个节点已触发流量保护暂停 ·{' '}
             <Link to="/admin/nodes" className="font-semibold underline">
-              节点管理
-            </Link>{' '}
-            处理。
+              前往处理 →
+            </Link>
           </span>
         </div>
       )}
@@ -195,7 +208,12 @@ export function OverviewPage() {
                 <div key={n.id} className="space-y-2.5 p-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2 font-medium text-slate-900 dark:text-white">
-                      <span className="truncate text-sm font-semibold">{n.name}</span>
+                      <Link
+                        to={`/admin/nodes?syncNodeId=${n.id}`}
+                        className="truncate text-sm font-semibold hover:text-indigo-600 dark:hover:text-indigo-300"
+                      >
+                        {n.name}
+                      </Link>
                       {n.region_tag && (
                         <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                           {n.region_tag}
@@ -218,20 +236,29 @@ export function OverviewPage() {
                       )}
                     </div>
                   </div>
-                  <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                    <div>
-                      {n.region_tag || '未分区'} {n.agent_arch ? `(${n.agent_arch})` : ''}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      {n.enabled && n.snell_enabled && <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />}
-                      {n.enabled && n.ss_enabled && <HealthPill label="sing-box" healthy={n.core_b_healthy} />}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>
+                      {n.status === 'online' ? (
+                        <>
+                          <span className="text-emerald-600 dark:text-emerald-400">↓ {formatSpeed(n.rx_bps)}</span>
+                          <span className="mx-1 text-slate-400">/</span>
+                          <span className="text-indigo-600 dark:text-indigo-400">↑ {formatSpeed(n.tx_bps)}</span>
+                        </>
+                      ) : (
+                        '离线'
+                      )}
+                      {n.agent_arch ? ` · ${n.agent_arch}` : ''}
+                    </span>
+                    <span className="text-slate-600 dark:text-slate-300">
                       ↓ {formatBytes(n.cycle_rx_bytes)} / ↑ {formatBytes(n.cycle_tx_bytes)}
-                    </div>
+                    </span>
                   </div>
+                  {(n.enabled && (n.snell_enabled || n.ss_enabled)) && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {n.snell_enabled && <HealthPill label="Snell + ShadowTLS" healthy={n.core_a_healthy} />}
+                      {n.ss_enabled && <HealthPill label="sing-box" healthy={n.core_b_healthy} />}
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -265,7 +292,12 @@ export function OverviewPage() {
                   return (
                     <tr key={n.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                       <td className="px-4 py-2 font-medium whitespace-nowrap">
-                        {n.name}
+                        <Link
+                          to={`/admin/nodes?syncNodeId=${n.id}`}
+                          className="hover:text-indigo-600 dark:hover:text-indigo-300"
+                        >
+                          {n.name}
+                        </Link>
                         {n.region_tag && (
                           <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             {n.region_tag}

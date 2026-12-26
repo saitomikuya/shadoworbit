@@ -10,12 +10,16 @@ import { usePrivateDetail } from './usePrivateDetail';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { ActionMenu } from '../../components/ActionMenu';
+import { formatDateTime } from '../../utils/format';
 
 interface HeaderRow {
+  id: number;
   key: string;
   value: string;
 }
+
+let nextHeaderRowId = 1;
+const makeHeaderRow = (key = '', value = ''): HeaderRow => ({ id: nextHeaderRowId++, key, value });
 
 function parseCustomSecret(secret: string): { headers: HeaderRow[]; template: string } {
   if (!secret.trim()) return { headers: [], template: '' };
@@ -34,7 +38,7 @@ function parseCustomSecret(secret: string): { headers: HeaderRow[]; template: st
           parsed.headers && typeof parsed.headers === 'object' && !Array.isArray(parsed.headers)
             ? Object.entries(parsed.headers as Record<string, unknown>)
                 .filter(([, v]) => typeof v === 'string')
-                .map(([key, value]) => ({ key, value: String(value) }))
+                .map(([key, value]) => makeHeaderRow(key, String(value)))
             : [];
         const template = typeof parsed.template === 'string' ? parsed.template : '';
         return { headers, template };
@@ -42,7 +46,7 @@ function parseCustomSecret(secret: string): { headers: HeaderRow[]; template: st
 
       const headers = Object.entries(parsed)
         .filter(([, v]) => typeof v === 'string')
-        .map(([key, value]) => ({ key, value: String(value) }));
+        .map(([key, value]) => makeHeaderRow(key, String(value)));
       return { headers, template: '' };
     }
   } catch {
@@ -175,8 +179,10 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
       return;
     }
     setEvents((prev) => {
-      const withoutWild = prev.filter((x) => x !== '*' && x !== 'all');
-      return withoutWild.includes(ev) ? withoutWild.filter((x) => x !== ev) : [...withoutWild, ev];
+      if (prev.includes('*') || prev.includes('all')) {
+        return CANONICAL_WEBHOOK_EVENTS.filter((x) => x !== ev);
+      }
+      return prev.includes(ev) ? prev.filter((x) => x !== ev) : [...prev, ev];
     });
   };
 
@@ -267,10 +273,12 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Heading className={`${embedded ? 'text-lg' : 'text-xl'} font-bold text-slate-900 dark:text-white`}>
-          告警通知中心
-        </Heading>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {embedded ? (
+          <span className="text-xs text-slate-500 dark:text-slate-400">共 {channels.length} 个通道</span>
+        ) : (
+          <Heading className="text-xl font-bold text-slate-900 dark:text-white">告警通知中心</Heading>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -315,16 +323,17 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                         {w.enabled ? '已启用' : '已停用'}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-start gap-2">
+                    <div className="mt-1 flex items-center gap-1.5">
                       <p className="min-w-0 flex-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
                         {revealedIds[w.id] || w.url}
                       </p>
                       <button
                         type="button"
+                        data-input-adornment
                         onClick={() =>
                           void toggleReveal(w.id)
                         }
-                        className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                         title={revealedIds[w.id] ? '隐藏完整地址' : '显示完整地址'}
                         aria-label={revealedIds[w.id] ? '隐藏完整地址' : '显示完整地址'}
                       >
@@ -341,10 +350,10 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                 {w.delivery && (
                   <p className={w.delivery.error ? 'text-xs text-rose-700 dark:text-rose-300' : 'text-xs text-slate-600 dark:text-slate-300'}>
                     {{sending:'发送中', delivered:'投递成功', retrying:'等待重试', failed:'投递失败'}[w.delivery.state]}
-                    {' · '}{EVENT_LABELS[w.delivery.event] || w.delivery.event} · {new Date(w.delivery.updated).toLocaleString('zh-CN')}
+                    {' · '}{EVENT_LABELS[w.delivery.event] || w.delivery.event} · {formatDateTime(w.delivery.updated)}
                     {w.delivery.attempt > 1 && ' · 第 ' + w.delivery.attempt + ' 次尝试'}
                     {w.delivery.error && ' · ' + w.delivery.error}
-                    {w.delivery.next_retry && ' · 将于 ' + new Date(w.delivery.next_retry).toLocaleTimeString('zh-CN') + ' 重试'}
+                    {w.delivery.next_retry && ' · 重试于 ' + formatDateTime(w.delivery.next_retry)}
                   </p>
                 )}
                 {!!w.dropped_total && <p className="text-xs text-amber-800 dark:text-amber-300">
@@ -380,22 +389,14 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                   <Edit3 className="h-3.5 w-3.5" />
                   编辑
                 </button>
-                <ActionMenu
-                  size="sm"
-                  label="更多"
-                  ariaLabel={`更多操作 · ${w.name}`}
-                  items={[
-                    {
-                      key: 'delete-webhook',
-                      label: '删除通知通道',
-                      description: '停止向该 Webhook 推送告警事件',
-                      icon: <Trash2 size={14} aria-hidden />,
-                      tone: 'danger',
-                      sectionLabel: '危险操作',
-                      onClick: () => setDeleteTarget(w),
-                    },
-                  ]}
-                />
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(w)}
+                  className="btn-secondary text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </button>
               </div>
             </div>
           ))}
@@ -504,7 +505,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                   </label>
                   <button
                     type="button"
-                    onClick={() => setCustomHeaders((prev) => [...prev, { key: '', value: '' }])}
+                    onClick={() => setCustomHeaders((prev) => [...prev, makeHeaderRow()])}
                     className="btn-secondary px-2 py-1 text-xs"
                   >
                     + 添加请求头
@@ -515,7 +516,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                 ) : (
                   <div className="space-y-2">
                     {customHeaders.map((row, i) => (
-                      <div key={i} className="flex gap-2">
+                      <div key={row.id} className="flex flex-col gap-2 sm:flex-row">
                         <input
                           type="text"
                           className="input-field font-mono text-xs"
@@ -523,30 +524,33 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                           aria-label={'请求头名称 ' + (i + 1)} value={row.key}
                           onChange={(e) =>
                             setCustomHeaders((prev) =>
-                              prev.map((r, idx) => (idx === i ? { ...r, key: e.target.value } : r))
+                              prev.map((r) => (r.id === row.id ? { ...r, key: e.target.value } : r))
                             )
                           }
                         />
-                        <input
-                          type="text"
-                          className="input-field font-mono text-xs"
-                          placeholder="值"
-                          aria-label={'请求头值 ' + (i + 1)} value={row.value}
-                          onChange={(e) =>
-                            setCustomHeaders((prev) =>
-                              prev.map((r, idx) => (idx === i ? { ...r, value: e.target.value } : r))
-                            )
-                          }
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCustomHeaders((prev) => prev.filter((_, idx) => idx !== i))
-                          }
-                          className="btn-danger px-2.5 py-1 text-xs"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex min-w-0 flex-1 gap-2">
+                          <input
+                            type="text"
+                            className="input-field font-mono text-xs"
+                            placeholder="值"
+                            aria-label={'请求头值 ' + (i + 1)} value={row.value}
+                            onChange={(e) =>
+                              setCustomHeaders((prev) =>
+                                prev.map((r) => (r.id === row.id ? { ...r, value: e.target.value } : r))
+                              )
+                            }
+                          />
+                          <button
+                            type="button"
+                            aria-label={'删除请求头 ' + (i + 1)}
+                            onClick={() =>
+                              setCustomHeaders((prev) => prev.filter((r) => r.id !== row.id))
+                            }
+                            className="btn-danger shrink-0 px-2.5"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -555,7 +559,7 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
 
               <div>
                 <label htmlFor="webhooks-customtemplate" className="mb-1 block text-xs font-medium">
-                  自定义 JSON 请求体模板（Go <code>text/template</code> 语法，输出须为合法 JSON）
+                  自定义 JSON 请求体模板（Go <code>text/template</code>）
                 </label>
                 <textarea id="webhooks-customtemplate"
                   rows={4}
@@ -564,9 +568,12 @@ export function WebhooksSection({ embedded = false }: { embedded?: boolean }) {
                   onChange={(e) => setCustomTemplate(e.target.value)}
                   placeholder='{"event":"{{jsonEscape .Type}}","title":"{{jsonEscape .HeaderTitle}}","message":"{{jsonEscape .Message}}"}'
                 />
-                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  可用字段：<code>.Type</code>、<code>.EventLabel</code>、<code>.Severity</code>、<code>.SeverityTag</code>、<code>.Status</code>、<code>.StatusLabel</code>、<code>.HeaderTitle</code>、<code>.Title</code>、<code>.Message</code>、<code>.Detail</code>、<code>.TargetType</code>、<code>.TargetID</code>、<code>.TargetName</code>、<code>.TargetDisplay</code>、<code>.Resolved</code>、<code>.LocalTime</code>、<code>.TimestampRFC3339</code>、<code>.TimestampUnix</code>；函数：<code>jsonEscape</code>、<code>jsonQuote</code>、<code>toJSON</code>。
-                </p>
+                <details className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <summary className="cursor-pointer font-medium hover:text-indigo-600 dark:hover:text-indigo-300">查看可用模板变量</summary>
+                  <p className="mt-1 leading-relaxed">
+                    字段：<code>.Type</code>、<code>.EventLabel</code>、<code>.Severity</code>、<code>.SeverityTag</code>、<code>.Status</code>、<code>.StatusLabel</code>、<code>.HeaderTitle</code>、<code>.Title</code>、<code>.Message</code>、<code>.Detail</code>、<code>.TargetType</code>、<code>.TargetID</code>、<code>.TargetName</code>、<code>.TargetDisplay</code>、<code>.Resolved</code>、<code>.LocalTime</code>、<code>.TimestampRFC3339</code>、<code>.TimestampUnix</code>；函数：<code>jsonEscape</code>、<code>jsonQuote</code>、<code>toJSON</code>。
+                  </p>
+                </details>
               </div>
             </div>
           )}

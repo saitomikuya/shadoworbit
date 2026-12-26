@@ -127,7 +127,7 @@ INSERT INTO users (
 
 // GetUserByID fetches a user by primary key.
 func (s *Store) GetUserByID(ctx context.Context, id int64) (*User, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id)
+	row := s.readDB().QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id)
 	return scanUser(row)
 }
 
@@ -136,7 +136,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, 
 	if username == "" {
 		return nil, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE username = ?`, username)
+	row := s.readDB().QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE username = ?`, username)
 	return scanUser(row)
 }
 
@@ -145,13 +145,13 @@ func (s *Store) GetUserBySubToken(ctx context.Context, subToken string) (*User, 
 	if subToken == "" {
 		return nil, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE sub_token = ?`, subToken)
+	row := s.readDB().QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE sub_token = ?`, subToken)
 	return scanUser(row)
 }
 
 // ListUsers returns all users ordered by id ASC.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+userColumns+` FROM users ORDER BY id ASC`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT `+userColumns+` FROM users ORDER BY id ASC`)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}

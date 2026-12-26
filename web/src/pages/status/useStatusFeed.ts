@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, buildPublicWsUrl } from '../../api/client';
+import { getPublicStatus, buildPublicWsUrl } from '../../api/public';
 import type { PublicNodeView, PublicStatusSnapshot } from '../../types/api';
 
 type Connection = 'connecting' | 'live' | 'polling' | 'offline';
@@ -66,7 +66,7 @@ export function useStatusFeed() {
       lastCheck = Date.now();
       setRefreshing(true);
       try {
-        const next = await api.getPublicStatus(controller.signal);
+        const next = await getPublicStatus(controller.signal);
         if (!controller.signal.aborted && pending === controller) accept(next, false);
       } catch {
         if (!stopped && (!controller.signal.aborted || controller.signal.reason === 'timeout')) {
@@ -102,7 +102,7 @@ export function useStatusFeed() {
       socket.onclose = () => {
         if (stopped || socket !== ws) return;
         ws = undefined;
-        setConnection('offline');
+        setConnection(current ? 'polling' : 'offline');
         void check();
         reconnect();
       };

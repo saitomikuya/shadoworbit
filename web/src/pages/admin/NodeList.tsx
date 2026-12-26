@@ -42,6 +42,15 @@ export function useNodeList(nodes: NodeDTO[], loading: boolean, target: number) 
   const [view, setView] = useState(target ? defaults : last.current);
   const restore = useRef(true);
   const latest = useRef(view);
+  // When navigating to /admin/nodes?syncNodeId=X while already mounted, clear filters and reveal target.
+  const prevTargetRef = useRef(target);
+  useLayoutEffect(() => {
+    if (target && target !== prevTargetRef.current) {
+      setView(defaults);
+      restore.current = true;
+    }
+    prevTargetRef.current = target;
+  }, [target]);
   useLayoutEffect(() => { latest.current = view; }, [view]);
   useLayoutEffect(() => () => { last.current = {...latest.current, scrollY: window.scrollY}; }, [last]);
   useLayoutEffect(() => {
@@ -79,8 +88,8 @@ export function useNodeList(nodes: NodeDTO[], loading: boolean, target: number) 
   const patch = (edits: Partial<View>) => setView(old => ({...old, ...edits}));
   const clear = () => patch({search: '', status: 'all', region: null});
   return { ...data, view, patch, clear,
-    toggleRow: (id: number) => patch({rows: toggle(view.rows, id)}),
-    toggleGroup: (id: number) => patch({groups: toggle(view.groups, id)}),
+    toggleRow: (id: number) => setView(old => ({...old, rows: toggle(old.rows, id)})),
+    toggleGroup: (id: number) => setView(old => ({...old, groups: toggle(old.groups, id)})),
   };
 }
 
@@ -187,7 +196,7 @@ export function NodeSummary({node: n, expanded, toggle}: {node: NodeDTO; expande
       </span>
       <NodeHealthBadge node={n}/>
       {applied && isOnline ? (
-        <span className="font-mono text-xs" title={`配置已同步 (${n.reported_config_revision}/${n.config_revision})`}>
+        <span className="whitespace-nowrap font-mono text-xs" title={`配置已同步 (${n.reported_config_revision}/${n.config_revision})`}>
           <span className="text-emerald-600 dark:text-emerald-400">↓{formatSpeed(n.rx_bps)}</span>
           <span className="mx-1 text-slate-400">·</span>
           <span className="text-indigo-600 dark:text-indigo-400">↑{formatSpeed(n.tx_bps)}</span>

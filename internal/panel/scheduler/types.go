@@ -14,7 +14,7 @@ import (
 
 const (
 	defaultSweepInterval           = 15 * time.Second
-	defaultTrafficLogPruneInterval = 1 * time.Minute
+	defaultTrafficLogPruneInterval = 5 * time.Minute
 	defaultGitHubAPIBaseURL        = "https://api.github.com"
 	defaultHTTPTimeout             = 20 * time.Second
 	defaultWarningThresholdPercent = 85

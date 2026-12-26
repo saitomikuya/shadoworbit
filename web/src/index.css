@@ -39,7 +39,7 @@
     @apply inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-rose-600 px-3 text-xs font-medium leading-none text-white shadow-sm transition-colors hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500/40 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0;
   }
   .admin-sticky-header {
-    @apply sticky top-14 z-10 -mx-3 -mt-3 border-b border-slate-200/80 bg-slate-50/95 px-3 py-2.5 backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/95 sm:-mx-5 sm:-mt-5 sm:px-5 sm:py-3 lg:-mx-6 lg:-mt-6 lg:px-6;
+    @apply sm:sticky sm:top-14 z-10 -mx-3 -mt-3 border-b border-slate-200/80 bg-slate-50/95 px-3 py-2.5 backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/95 sm:-mx-5 sm:-mt-5 sm:px-5 sm:py-3 lg:-mx-6 lg:-mt-6 lg:px-6;
   }
 }
 
@@ -72,24 +72,31 @@
 @media (max-width: 639px) {
   .dialog-panel { max-height: 100%; }
   .input-field { font-size: 1rem; }
-  .user-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(44px, 1fr)) repeat(3, 44px);
-    max-width: 22rem;
-    margin-inline-start: auto;
+  input.input-field,
+  select.input-field {
+    height: 44px;
+    min-height: 44px;
+    padding-top: 0;
+    padding-bottom: 0;
+    line-height: normal;
   }
-  .user-actions > button { padding-inline: 2px; gap: 4px; }
-  :is(.btn-primary, .btn-secondary, .btn-danger, .input-field, button[aria-label], nav a) {
-    height: auto;
+  .user-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  :is(.btn-primary, .btn-secondary, .btn-danger, .input-field, nav a) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  button[aria-label]:not([data-toast-close]):not([data-input-adornment]) {
     min-height: 44px;
     min-width: 44px;
   }
   .dialog-panel footer { gap: 6px; padding: 10px 12px; }
   .dialog-panel footer button { padding-inline: 12px; }
   label:has(> input:is([type="radio"],[type="checkbox"])) { min-height: 40px; }
-}
-@media (max-width: 359px) {
-  .user-actions > button:nth-child(-n+2) svg { display: none; }
 }
 :where(button, input, a, textarea, select, summary, [tabindex]):focus-visible {
   outline: 3px solid #4338ca;
@@ -116,6 +123,51 @@ html:not(.dark) :is(.text-indigo-500, .text-indigo-600) { color: #4338ca; }
 .dark .input-field::placeholder { color: #b3c0d6; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* Shared filter dialog tokens (used by both StatusPage and Admin NodeList). */
+.so-filters {
+  --so-surface: #fff;
+  --so-ink: #172039;
+  --so-muted: #525f78;
+  --so-line: #dce3ef;
+  --so-accent: #4338ca;
+  --so-tint: #edf0ff;
+  --so-number: #2c3750;
+  color: var(--so-ink);
+  font-variant-numeric: tabular-nums;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.dark .so-filters {
+  --so-surface: #111c30;
+  --so-ink: #f2f5ff;
+  --so-muted: #b3c0d6;
+  --so-line: #2a3a53;
+  --so-accent: #b9c1ff;
+  --so-tint: #222c54;
+  --so-number: #dbe4f9;
+}
+.so-filters fieldset { margin-bottom: 12px; min-width: 0; }
+.so-filters legend { font-size: .9rem; font-weight: 600; }
+.so-filters button {
+  border: 1px solid var(--so-line);
+  background: var(--so-surface);
+  color: var(--so-number);
+  padding: 0 12px;
+  min-height: 44px;
+  margin: 8px 8px 0 0;
+  border-radius: 10px;
+  max-width: 100%;
+  touch-action: manipulation;
+}
+.so-filters button[aria-pressed=true] {
+  background: var(--so-tint);
+  color: var(--so-accent);
+  border-color: var(--so-accent);
+}
+@media (hover:hover) {
+  .so-filters button:hover { background: var(--so-tint); color: var(--so-accent); border-color: var(--so-accent); }
 }
 
 .node-toolbar { padding-top: 10px; padding-bottom: 10px; }

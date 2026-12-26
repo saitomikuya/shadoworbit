@@ -57,8 +57,7 @@ type Hub struct {
 	offlinePending map[int64]time.Time
 	offlineAlerted map[int64]bool
 
-	statusLocksMu sync.Mutex
-	statusLocks   map[int64]*sync.Mutex
+	statusLocks [128]sync.Mutex
 
 	publicMu        sync.Mutex
 	publicClients   map[uint64]*publicClient
@@ -94,7 +93,6 @@ func NewHub(st *store.Store, notifier AlertNotifier, opts ...Option) *Hub {
 		kernelUpdates:     make(map[int64]KernelUpdateStatus),
 		offlinePending:    make(map[int64]time.Time),
 		offlineAlerted:    make(map[int64]bool),
-		statusLocks:       make(map[int64]*sync.Mutex),
 		publicClients:     make(map[uint64]*publicClient),
 		publicDirtyCh:     make(chan struct{}, 1),
 		publicMetricsCh:   make(chan struct{}, 1), publicBuild: make(chan struct{}, 1), publicEpoch: rand.Text(),
@@ -286,18 +284,14 @@ func (h *Hub) getSession(nodeID int64) *agentSession {
 	return sess
 }
 
-// nodeStatusLock returns the per-node mutex used to serialize DB connection-status
-// transitions. Lock ordering invariant: ALWAYS acquire nodeStatusMu OUTSIDE h.mu
-// (never acquire nodeStatusMu while holding h.mu).
+// nodeStatusLock returns the striped mutex used to serialize DB connection-status
+// transitions. Lock ordering invariant: ALWAYS acquire nodeStatusMu OUTSIDE h.mu.
 func (h *Hub) nodeStatusLock(nodeID int64) *sync.Mutex {
-	h.statusLocksMu.Lock()
-	mu, ok := h.statusLocks[nodeID]
-	if !ok {
-		mu = &sync.Mutex{}
-		h.statusLocks[nodeID] = mu
+	idx := nodeID % int64(len(h.statusLocks))
+	if idx < 0 {
+		idx = -idx
 	}
-	h.statusLocksMu.Unlock()
-	return mu
+	return &h.statusLocks[idx]
 }
 
 func (h *Hub) nextReqID() string {

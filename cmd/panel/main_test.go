@@ -28,8 +28,20 @@ func TestParseConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseConfig failed: %v", err)
 		}
-		if cfg.ListenAddr != ":8080" || cfg.DBPath != "./data/panel.db" || cfg.WebhookBlockPrivateIPs {
+		if cfg.ListenAddr != ":8080" || cfg.DBPath != "./data/panel.db" || !cfg.WebhookBlockPrivateIPs {
 			t.Fatalf("unexpected defaults: %+v", cfg)
+		}
+	})
+
+	t.Run("webhook block private ips override false", func(t *testing.T) {
+		cfg, err := ParseConfig(nil, func(k string) string {
+			if k == "WEBHOOK_BLOCK_PRIVATE_IPS" {
+				return "false"
+			}
+			return ""
+		})
+		if err != nil || cfg.WebhookBlockPrivateIPs {
+			t.Fatalf("expected WEBHOOK_BLOCK_PRIVATE_IPS=false override, got %+v err=%v", cfg, err)
 		}
 	})
 

@@ -63,7 +63,7 @@ export const test = base.extend<{admin: Page}, {panel: Panel}>({
     const panel = {url:'http://' + bind, password:randomBytes(20).toString('hex')};
     const proc = spawn(resolve(process.env.PANEL_BINARY), ['-listen', bind, '-db', join(folder, 'panel.db')], {
       cwd:folder, stdio:'ignore', env:{HOME:folder, PATH:process.env.PATH, TZ:'Asia/Shanghai',
-        ADMIN_INITIAL_PASS:panel.password, GITHUB_API_URL:'http://127.0.0.1:1'},
+        ADMIN_INITIAL_PASS:panel.password, GITHUB_API_URL:'http://127.0.0.1:1', WEBHOOK_BLOCK_PRIVATE_IPS:'false'},
     });
     const stopped = once(proc, 'exit');
     try {

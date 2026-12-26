@@ -6,12 +6,32 @@ export function parseSocks5Url(raw: string): Socks5UnlockConfig | null {
     return null;
   }
   try {
-    const normalized = trimmed.replace(/^socks5h?:\/\//i, 'http://');
-    const url = new URL(normalized);
-    if (!url.hostname || !url.port) {
+    const schemeMatch = trimmed.match(/^socks5h?:\/\//i);
+    if (!schemeMatch) return null;
+    const withoutScheme = trimmed.slice(schemeMatch[0].length);
+    const authority = withoutScheme.split(/[/?#]/, 1)[0];
+    if (!authority) return null;
+    const atIdx = authority.lastIndexOf('@');
+    const hostPort = atIdx >= 0 ? authority.slice(atIdx + 1) : authority;
+    let rawPort = '';
+    if (hostPort.startsWith('[')) {
+      const closeBracket = hostPort.indexOf(']');
+      if (closeBracket < 0) return null;
+      const afterBracket = hostPort.slice(closeBracket + 1);
+      if (afterBracket.startsWith(':')) rawPort = afterBracket.slice(1);
+    } else {
+      const colonIdx = hostPort.lastIndexOf(':');
+      if (colonIdx >= 0) rawPort = hostPort.slice(colonIdx + 1);
+    }
+    if (!rawPort || !/^\d+$/.test(rawPort)) {
       return null;
     }
-    const port = Number(url.port);
+    const normalized = trimmed.replace(/^socks5h?:\/\//i, 'http://');
+    const url = new URL(normalized);
+    if (!url.hostname) {
+      return null;
+    }
+    const port = Number(rawPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       return null;
     }
@@ -59,7 +79,8 @@ export function validateUnlockConfig(
   if (password && !username) {
     return '填写 SOCKS5 密码时必须同时填写用户名';
   }
-  if (username.length > 255 || password.length > 255) {
+  const encoder = new TextEncoder();
+  if (encoder.encode(username).length > 255 || encoder.encode(password).length > 255) {
     return 'SOCKS5 用户名和密码长度不能超过 255 字节';
   }
   return null;

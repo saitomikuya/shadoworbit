@@ -75,7 +75,8 @@ func hasStatsBuildTag(out string) bool {
 // here is the one that will actually be used for the restart.
 func (s *Supervisor) CheckStagedConfig(ctx context.Context, req protocol.ServerKernelUpdate, path, version string) error {
 	wanted := strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
-	if wanted == "" || strings.TrimPrefix(strings.TrimSpace(version), "v") != wanted {
+	gotVer := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if wanted == "" || (gotVer != wanted && !(req.Kernel == protocol.KernelSnellServer && strings.EqualFold(gotVer, "unknown"))) {
 		return errors.New("probed version does not match the requested version")
 	}
 	s.mu.RLock()

@@ -30,7 +30,7 @@ RUN set -eu; \
     cd /tmp/sing-box-src; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
         go build -trimpath \
-        -tags "with_v2ray_api,with_utls,with_gvisor,with_quic,with_clash_api" \
+        -tags "with_v2ray_api" \
         -ldflags="-s -w -X github.com/sagernet/sing-box/constant.Version=${SING_BOX_VERSION}" \
         -o /out/sing-box ./cmd/sing-box; \
     rm -rf /tmp/sing-box-src

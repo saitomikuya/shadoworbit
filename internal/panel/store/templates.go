@@ -70,7 +70,7 @@ VALUES (?, ?, ?, ?, ?, ?)`,
 
 // GetSubTemplateByID fetches a subscription template by ID.
 func (s *Store) GetSubTemplateByID(ctx context.Context, id int64) (*SubTemplate, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.readDB().QueryRowContext(ctx,
 		`SELECT id, name, client_type, content, is_default, created_at, updated_at FROM sub_templates WHERE id = ?`,
 		id,
 	)
@@ -79,7 +79,7 @@ func (s *Store) GetSubTemplateByID(ctx context.Context, id int64) (*SubTemplate,
 
 // GetDefaultSubTemplate fetches the default subscription template for clientType.
 func (s *Store) GetDefaultSubTemplate(ctx context.Context, clientType string) (*SubTemplate, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.readDB().QueryRowContext(ctx,
 		`SELECT id, name, client_type, content, is_default, created_at, updated_at FROM sub_templates WHERE client_type = ? AND is_default = 1`,
 		clientType,
 	)
@@ -93,11 +93,11 @@ func (s *Store) ListSubTemplates(ctx context.Context, clientType string) ([]SubT
 		err  error
 	)
 	if clientType == "" {
-		rows, err = s.db.QueryContext(ctx,
+		rows, err = s.readDB().QueryContext(ctx,
 			`SELECT id, name, client_type, content, is_default, created_at, updated_at FROM sub_templates ORDER BY client_type ASC, is_default DESC, id ASC`,
 		)
 	} else {
-		rows, err = s.db.QueryContext(ctx,
+		rows, err = s.readDB().QueryContext(ctx,
 			`SELECT id, name, client_type, content, is_default, created_at, updated_at FROM sub_templates WHERE client_type = ? ORDER BY is_default DESC, id ASC`,
 			clientType,
 		)

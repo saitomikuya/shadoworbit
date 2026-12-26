@@ -5,7 +5,6 @@ import type { DNSRuleGroup } from '../../types/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/Modal';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { ActionMenu } from '../../components/ActionMenu';
 import { DNSInspector } from './DNSInspector';
 import { formatDateTime } from '../../utils/format';
 
@@ -107,10 +106,12 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Heading className={`${embedded ? 'text-lg' : 'text-xl'} font-bold text-slate-900 dark:text-white`}>
-          DNS 解锁规则组
-        </Heading>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {embedded ? (
+          <span className="text-xs text-slate-500 dark:text-slate-400">共 {groups.length} 个规则组</span>
+        ) : (
+          <Heading className="text-xl font-bold text-slate-900 dark:text-white">DNS 解锁规则组</Heading>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void load()} className="btn-secondary" disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -157,25 +158,16 @@ export function DnsRulesSection({ embedded = false }: { embedded?: boolean }) {
               <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
                 <span className="text-[11px] text-slate-400">更新于 {formatDateTime(g.updated_at)}</span>
                 <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={() => openEdit(g)} className="btn-secondary px-2.5 py-1 text-xs">
+                  <button type="button" onClick={() => openEdit(g)} className="btn-secondary">
                     <Edit3 className="h-3.5 w-3.5" /> 编辑
                   </button>
-                  <ActionMenu
-                    size="sm"
-                    label="更多"
-                    ariaLabel={`更多操作 · ${g.name}`}
-                    items={[
-                      {
-                        key: 'delete-rule-group',
-                        label: '删除规则组',
-                        description: '解除关联节点绑定并移除规则列表',
-                        icon: <Trash2 size={14} aria-hidden />,
-                        tone: 'danger',
-                        sectionLabel: '危险操作',
-                        onClick: () => setDeleteTarget(g),
-                      },
-                    ]}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(g)}
+                    className="btn-secondary text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> 删除
+                  </button>
                 </div>
               </div>
             </div>

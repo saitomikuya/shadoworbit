@@ -662,7 +662,7 @@ WHERE id = ?`,
 
 // GetLBGroupByID fetches one load-balancing group and its ordered members.
 func (s *Store) GetLBGroupByID(ctx context.Context, id int64) (*LBGroup, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+lbGroupColumns+` FROM lb_groups WHERE id = ?`, id)
+	row := s.readDB().QueryRowContext(ctx, `SELECT `+lbGroupColumns+` FROM lb_groups WHERE id = ?`, id)
 	grp, err := scanLBGroup(row)
 	if err != nil {
 		return nil, err
@@ -681,7 +681,7 @@ func (s *Store) GetLBGroupByNodeID(ctx context.Context, nodeID int64) (*LBGroup,
 		return nil, ErrNotFound
 	}
 	var groupID int64
-	err := s.db.QueryRowContext(ctx, `SELECT group_id FROM lb_group_members WHERE node_id = ?`, nodeID).Scan(&groupID)
+	err := s.readDB().QueryRowContext(ctx, `SELECT group_id FROM lb_group_members WHERE node_id = ?`, nodeID).Scan(&groupID)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
@@ -689,7 +689,7 @@ func (s *Store) GetLBGroupByNodeID(ctx context.Context, nodeID int64) (*LBGroup,
 }
 
 func (s *Store) listLBGroupMembers(ctx context.Context, groupID int64) ([]LBGroupMember, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT group_id, node_id, priority, created_at
 FROM lb_group_members
 WHERE group_id = ?
@@ -721,7 +721,7 @@ ORDER BY priority ASC, node_id ASC`, groupID)
 
 // ListLBGroups returns all load-balancing groups ordered by sort_order ASC, id ASC with members.
 func (s *Store) ListLBGroups(ctx context.Context) ([]LBGroup, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+lbGroupColumns+` FROM lb_groups ORDER BY sort_order ASC, id ASC`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT `+lbGroupColumns+` FROM lb_groups ORDER BY sort_order ASC, id ASC`)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
@@ -746,7 +746,7 @@ func (s *Store) ListLBGroups(ctx context.Context) ([]LBGroup, error) {
 		return groups, nil
 	}
 
-	mRows, err := s.db.QueryContext(ctx, `
+	mRows, err := s.readDB().QueryContext(ctx, `
 SELECT group_id, node_id, priority, created_at
 FROM lb_group_members
 ORDER BY group_id ASC, priority ASC, node_id ASC`)
@@ -778,7 +778,7 @@ ORDER BY group_id ASC, priority ASC, node_id ASC`)
 
 // ListNodeLBGroupMembership returns a map of node_id -> LBGroupSummary for quick lookup.
 func (s *Store) ListNodeLBGroupMembership(ctx context.Context) (map[int64]LBGroupSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT m.node_id, g.id, g.name, g.enabled, g.dns_domain
 FROM lb_group_members m
 INNER JOIN lb_groups g ON g.id = m.group_id`)
@@ -957,7 +957,7 @@ func (s *Store) ListLBSwitchLogs(ctx context.Context, groupID int64, limit int) 
 	if limit > 200 {
 		limit = 200
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT id, group_id, event_type, from_node_id, to_node_id, from_ips, to_ips, reason, created_at
 FROM lb_switch_logs
 WHERE group_id = ?
@@ -1293,5 +1293,6 @@ ORDER BY priority ASC, node_id ASC`, groupID)
 	if err != nil {
 		return nil, err
 	}
+	s.history.invalidate()
 	return result, nil
 }

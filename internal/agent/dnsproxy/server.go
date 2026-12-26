@@ -411,8 +411,10 @@ func (s *Server) startInstance(host string, port int) (*runningInstance, error) 
 	for !udpDone || !tcpDone {
 		select {
 		case <-udpReady:
+			udpReady = nil
 			udpDone = true
 		case <-tcpReady:
+			tcpReady = nil
 			tcpDone = true
 		case startErr := <-errCh:
 			_ = pc.Close()
@@ -744,6 +746,9 @@ func exchangeUpstream(parent context.Context, r *dns.Msg, addr string, isTCP boo
 func finalizeAndWrite(w dns.ResponseWriter, req *dns.Msg, resp *dns.Msg, isTCP bool) {
 	resp.Id = req.Id
 	resp.Compress = true
+	if req.IsEdns0() != nil && resp.IsEdns0() == nil {
+		copyEdns0Option(req, resp)
+	}
 	if !isTCP {
 		maxSize := dns.MinMsgSize
 		if opt := req.IsEdns0(); opt != nil && int(opt.UDPSize()) > maxSize {

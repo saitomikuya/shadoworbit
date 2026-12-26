@@ -374,7 +374,7 @@ INSERT INTO nodes (
 
 // GetNodeByID fetches a node by primary key.
 func (s *Store) GetNodeByID(ctx context.Context, id int64) (*Node, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE id = ?`, id)
+	row := s.readDB().QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE id = ?`, id)
 	return scanNode(row)
 }
 
@@ -383,13 +383,13 @@ func (s *Store) GetNodeByTokenHash(ctx context.Context, tokenHash string) (*Node
 	if tokenHash == "" {
 		return nil, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE token_hash = ?`, tokenHash)
+	row := s.readDB().QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE token_hash = ?`, tokenHash)
 	return scanNode(row)
 }
 
 // ListNodes returns all nodes ordered by sort_order ASC, id ASC.
 func (s *Store) ListNodes(ctx context.Context) ([]Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY sort_order ASC, id ASC`)
+	rows, err := s.readDB().QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY sort_order ASC, id ASC`)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
@@ -941,6 +941,7 @@ UPDATE nodes SET
     cycle_tx_bytes = 0,
     is_traffic_paused = 0,
     paused_reason = '',
+    config_revision = CASE WHEN is_traffic_paused = 1 THEN config_revision + 1 ELSE config_revision END,
     status = CASE
         WHEN status = 'traffic_paused' THEN
             CASE WHEN last_seen_at IS NOT NULL AND last_seen_at >= ? THEN 'online' ELSE 'offline' END
@@ -1019,6 +1020,7 @@ WHERE id = ?`,
 UPDATE nodes SET
     is_traffic_paused = 0,
     paused_reason = '',
+    config_revision = CASE WHEN is_traffic_paused = 1 THEN config_revision + 1 ELSE config_revision END,
     status = CASE
         WHEN status = 'traffic_paused' THEN
             CASE WHEN last_seen_at IS NOT NULL AND last_seen_at >= ? THEN 'online' ELSE 'offline' END

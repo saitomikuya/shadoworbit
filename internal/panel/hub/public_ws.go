@@ -285,6 +285,13 @@ func (h *Hub) InvalidatePublicSnapshot() {
 	h.publicCacheMu.Unlock()
 }
 
+const (
+	maxPublicWSConnections = 256
+	maxPublicWSReadLimit   = 512
+	publicWSPingInterval   = 30 * time.Second
+	publicWSPingTimeout    = 10 * time.Second
+)
+
 // ServePublicWS upgrades an unauthenticated visitor WebSocket, immediately pushes
 // a redacted PublicStatusSnapshot, and streams debounced updates without blocking on slow clients.
 func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +310,14 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	defer h.wg.Done()
 
+	h.publicMu.Lock()
+	tooMany := len(h.publicClients) >= maxPublicWSConnections
+	h.publicMu.Unlock()
+	if tooMany {
+		http.Error(w, "too many connections", http.StatusServiceUnavailable)
+		return
+	}
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 	})
@@ -310,7 +325,7 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 		h.logger.Debug("hub: public ws accept failed", "err", err)
 		return
 	}
-	conn.SetReadLimit(h.readLimit)
+	conn.SetReadLimit(maxPublicWSReadLimit)
 
 	ctx, cancel := context.WithCancel(h.baseCtx)
 	client := &publicClient{
@@ -338,7 +353,7 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 	h.publicMu.Unlock()
 
 	if servedVer == 0 || h.publicVersion.Load() != servedVer {
-		h.triggerPublicBroadcast()
+		h.triggerPublicMetrics()
 	}
 
 	defer func() {
@@ -356,6 +371,26 @@ func (h *Hub) ServePublicWS(w http.ResponseWriter, r *http.Request) {
 		for {
 			if _, _, err := conn.Read(ctx); err != nil {
 				return
+			}
+		}
+	}()
+
+	go func() {
+		ticker := time.NewTicker(publicWSPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				pctx, pcancel := context.WithTimeout(ctx, publicWSPingTimeout)
+				err := conn.Ping(pctx)
+				pcancel()
+				if err != nil {
+					cancel()
+					_ = conn.CloseNow()
+					return
+				}
 			}
 		}
 	}()

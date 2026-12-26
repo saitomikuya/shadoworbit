@@ -578,13 +578,13 @@ func (s *Store) ListUserNodeTraffic(ctx context.Context, userID int64) ([]UserNo
 		return nil, fmt.Errorf("%w: user_id must be positive", ErrInvalidArgument)
 	}
 	var exists int
-	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = ?`, userID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, mapSQLiteErr(err)
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT n.id, n.name, n.region_tag, unt.up_bytes, unt.down_bytes
 FROM user_node_traffic unt
 JOIN nodes n ON n.id = unt.node_id
@@ -629,13 +629,22 @@ func pruneTrafficUsageLogsTx(ctx context.Context, tx *sql.Tx, maxEntries int) (i
 	if maxEntries <= 0 {
 		return 0, nil
 	}
+	var total int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM traffic_usage_logs`).Scan(&total); err != nil {
+		return 0, mapSQLiteErr(err)
+	}
+	excess := total - int64(maxEntries)
+	if excess <= 0 {
+		return 0, nil
+	}
 	var cutoffMinute string
 	var cutoffID int64
+	// Scan from the oldest end so pruning N excess rows out of 200k-1M rows touches only N rows.
 	err := tx.QueryRowContext(ctx, `
 SELECT log_minute, id FROM traffic_usage_logs
-ORDER BY log_minute DESC, id DESC
+ORDER BY log_minute ASC, id ASC
 LIMIT 1 OFFSET ?`,
-		maxEntries-1,
+		excess-1,
 	).Scan(&cutoffMinute, &cutoffID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -646,7 +655,7 @@ LIMIT 1 OFFSET ?`,
 
 	res, err := tx.ExecContext(ctx, `
 DELETE FROM traffic_usage_logs
-WHERE log_minute < ? OR (log_minute = ? AND id < ?)`,
+WHERE log_minute < ? OR (log_minute = ? AND id <= ?)`,
 		cutoffMinute, cutoffMinute, cutoffID,
 	)
 	if err != nil {
@@ -696,29 +705,42 @@ func (s *Store) PruneTrafficUsageLogs(ctx context.Context, maxEntries int) (int6
 }
 
 // PruneConfiguredTrafficUsageLogs reads traffic_log_max_entries (defaulting to DefaultTrafficLogMaxEntries)
-// and deletes older rows exceeding that limit in a single transaction.
+// and deletes older rows exceeding that limit. Fast-checks row count on readDB first to skip write locks when idle.
 func (s *Store) PruneConfiguredTrafficUsageLogs(ctx context.Context) (int64, error) {
+	maxEntries := DefaultTrafficLogMaxEntries
+	var rawMax string
+	if err := s.readDB().QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = 'traffic_log_max_entries'`).Scan(&rawMax); err == nil {
+		if parsed, convErr := strconv.Atoi(strings.TrimSpace(rawMax)); convErr == nil && parsed > 0 {
+			maxEntries = parsed
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, mapSQLiteErr(err)
+	}
+
+	var total int64
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM traffic_usage_logs`).Scan(&total); err != nil {
+		return 0, mapSQLiteErr(err)
+	}
+	var hasOldCredits int
+	creditCutoff := time.Now().AddDate(0, 0, -40).Format(time.DateOnly)
+	_ = s.readDB().QueryRowContext(ctx, `SELECT 1 FROM cycle_credits WHERE day < ? LIMIT 1`, creditCutoff).Scan(&hasOldCredits)
+	if total <= int64(maxEntries) && hasOldCredits == 0 {
+		return 0, nil
+	}
+
 	var pruned int64
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		maxEntries := DefaultTrafficLogMaxEntries
-		if _, err := tx.ExecContext(ctx, "DELETE FROM cycle_credits WHERE day<?", time.Now().AddDate(0, 0, -40).Format(time.DateOnly)); err != nil {
-			return err
-		}
-		var rawMax string
-		if err := tx.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = 'traffic_log_max_entries'`).Scan(&rawMax); err == nil {
-			if parsed, convErr := strconv.Atoi(strings.TrimSpace(rawMax)); convErr == nil && parsed > 0 {
-				maxEntries = parsed
+		if hasOldCredits != 0 {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM cycle_credits WHERE day < ?", creditCutoff); err != nil {
+				return err
 			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return mapSQLiteErr(err)
 		}
-		n, err := pruneTrafficUsageLogsTx(ctx, tx, maxEntries)
-		if err != nil {
-			return err
-		}
-		pruned = n
-		if n > 0 {
-			s.history.invalidate()
+		if total > int64(maxEntries) {
+			n, err := pruneTrafficUsageLogsTx(ctx, tx, maxEntries)
+			if err != nil {
+				return err
+			}
+			pruned = n
 		}
 		return nil
 	})
@@ -942,7 +964,7 @@ ON CONFLICT(node_id) DO UPDATE SET
 
 // ListAdminNodeTraffic returns total admin Snell traffic and per-node breakdown sorted descending.
 func (s *Store) ListAdminNodeTraffic(ctx context.Context) (int64, []AdminNodeTrafficEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB().QueryContext(ctx, `
 SELECT n.id, n.name, n.region_tag, ant.bytes
 FROM admin_node_traffic ant
 JOIN nodes n ON n.id = ant.node_id
@@ -978,7 +1000,7 @@ func (s *Store) ResetAdminTraffic(ctx context.Context) error {
 // CountTrafficUsageLogs returns the total number of stored per-minute usage log entries.
 func (s *Store) CountTrafficUsageLogs(ctx context.Context) (int64, error) {
 	var total int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM traffic_usage_logs`).Scan(&total); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM traffic_usage_logs`).Scan(&total); err != nil {
 		return 0, mapSQLiteErr(err)
 	}
 	return total, nil
@@ -1013,7 +1035,7 @@ func (s *Store) QueryDailyTraffic(ctx context.Context, filter DailyTrafficFilter
 	}
 	query += " ORDER BY log_date ASC, target_type ASC, target_id ASC"
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.readDB().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLiteErr(err)
 	}

@@ -192,7 +192,8 @@ func (s *Scheduler) kernelResult(id int64, ev protocol.AgentEvent) {
 	r := &s.rollout
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.view.Active || id != r.current || ev.UpdateID != r.view.ID || ev.Kernel != r.view.Kernel || ev.Version != r.view.Version {
+	normStatus := strings.ToLower(strings.TrimSpace(ev.Status))
+	if !r.view.Active || id != r.current || ev.UpdateID != r.view.ID || ev.Kernel != r.view.Kernel || !versionMatches(ev.Version, ev.Version, normalizeVersionKey(r.view.Version)) {
 		return
 	}
 	for i := range r.view.Results {
@@ -200,7 +201,7 @@ func (s *Scheduler) kernelResult(id int64, ev protocol.AgentEvent) {
 		if n.NodeID != id {
 			continue
 		}
-		switch ev.Status {
+		switch normStatus {
 		case "update_success":
 			n.Status = "verified"
 			s.sendNextLocked()

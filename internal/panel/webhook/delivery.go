@@ -353,4 +353,14 @@ func (e *Engine) ResetChannel(id int64) {
 			e.forget(k)
 		}
 	}
+	for k := range e.cooldown {
+		if k.ChannelID == id {
+			delete(e.cooldown, k)
+		}
+	}
+	for k := range e.jobs {
+		if k.ChannelID == id {
+			e.forget(k)
+		}
+	}
 }

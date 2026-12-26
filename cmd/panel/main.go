@@ -74,7 +74,7 @@ func ParseConfig(args []string, getenv func(string) string) (Config, error) {
 		}
 	}
 
-	blockPrivateIPs := false
+	blockPrivateIPs := true
 	if rawBlock := strings.TrimSpace(getenv("WEBHOOK_BLOCK_PRIVATE_IPS")); rawBlock != "" {
 		parsed, err := strconv.ParseBool(rawBlock)
 		if err != nil {
@@ -314,10 +314,13 @@ func runWithReadyAndFS(ctx context.Context, cfg Config, staticFS fs.FS, stdout i
 		defer cancel()
 
 		var bgShutdownWg sync.WaitGroup
-		bgShutdownWg.Add(1)
+		bgShutdownWg.Add(2)
 		go func() {
 			defer bgShutdownWg.Done()
 			sched.Stop()
+		}()
+		go func() {
+			defer bgShutdownWg.Done()
 			_ = h.Close()
 		}()
 

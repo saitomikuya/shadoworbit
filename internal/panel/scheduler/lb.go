@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -882,7 +883,7 @@ func computeProportionalWeights(eligible []lbMemberState) []int {
 	}
 	weights := make([]int, len(eligible))
 	for i, sc := range scores {
-		w := int((sc * 100) / total)
+		w := int(math.Round(float64(sc) / float64(total) * 100))
 		if w < 1 {
 			w = 1
 		}

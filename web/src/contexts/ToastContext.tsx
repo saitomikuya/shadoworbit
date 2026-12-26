@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 
 import { createPortal } from 'react-dom';
@@ -25,6 +25,8 @@ let nextToastId = 1;
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [container, setContainer] = useState(toastContainer);
+  const timersRef = useRef(new Map<number, number>());
+
   useLayoutEffect(() => {
     const sync = () => setContainer(toastContainer());
     sync();
@@ -32,18 +34,48 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('dialogstackchange', sync);
   }, []);
 
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
 
   const dismiss = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const scheduleDismiss = useCallback((id: number) => {
+    const existing = timersRef.current.get(id);
+    if (existing !== undefined) window.clearTimeout(existing);
+    const timer = window.setTimeout(() => dismiss(id), 4500);
+    timersRef.current.set(id, timer);
+  }, [dismiss]);
+
+  const pauseDismiss = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
   }, []);
 
   const pushToast = useCallback(
     (kind: ToastKind, message: string) => {
       const id = nextToastId++;
-      setToasts((prev) => [...prev.slice(-4), { id, kind, message }]);
-      window.setTimeout(() => dismiss(id), 4500);
+      setToasts((prev) => {
+        if (prev.some((t) => t.kind === kind && t.message === message)) return prev;
+        scheduleDismiss(id);
+        return [...prev.slice(-4), { id, kind, message }];
+      });
     },
-    [dismiss]
+    [scheduleDismiss]
   );
 
   const success = useCallback((m: string) => pushToast('success', m), [pushToast]);
@@ -63,11 +95,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {createPortal(<div className="pointer-events-none fixed bottom-4 right-0 sm:right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0">
+      {createPortal(<div className="pointer-events-none fixed bottom-4 right-0 z-50 flex w-full max-w-sm flex-col gap-2 px-4 pb-[env(safe-area-inset-bottom)] sm:right-4 sm:px-0">
         {toasts.map((t) => (
           <div
             key={t.id}
             role={t.kind === 'error' ? 'alert' : 'status'}
+            onMouseEnter={() => pauseDismiss(t.id)}
+            onMouseLeave={() => scheduleDismiss(t.id)}
             className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm shadow-lg backdrop-blur ${
               t.kind === 'success'
                 ? 'border-emerald-200 bg-emerald-50/95 text-emerald-900 dark:border-emerald-800/80 dark:bg-emerald-950/95 dark:text-emerald-100'
@@ -82,8 +116,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             <span className="flex-1 break-words">{t.message}</span>
             <button
               type="button"
+              data-toast-close
               onClick={() => dismiss(t.id)}
-              className="rounded p-0.5 opacity-70 hover:opacity-100"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-70 hover:opacity-100"
               aria-label="关闭通知"
             >
               <X className="h-4 w-4" />

@@ -70,7 +70,7 @@ VALUES (?, ?, ?, ?, ?)`,
 
 // GetDNSRuleGroupByID fetches a DNS rule group by ID.
 func (s *Store) GetDNSRuleGroupByID(ctx context.Context, id int64) (*DNSRuleGroup, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.readDB().QueryRowContext(ctx,
 		`SELECT id, name, description, rules, created_at, updated_at FROM dns_rule_groups WHERE id = ?`,
 		id,
 	)
@@ -79,7 +79,7 @@ func (s *Store) GetDNSRuleGroupByID(ctx context.Context, id int64) (*DNSRuleGrou
 
 // ListDNSRuleGroups lists all DNS rule groups ordered by id ASC.
 func (s *Store) ListDNSRuleGroups(ctx context.Context) ([]DNSRuleGroup, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.readDB().QueryContext(ctx,
 		`SELECT id, name, description, rules, created_at, updated_at FROM dns_rule_groups ORDER BY id ASC`,
 	)
 	if err != nil {

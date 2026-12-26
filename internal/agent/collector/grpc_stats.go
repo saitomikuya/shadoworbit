@@ -193,6 +193,9 @@ func (c *Collector) sampleUsers(ctx context.Context) (map[string]walUserDelta, m
 			return nil, nil, nil, nil
 		}
 	}
+	if c.statsPID != 0 && pid != c.statsPID {
+		c.closeGRPC()
+	}
 	counters, users, err := c.fetchUserDeltas(ctx)
 	if err != nil || pid == 0 || counters == nil {
 		return counters, users, nil, err
@@ -252,6 +255,7 @@ func (c *Collector) fetchUserDeltas(ctx context.Context) (map[string]walUserDelt
 	}
 	err = conn.Invoke(rpcCtx, statsQueryMethod, reqBytes, &respBytes, grpc.ForceCodec(rawProtoCodec{}))
 	if err != nil {
+		c.closeGRPC()
 		return nil, nil, fmt.Errorf("grpc QueryStats %q: %w", c.opts.StatsAddr, err)
 	}
 
@@ -298,7 +302,7 @@ func (c *Collector) ensureGRPCConnLocked() (*grpc.ClientConn, error) {
 		c.grpcTarget = ""
 	}
 	conn, err := grpc.NewClient(
-		c.opts.StatsAddr,
+		"passthrough:///"+c.opts.StatsAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawProtoCodec{})),
 	)

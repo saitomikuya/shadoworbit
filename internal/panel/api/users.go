@@ -435,23 +435,34 @@ func (s *server) handleResetUserKeys(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 
-	upsk16, err := auth.GenerateUPSK16()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate ss_upsk_16")
-		return
-	}
-	upsk32, err := auth.GenerateUPSK32()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate ss_upsk_32")
-		return
-	}
-	stlsPwd, err := auth.GenerateShadowTLSPassword()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate stls_password")
-		return
+	// Backward compatibility: empty/all-false payload resets proxy keys (UPSK + STLS).
+	resetUPSK := req.ResetUPSK
+	resetSTLS := req.ResetSTLSPassword
+	if !req.ResetSubToken && !resetUPSK && !resetSTLS {
+		resetUPSK = true
+		resetSTLS = true
 	}
 
-	var subToken string
+	var upsk16, upsk32, stlsPwd, subToken string
+	if resetUPSK {
+		upsk16, err = auth.GenerateUPSK16()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to generate ss_upsk_16")
+			return
+		}
+		upsk32, err = auth.GenerateUPSK32()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to generate ss_upsk_32")
+			return
+		}
+	}
+	if resetSTLS {
+		stlsPwd, err = auth.GenerateShadowTLSPassword()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to generate stls_password")
+			return
+		}
+	}
 	if req.ResetSubToken {
 		subToken, err = auth.GenerateSubToken()
 		if err != nil {
@@ -469,11 +480,13 @@ func (s *server) handleResetUserKeys(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 
-	if _, err := s.store.IncrementConfigRevisionByUser(r.Context(), id); err != nil {
-		s.logger.Warn("increment config_revision after reset-keys failed", "user_id", id, "err", err)
-	}
-	if err := s.hub.SyncNodesForUser(r.Context(), id); err != nil && !errors.Is(err, hub.ErrHubClosed) {
-		s.logger.Warn("sync nodes after reset-keys failed", "user_id", id, "err", err)
+	if resetUPSK || resetSTLS {
+		if _, err := s.store.IncrementConfigRevisionByUser(r.Context(), id); err != nil {
+			s.logger.Warn("increment config_revision after reset-keys failed", "user_id", id, "err", err)
+		}
+		if err := s.hub.SyncNodesForUser(r.Context(), id); err != nil && !errors.Is(err, hub.ErrHubClosed) {
+			s.logger.Warn("sync nodes after reset-keys failed", "user_id", id, "err", err)
+		}
 	}
 
 	updated, err := s.store.GetUserByID(r.Context(), id)
@@ -515,14 +528,13 @@ func (s *server) handleResetUserTraffic(w http.ResponseWriter, r *http.Request, 
 
 	if err := s.sched.EvaluateUsers(r.Context(), []int64{id}); err != nil {
 		s.logger.Warn("evaluate user after reset-traffic failed", "user_id", id, "err", err)
-	}
-
-	if wasExhausted {
-		if _, err := s.store.IncrementConfigRevisionByUser(r.Context(), id); err != nil {
-			s.logger.Warn("increment config_revision after user reset-traffic failed", "user_id", id, "err", err)
-		}
-		if err := s.hub.SyncNodesForUser(r.Context(), id); err != nil && !errors.Is(err, hub.ErrHubClosed) {
-			s.logger.Warn("sync nodes after user reset-traffic failed", "user_id", id, "err", err)
+		if wasExhausted {
+			if _, bumpErr := s.store.IncrementConfigRevisionByUser(r.Context(), id); bumpErr != nil {
+				s.logger.Warn("increment config_revision after user reset-traffic failed", "user_id", id, "err", bumpErr)
+			}
+			if syncErr := s.hub.SyncNodesForUser(r.Context(), id); syncErr != nil && !errors.Is(syncErr, hub.ErrHubClosed) {
+				s.logger.Warn("sync nodes after user reset-traffic failed", "user_id", id, "err", syncErr)
+			}
 		}
 	}
 

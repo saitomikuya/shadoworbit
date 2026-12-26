@@ -51,31 +51,55 @@ export function KernelsPage() {
   const [deleteSnellBusy, setDeleteSnellBusy] = useState(false);
   const autoSyncedRef = useRef(false);
   const [statusError, setStatusError] = useState(false);
+  const [confirmUpdateOpen, setConfirmUpdateOpen] = useState(false);
+  const pollFailCountRef = useRef(0);
+  const skipNextPollRef = useRef(false);
 
-  // Reload the active/last rollout after navigation. A later request cannot
-  // overwrite a submission, or cause an old batch to be resumed.
+  // Reload the active/last rollout after navigation with backoff on failures.
   useEffect(() => {
     if (updating || (batchResult && !batchResult.active)) return;
+    if (skipNextPollRef.current) {
+      skipNextPollRef.current = false;
+      const timer = window.setTimeout(() => {
+        setBatchResult((prev) => (prev ? { ...prev } : prev));
+      }, 2000);
+      return () => window.clearTimeout(timer);
+    }
     const controller = new AbortController();
     let timer: number | undefined;
+    let cancelled = false;
     const poll = async () => {
+      if (cancelled || document.hidden) {
+        if (!cancelled) timer = window.setTimeout(poll, 3000);
+        return;
+      }
       try {
         const {rollout} = await api.kernelRollout(controller.signal);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || cancelled) return;
+        pollFailCountRef.current = 0;
         setStatusError(false);
         setBatchResult(rollout);
         if (rollout && !rollout.active) {
-          api.listNodes().then((list) => setNodes(list)).catch(() => {});
+          api.listNodes(controller.signal).then((list) => {
+            if (!controller.signal.aborted && !cancelled) setNodes(list);
+          }).catch(() => {});
         }
         if (!rollout?.active) return;
+        timer = window.setTimeout(poll, 2000);
       } catch {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || cancelled) return;
         setStatusError(true);
+        pollFailCountRef.current = Math.min(pollFailCountRef.current + 1, 5);
+        const delay = Math.min(30_000, 2000 * 2 ** (pollFailCountRef.current - 1));
+        timer = window.setTimeout(poll, delay);
       }
-      timer = window.setTimeout(poll, 2000);
     };
     void poll();
-    return () => {controller.abort(); window.clearTimeout(timer);};
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [updating, batchResult?.id, batchResult?.active]);
 
 
@@ -236,7 +260,7 @@ export function KernelsPage() {
     }
   };
 
-  const handleBatchUpdate = async (e: React.FormEvent) => {
+  const handleBatchUpdate = (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedNodeIds.length === 0) {
       toast.error('请至少选择一个节点');
@@ -246,10 +270,16 @@ export function KernelsPage() {
       toast.error('请填写目标版本号');
       return;
     }
-    if (downloadUrl.trim() && !/^[a-f0-9]{64}$/i.test(sha256.trim())) {
+    const cleanSha = sha256.trim();
+    if (downloadUrl.trim() && !/^[a-f0-9]{64}$/i.test(cleanSha)) {
       toast.error('自定义下载地址须填写相同架构的 SHA-256');
       return;
     }
+    setConfirmUpdateOpen(true);
+  };
+
+  const executeBatchUpdate = async () => {
+    setConfirmUpdateOpen(false);
     setUpdating(true);
     setBatchResult(null);
     try {
@@ -260,6 +290,7 @@ export function KernelsPage() {
         download_url: downloadUrl.trim() || undefined,
         sha256: sha256.trim() || undefined,
       });
+      if (res.active) skipNextPollRef.current = true;
       setBatchResult(res);
       if (res.dispatched.length > 0 && res.failed.length === 0) {
         toast.success(`已开始逐台更新 ${kernel} ${version.trim()}，请查看下方验证结果`);
@@ -323,7 +354,8 @@ export function KernelsPage() {
           ? catalog['shadow-tls'].map((r) => r.version)
           : catalog['snell-server'].map((s) => s.version);
 
-  const nodeNameById = (id: number) => nodes.find((n) => n.id === id)?.name || `节点 #${id}`;
+  const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.id, n.name])), [nodes]);
+  const nodeNameById = (id: number) => nodeNameMap.get(id) || `节点 #${id}`;
 
   return (
     <div className="space-y-4">
@@ -460,14 +492,14 @@ export function KernelsPage() {
               type="text"
               className="input-field font-mono text-xs"
               value={sha256}
-              onChange={(e) => setSha256(e.target.value)}
+              onChange={(e) => setSha256(e.target.value.trim())}
               pattern="[0-9a-fA-F]{64}" required={!!downloadUrl.trim()} placeholder="64 位十六进制，按架构核对"
             />
           </div>
         </div>
 
         <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-          <p>按选择顺序逐台更新，运行验证通过后才继续。遇到失败、断线、超时或服务未启动时停止。请优先选择一台低流量节点。</p>
+          <p>按顺序逐台验证更新，遇异常自动中止（建议先选单台测试）。{kernel === 'sing-box' && ' sing-box 需含 with_v2ray_api。'}</p>
           <p>文件校验 · {downloadUrl.trim() ? '自定义 HTTPS 地址，须手填可信摘要' :
             ['amd64','arm64'].map((arch) => {
               const match = (v: string) => normVer(v) === normVer(version);
@@ -477,7 +509,6 @@ export function KernelsPage() {
                 entry?.sha256?.[arch] ? '项目固定' : entry?.urls?.[arch] ? '需手填摘要' : '目录无文件';
               return `${arch} ${label}`;
             }).join(' · ')}</p>
-          {kernel === 'sing-box' && <p>需包含 with_v2ray_api。替换前检查配置，启动后检查用户统计接口。</p>}
           {statusError && <p role="alert">暂时无法查询更新结果，正在重试。</p>}
         </div>
 
@@ -519,15 +550,24 @@ export function KernelsPage() {
                 <div className="grid grid-cols-3 gap-2 rounded bg-slate-50 p-2 font-mono text-[11px] dark:bg-slate-800/60">
                   <div>
                     <div className="text-[10px] text-slate-400">sing-box</div>
-                    <div className="truncate">{formatKernelVersion(n.reported_versions?.sing_box)}</div>
+                    <div className="truncate">
+                      {formatKernelVersion(n.reported_versions?.sing_box)}
+                      {isOutdated('sing-box', n.reported_versions?.sing_box) && <span className="ml-1 text-[10px] font-sans text-amber-700 dark:text-amber-300">↑</span>}
+                    </div>
                   </div>
                   <div>
                     <div className="text-[10px] text-slate-400">shadow-tls</div>
-                    <div className="truncate">{formatKernelVersion(n.reported_versions?.shadow_tls)}</div>
+                    <div className="truncate">
+                      {formatKernelVersion(n.reported_versions?.shadow_tls)}
+                      {isOutdated('shadow-tls', n.reported_versions?.shadow_tls) && <span className="ml-1 text-[10px] font-sans text-amber-700 dark:text-amber-300">↑</span>}
+                    </div>
                   </div>
                   <div>
                     <div className="text-[10px] text-slate-400">snell</div>
-                    <div className="truncate">{formatKernelVersion(n.reported_versions?.snell_server)}</div>
+                    <div className="truncate">
+                      {formatKernelVersion(n.reported_versions?.snell_server)}
+                      {isOutdated('snell-server', n.reported_versions?.snell_server) && <span className="ml-1 text-[10px] font-sans text-amber-700 dark:text-amber-300">↑</span>}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -636,7 +676,7 @@ export function KernelsPage() {
                 >
                   <span className="font-medium">{nodeNameById(r.node_id)}</span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {r.error && <span className="text-rose-600 dark:text-rose-400">{r.error}</span>}
+                    {r.error && <span className="break-words text-rose-600 dark:text-rose-400">{r.error}</span>}
                     <span
                       className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
                         r.status === 'verified'
@@ -646,7 +686,7 @@ export function KernelsPage() {
                             : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
                       }`}
                     >
-                      {stageNames[r.status]}
+                      {stageNames[r.status] || r.status}
                     </span>
                   </div>
                 </div>
@@ -690,8 +730,9 @@ export function KernelsPage() {
                     <button
                       type="button"
                       onClick={() => setDeleteSnellVer(entry.version)}
-                      className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
                       title="删除自定义版本"
+                      aria-label={`删除自定义版本 ${entry.version}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -715,11 +756,16 @@ export function KernelsPage() {
             <Cpu className="h-4 w-4 text-emerald-500" /> sing-box 发行版
           </h3>
           {(catalog?.['sing-box'] ?? []).length === 0 ? (
-            <p className="text-xs text-slate-500">请点击上方“同步 GitHub 版本”获取 sing-box 发行列表。</p>
+            <p className="text-xs text-slate-500">暂无版本，请先同步 GitHub</p>
           ) : (
             <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
               {(catalog?.['sing-box'] ?? []).map((rel) => (
-                <div key={rel.version} className="rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
+                <button
+                  key={rel.version}
+                  type="button"
+                  onClick={() => { setKernel('sing-box'); setVersion(rel.version); setDownloadUrl(''); setSha256(''); }}
+                  className="block w-full rounded-lg border border-slate-200 p-3 text-left text-xs transition-colors hover:border-indigo-400 dark:border-slate-800 dark:hover:border-indigo-600"
+                >
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold">{rel.version}</span>
                     <span className="text-[11px] text-slate-400">{rel.tag_name}</span>
@@ -731,7 +777,7 @@ export function KernelsPage() {
                       </span>
                     ))}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -743,11 +789,16 @@ export function KernelsPage() {
             <Cpu className="h-4 w-4 text-amber-500" /> shadow-tls 发行版
           </h3>
           {(catalog?.['shadow-tls'] ?? []).length === 0 ? (
-            <p className="text-xs text-slate-500">请点击上方“同步 GitHub 版本”获取 shadow-tls 发行列表。</p>
+            <p className="text-xs text-slate-500">暂无版本，请先同步 GitHub</p>
           ) : (
             <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
               {(catalog?.['shadow-tls'] ?? []).map((rel) => (
-                <div key={rel.version} className="rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
+                <button
+                  key={rel.version}
+                  type="button"
+                  onClick={() => { setKernel('shadow-tls'); setVersion(rel.version); setDownloadUrl(''); setSha256(''); }}
+                  className="block w-full rounded-lg border border-slate-200 p-3 text-left text-xs transition-colors hover:border-indigo-400 dark:border-slate-800 dark:hover:border-indigo-600"
+                >
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold">{rel.version}</span>
                     <span className="text-[11px] text-slate-400">{rel.tag_name}</span>
@@ -759,7 +810,7 @@ export function KernelsPage() {
                       </span>
                     ))}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -772,7 +823,7 @@ export function KernelsPage() {
         open={snellModalOpen}
         onClose={closeSnellModal}
         title="添加自定义 snell-server 版本"
-        subtitle="请填写 amd64 与/或 arm64 架构的 HTTP/HTTPS zip 下载地址（留空的架构将被忽略）。"
+        subtitle="至少填写一个架构的 zip 下载地址"
         maxWidthClass="max-w-lg"
         footer={
           <>
@@ -829,6 +880,17 @@ export function KernelsPage() {
         title={`确认删除自定义 snell-server 版本「${deleteSnellVer ?? ''}」`}
         description="删除后该版本将从下载源目录中移除，不影响已安装该版本的节点运行。"
         confirmText="确认删除"
+      />
+
+      <ConfirmDialog
+        open={confirmUpdateOpen}
+        onClose={() => setConfirmUpdateOpen(false)}
+        onConfirm={executeBatchUpdate}
+        busy={updating}
+        danger={false}
+        title={`确认更新 ${selectedNodeIds.length} 个节点`}
+        description={`将按顺序逐台把 ${kernel} 更新至 ${version.trim()}，遇到异常自动中止并回滚。`}
+        confirmText="开始更新"
       />
     </div>
   );

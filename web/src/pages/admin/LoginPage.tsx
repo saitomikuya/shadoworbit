@@ -59,9 +59,6 @@ export function LoginPage() {
           <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             ShadowOrbit 管理后台
           </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            登录后可管理节点、用户、订阅配置与告警通道
-          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="card mt-8 space-y-5 p-6 sm:p-8">
@@ -83,16 +80,20 @@ export function LoginPage() {
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
                 autoFocus
-                className="input-field pl-9 pr-10"
+                className="input-field pl-9 pr-12 sm:pr-10"
                 placeholder="请输入管理员密码"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error) setError(null);
+                }}
                 required
               />
               <button
                 type="button"
+                data-input-adornment
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                 aria-label={showPassword ? '隐藏密码' : '显示密码'}
                 title={showPassword ? '隐藏密码' : '显示密码'}
               >

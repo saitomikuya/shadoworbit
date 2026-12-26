@@ -69,7 +69,7 @@ function Summary({stats, privateMode}: {stats: ReturnType<typeof summarize>; pri
           <div className="so-kpi so-kpi-traffic">
             <span className="so-kpi-icon so-kpi-vol" aria-hidden><Activity size={16}/></span>
             <div>
-              <span className="so-kpi-label">当前周期 <em className="so-kpi-sub">· 累计 {formatBytes(stats.totalRx + stats.totalTx)}</em></span>
+              <span className="so-kpi-label">周期已用 <em className="so-kpi-sub">· 累计 {formatBytes(stats.totalRx + stats.totalTx)}</em></span>
               <b>{formatBytes(stats.used)}</b>
             </div>
           </div>
@@ -81,10 +81,24 @@ function Summary({stats, privateMode}: {stats: ReturnType<typeof summarize>; pri
 
 function Announcement({message}: {message: string}) {
   const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const textRef = useMemo(() => ({ current: null as HTMLSpanElement | null }), []);
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || expanded) return;
+    setOverflowing(el.scrollHeight > el.clientHeight + 2);
+  }, [message, expanded, textRef]);
+  if (!overflowing && !expanded) {
+    return (
+      <div className="so-announcement">
+        <Megaphone size={16} aria-hidden/><span ref={el => { textRef.current = el; }}>{message}</span>
+      </div>
+    );
+  }
   return (
     <button type="button" className="so-announcement" aria-expanded={expanded}
       onClick={() => setExpanded(v => !v)}>
-      <Megaphone size={16} aria-hidden/><span>{message}</span>
+      <Megaphone size={16} aria-hidden/><span ref={el => { textRef.current = el; }}>{message}</span>
       <ChevronDown size={16} className="so-chevron" aria-hidden/>
     </button>
   );
@@ -132,7 +146,8 @@ export function StatusPage() {
       (!q || row.keywords.includes(q)));
   }, [stats, search, region, state, issuesOnly]);
 
-  const activeFilters = region !== null || state !== null;
+  const activeFilters = region !== null || state !== null || issuesOnly || search.trim() !== '';
+  const modalFilters = region !== null || state !== null;
   const privateMode = !!snapshot?.percentage_only || !!snapshot?.nodes.some(n => n.percentage_only);
   const asTable = wide && table;
   const clear = () => { setSearch(''); setRegion(null); setState(null); setIssuesOnly(false); };
@@ -196,17 +211,22 @@ export function StatusPage() {
                 </button>
               )}
               <button aria-label="筛选节点" title="筛选节点" aria-haspopup="dialog"
-                className={activeFilters ? 'so-selected' : ''} onClick={() => setFilters(true)}>
+                className={modalFilters ? 'so-selected' : ''} onClick={() => setFilters(true)}>
                 <SlidersHorizontal size={18}/><span>筛选</span>
               </button>
-              {wide && <button className="so-view" onClick={() => setTable(v => !v)}
+              {wide && <button className="so-view" onClick={() => setTable(v => !(wide && v))}
                 aria-label={asTable ? '切换卡片视图' : '切换表格视图'}>
                 {asTable ? <LayoutGrid size={18}/> : <List size={18}/>}{asTable ? '卡片' : '表格'}
               </button>}
             </div>
             {activeFilters && (
               <div className="so-active">
-                <span>{[region === null ? null : region || '未分地区', state && healthLabels[state]].filter(Boolean).join(' · ')}
+                <span>{[
+                  issuesOnly ? '仅看异常' : null,
+                  region === null ? null : region || '未分地区',
+                  state && healthLabels[state],
+                  search.trim() ? `“${search.trim()}”` : null,
+                ].filter(Boolean).join(' · ')}
                   {' · '}{matches.length} 个节点</span>
                 <button onClick={clear}>清空筛选</button>
               </div>
