@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, RefreshCw, TrendingUp } from 'lucide-react';
+import { BarChart3, ChevronDown, RefreshCw, TrendingUp } from 'lucide-react';
 import { api } from '../../api/client';
 import type {
   NodeDTO,

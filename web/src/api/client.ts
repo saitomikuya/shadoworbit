@@ -25,7 +25,6 @@ import type {
   NodeDTO,
   NodeSyncResponse,
   NodeUpsertRequest,
-  PublicStatusSnapshot,
   ResetKeysRequest,
   ServiceCtlAction,
   ServiceCtlResponse,
@@ -197,6 +196,42 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   }
 
   return data as T;
+}
+
+export function buildAdminSubUrl(
+  adminSubToken: string,
+  mode: SubMode = 'full',
+  tplId?: number | null
+): string {
+  const params = new URLSearchParams();
+  params.set('mode', mode);
+  if (tplId && tplId > 0) {
+    params.set('tpl', String(tplId));
+  }
+  return `${window.location.origin}/s/admin/${encodeURIComponent(adminSubToken)}/ShadowOrbit.conf?${params.toString()}`;
+}
+
+export function buildUserSubUrl(
+  subToken: string,
+  target: SubTarget = 'mihomo',
+  mode: SubMode = 'full',
+  tplId?: number | null
+): string {
+  const params = new URLSearchParams();
+  params.set('target', target);
+  if (target !== 'shadowrocket') {
+    params.set('mode', mode);
+    if (tplId && tplId > 0) {
+      params.set('tpl', String(tplId));
+    }
+  }
+  const filename =
+    target === 'surge'
+      ? 'ShadowOrbit.conf'
+      : target === 'mihomo'
+        ? 'ShadowOrbit.yaml'
+        : 'ShadowOrbit.txt';
+  return `${window.location.origin}/s/u/${encodeURIComponent(subToken)}/${filename}?${params.toString()}`;
 }
 
 export const api = {
