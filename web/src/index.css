@@ -72,13 +72,19 @@
 @media (max-width: 639px) {
   .dialog-panel { max-height: 100%; }
   .input-field { font-size: 1rem; }
-  input.input-field,
-  select.input-field {
+  input.input-field {
     height: 44px;
     min-height: 44px;
     padding-top: 0;
     padding-bottom: 0;
     line-height: normal;
+  }
+  select.input-field {
+    height: 44px;
+    min-height: 44px;
+    padding-top: 0;
+    padding-bottom: 0;
+    line-height: 42px;
   }
   .user-actions {
     display: flex;
@@ -90,7 +96,7 @@
     min-height: 44px;
     min-width: 44px;
   }
-  button[aria-label]:not([data-toast-close]):not([data-input-adornment]) {
+  button[aria-label]:not([data-toast-close]):not([data-input-adornment]):not([data-chart-bar]) {
     min-height: 44px;
     min-width: 44px;
   }
@@ -176,7 +182,7 @@ html:not(.dark) :is(.text-indigo-500, .text-indigo-600) { color: #4338ca; }
   width: 100%;
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(125px,1.2fr) 5.75rem 9.5rem minmax(120px,1fr) 9.5rem 16px;
+  grid-template-columns: minmax(125px,1.2fr) 5.75rem 12.5rem minmax(120px,1fr) 9.5rem 16px;
   text-align: left;
   border-radius: inherit;
   gap: 8px;

@@ -186,6 +186,7 @@ function TrafficTrendChart({
                 <button
                   key={b.bucket}
                   type="button"
+                  data-chart-bar
                   onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
                   onFocus={() => setHoveredIdx(idx)}
                   onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
