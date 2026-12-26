@@ -313,6 +313,11 @@ func (h *Hub) authenticateAgentRequest(ctx context.Context, r *http.Request) (*s
 	hash := auth.HashToken(rawToken)
 	node, err := h.store.GetNodeByTokenHash(ctx, hash)
 	if errors.Is(err, store.ErrNotFound) {
+		if upper := strings.ToUpper(hash); upper != hash {
+			node, err = h.store.GetNodeByTokenHash(ctx, upper)
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, http.StatusUnauthorized, errors.New("unauthorized")
 	}
 	if err != nil {

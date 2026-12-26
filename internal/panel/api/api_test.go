@@ -649,7 +649,7 @@ func TestUsersLifecycleAccessAndResetKeys(t *testing.T) {
 	}
 	_ = readEnv(t, conn1)
 
-	// reset-keys with reset_sub_token=true: rotates ALL 4 credentials
+	// reset-keys with reset_sub_token=true: rotates ONLY sub_token (preserves proxy keys)
 	st, _, rawRK2 := env.do(http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%d/reset-keys", u1.ID), env.jwt, map[string]bool{"reset_sub_token": true})
 	if st != http.StatusOK {
 		t.Fatalf("reset-keys with reset_sub_token=true failed: %d", st)
@@ -661,8 +661,28 @@ func TestUsersLifecycleAccessAndResetKeys(t *testing.T) {
 		STLSPassword string `json:"stls_password"`
 	}
 	_ = json.Unmarshal(rawRK2, &u3)
-	if u3.SubToken == u2.SubToken || u3.SSUPSK16 == u2.SSUPSK16 || u3.SSUPSK32 == u2.SSUPSK32 || u3.STLSPassword == u2.STLSPassword {
-		t.Fatalf("expected all 4 credentials rotated when reset_sub_token=true")
+	if u3.SubToken == u2.SubToken || u3.SSUPSK16 != u2.SSUPSK16 || u3.SSUPSK32 != u2.SSUPSK32 || u3.STLSPassword != u2.STLSPassword {
+		t.Fatalf("expected only sub_token rotated when only reset_sub_token=true")
+	}
+
+	// reset-keys with all 3 flags true: rotates ALL 4 credentials
+	st, _, rawRK3 := env.do(http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%d/reset-keys", u1.ID), env.jwt, map[string]bool{
+		"reset_sub_token":     true,
+		"reset_upsk":          true,
+		"reset_stls_password": true,
+	})
+	if st != http.StatusOK {
+		t.Fatalf("reset-keys with all flags true failed: %d", st)
+	}
+	var u4 struct {
+		SubToken     string `json:"sub_token"`
+		SSUPSK16     string `json:"ss_upsk_16"`
+		SSUPSK32     string `json:"ss_upsk_32"`
+		STLSPassword string `json:"stls_password"`
+	}
+	_ = json.Unmarshal(rawRK3, &u4)
+	if u4.SubToken == u3.SubToken || u4.SSUPSK16 == u3.SSUPSK16 || u4.SSUPSK32 == u3.SSUPSK32 || u4.STLSPassword == u3.STLSPassword {
+		t.Fatalf("expected all 4 credentials rotated when all flags are true")
 	}
 	_ = readEnv(t, conn1)
 

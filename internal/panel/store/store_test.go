@@ -513,13 +513,13 @@ func TestNodesCRUDAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	got1, _ = s.GetNodeByID(ctx, n1.ID)
-	if got1.IsTrafficPaused || got1.CycleRxBytes != 0 || got1.CycleTxBytes != 0 || got1.Status != protocol.NodeStatusOnline {
-		t.Fatalf("expected ResetNodeCycleTraffic to zero counters and restore online, got %+v", got1)
+	if got1.IsTrafficPaused || got1.CycleRxBytes != 0 || got1.CycleTxBytes != 0 || got1.Status != protocol.NodeStatusOnline || got1.ConfigRevision != 2 {
+		t.Fatalf("expected ResetNodeCycleTraffic to zero counters, restore online, and bump revision to 2, got %+v", got1)
 	}
 
 	rev, err := s.IncrementNodeConfigRevision(ctx, n1.ID)
-	if err != nil || rev != 2 {
-		t.Fatalf("expected config_revision 2, got %d, err=%v", rev, err)
+	if err != nil || rev != 3 {
+		t.Fatalf("expected config_revision 3, got %d, err=%v", rev, err)
 	}
 
 	// UpdateNode updates config without zeroing telemetry.
